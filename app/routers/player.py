@@ -167,13 +167,33 @@ class _MixServedFile(_ServedFile):
 CLIENT_LOG_LIMIT = 30
 CLIENT_LOG_WINDOW = 60.0
 CLIENT_LOG_MAX_BYTES = 1200
+CLIENT_LOG_MAX_BODY = 8192          # a request body larger than this is refused unread
 _client_log: dict[str, "deque"] = {}
 _LOG_SECRET = re.compile(r"(token=)[^&\s\"]+|eyJ[A-Za-z0-9_.\-=]{20,}|https?://\S+")
 
 
 @router.post("/client-log", status_code=204)
-async def client_log(request: Request, body: dict, user: dict = Depends(auth.get_current_user)):
+async def client_log(request: Request, user: dict = Depends(auth.get_current_user)):
     name = user.get("username", "?")
+    try:
+        declared = int(request.headers.get("content-length") or 0)
+    except ValueError:
+        declared = 0
+    if declared > CLIENT_LOG_MAX_BODY:
+        return Response(status_code=413)
+    chunks, size = [], 0
+    async for chunk in request.stream():          # a running cap: a chunked body has no Content-Length
+        size += len(chunk)
+        if size > CLIENT_LOG_MAX_BODY:
+            return Response(status_code=413)
+        chunks.append(chunk)
+    raw = b"".join(chunks)
+    try:
+        body = json.loads(raw)
+    except (ValueError, RecursionError):      # malformed, or brackets nested deep enough to blow the parser's stack
+        body = None
+    if not isinstance(body, dict):
+        return Response(status_code=422)
     now = time.monotonic()
     q = _client_log.setdefault(name, deque())
     while q and now - q[0] > CLIENT_LOG_WINDOW:

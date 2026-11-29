@@ -377,7 +377,7 @@ async def page_mixcloud(q: str, page: int) -> list[dict]:
     n = PAGE_SIZE["mixcloud"]
     query = ("query($term: String!, $after: String) { viewer { search { searchQuery(term: $term) {"
              f" cloudcasts(first: {n}, after: $after) {{ edges {{ node {{ {_MC_NODE}"
-             " owner { username displayName picture { urlRoot } } } } } } } } } }")
+             " owner { username displayName picture { urlRoot } } } } } } } } }")
     return parse_mixcloud_search(await mixcloud_graphql(
         query, {"term": q, "after": mixcloud_cursor((page - 1) * n - 1)}))
 

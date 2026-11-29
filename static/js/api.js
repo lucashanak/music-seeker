@@ -91,6 +91,7 @@ export async function apiJson(url, opts = {}) {
 // and used by the player/prefetch when building /api/player/stream URLs.
 let _streamTokenAt = 0;       // wall clock of the last successful mint
 let _streamTokenBusy = null;  // in-flight refresh, shared by concurrent callers
+const STREAM_TOKEN_TIMEOUT_MS = 8000;
 const STREAM_TOKEN_STALE_MS = 4 * 3600 * 1000; // the token lives 6 h
 
 /** The token to put in a stream URL. Also the place its age is checked: the 5-hourly
@@ -106,22 +107,36 @@ export function streamToken() {
 /** Stream URL of a mix found in search (an item with `mix_url`), else ''. The exact URL
  *  plays: /api/player/stream resolves by title and could land on another recording.
  *  Always progressive — the file is built while it plays (services/mix_stream.py). */
-export function mixPlayUrl(item) {
+export function mixPlayUrl(item, token) {
   if (!item || !item.mix_url) return '';
   // dur: the length the search result gave — the server refuses a download clearly shorter.
   const dur = item.duration_ms > 0 ? `&dur=${Math.round(item.duration_ms / 1000)}` : '';
-  return `/api/player/mix-stream?${new URLSearchParams({ url: item.mix_url, token: streamToken() })}&progressive=1${dur}`;
+  return `/api/player/mix-stream?${new URLSearchParams({ url: item.mix_url, token: token || streamToken() })}&progressive=1${dur}`;
 }
 
-/** Resolves to a stream token that is not past its staleness age (renewing first). */
-export async function freshStreamToken() {
-  if (!store.streamToken || Date.now() - _streamTokenAt > STREAM_TOKEN_STALE_MS) await refreshStreamToken();
+/** A token minted this recently outlives the longest mix (6 h) with the 6 h token life. */
+export const MIX_TOKEN_MAX_AGE_MS = 5 * 60 * 1000;
+
+/** Resolves to a stream token that is not older than `maxAgeMs` (renewing first). */
+export async function freshStreamToken(maxAgeMs = STREAM_TOKEN_STALE_MS) {
+  if (!store.streamToken || Date.now() - _streamTokenAt > maxAgeMs) await refreshStreamToken();
   return store.streamToken || store.authToken;
+}
+
+/** freshStreamToken that gives up after `timeoutMs` (resolves null): a hung request must not hold a
+ *  deck's recovery (and with it every further Play press) for as long as the network takes. */
+export function freshStreamTokenWithin(maxAgeMs, timeoutMs = STREAM_TOKEN_TIMEOUT_MS) {
+  return new Promise((resolve) => {
+    const t = setTimeout(() => resolve(null), timeoutMs);
+    freshStreamToken(maxAgeMs).then((v) => { clearTimeout(t); resolve(v); }, () => { clearTimeout(t); resolve(null); });
+  });
 }
 
 export function refreshStreamToken() {
   if (!_streamTokenBusy) {
-    _streamTokenBusy = _refreshStreamToken().finally(() => { _streamTokenBusy = null; });
+    // A request that never answers must not hold the shared slot (every later mint would wait on it).
+    const giveUp = new Promise((resolve) => setTimeout(() => resolve(null), STREAM_TOKEN_TIMEOUT_MS));
+    _streamTokenBusy = Promise.race([_refreshStreamToken(), giveUp]).finally(() => { _streamTokenBusy = null; });
   }
   return _streamTokenBusy;
 }

@@ -2,9 +2,9 @@
 
 import { store } from './store.js';
 import { $, $$, fmtTime, showToast, setArt} from './utils.js';
-import { apiJson, mixPlayUrl } from './api.js';
+import { apiJson, mixPlayUrl, freshStreamToken, freshStreamTokenWithin, MIX_TOKEN_MAX_AGE_MS } from './api.js';
 import { mixLog, watchMixSrc, watchMixEvents } from './mixlog.js';
-import { isMixStreamSrc, isPrematureMixEnd, mixKnownDuration, mixStatus, awaitFinished, keepMixAlive, planMixSeek, toastSeekBeyondBuilt, explainMixFailure, resumeWhenBuilt } from './mixstream.js';
+import { isMixStreamSrc, isPrematureMixEnd, mixKnownDuration, mixStatus, awaitFinished, keepMixAlive, planMixSeek, toastSeekBeyondBuilt, explainMixFailure, resumeWhenBuilt, streamTokenExpired, streamTokenExp, tokenExpired, withStreamToken } from './mixstream.js';
 import { openModal } from './downloads.js';
 import { renderQueue, shuffleNext, shufflePrev, peekShuffleNext, adoptShuffleIndex, resetShuffleOrder, serializeShuffleOrder, restoreShuffleOrder, autoplayStart, markAutoplayStart, appendAutoplayRows, capAutoplayTail } from './queue.js';
 import { syncFullPlayer, syncMuteUI } from './fullplayer.js';
@@ -23,6 +23,45 @@ function _pauseLocalPlayback() {
 }
 function _resumeLocalPlayback() {
   if (store.castDevice) { cast.castPlay(); return; }
+  _playAudio();
+}
+export { _resumeLocalPlayback as resumePlayback };
+
+/** Put the stream back with a freshly minted token at the position it was at (a pending restore
+ *  position included), through the one reload path. One at a time; never over a newer load. */
+async function _refreshAudioToken(play) {
+  if (audio._tokRec || audio._mixRec) return;
+  audio._tokRec = true;
+  const gen = _loadGen, old = audio.src;
+  audio._tokTried = old;             // the expiry refresh is allowed ONCE per source
+  const pos = !audio.currentTime && _primed.src && audio.src === _primed.src ? _primed.pos : _mixPos();
+  const still = () => gen === _loadGen && audio.src === old;
+  mixLog('token', audio, { pos: Math.round(pos) }, 'classic');
+  try {
+    const tok = await freshStreamTokenWithin(MIX_TOKEN_MAX_AGE_MS);
+    if (!still()) return;
+    if (!tok || tokenExpired(tok)) { if (play) audio.play().catch(() => {}); return; }   // a mint that is itself expired is a failed mint
+    if (!isMixStreamSrc(old)) { _reloadFinishedAndSeek(pos, play, { token: tok, keepProgressive: true }); return; }
+    const st = await mixStatus(old);
+    if (!still()) return;
+    if (st && st.cached) { _reloadFinishedAndSeek(pos, play, { token: tok }); return; }
+    const next = withStreamToken(old, tok);
+    const onMeta = () => {
+      audio.removeEventListener('loadedmetadata', onMeta);
+      if (audio.src !== next || gen !== _loadGen) return;
+      if (pos > 1) resumeWhenBuilt(audio, pos, (p) => _reloadFinishedAndSeek(p, store.playerPlaying), () => audio.src === next && _loadGen === gen);
+    };
+    audio.addEventListener('loadedmetadata', onMeta);
+    audio.src = next;
+    audio.load();
+    if (play) audio.play().catch(() => {});
+  } finally { audio._tokRec = false; }
+}
+/** Start the paused element at once, unless the token in its URL has already run out
+ *  (then it is renewed first; a token merely short of the track is the watchdog's). */
+function _playAudio() {
+  if (audio._tokRec) return;
+  if (streamTokenExpired(audio.src) && audio._tokTried !== audio.src) { _refreshAudioToken(true); return; }
   audio.play().catch(() => {});
 }
 
@@ -257,18 +296,27 @@ function _getDuration() {
 }
 
 /** Load the finished (non-progressive) file of the streamed mix and seek in it. */
-function _reloadFinishedAndSeek(to, play) {
+/** Where a mix is to resume: the later of the element's clock and the target of a reload that has
+ *  not reached its metadata (an error before it leaves the clock at 0). */
+function _mixPos() {
+  const t = audio._mixTarget;
+  return Math.max(audio.currentTime || 0, t && t.src === audio.src ? t.pos : 0);
+}
+function _reloadFinishedAndSeek(to, play, opts) {
   let next = String(audio.src || '');
-  try { const u = new URL(next, location.href); u.searchParams.delete('progressive'); next = u.href; } catch {}
+  try { const u = new URL(next, location.href); if (!(opts && opts.keepProgressive)) u.searchParams.delete('progressive'); next = u.href; } catch {}
+  if (opts && opts.token) next = withStreamToken(next, opts.token);
   const wasPlaying = play === undefined ? !audio.paused : !!play;   // after a media error `paused` says nothing
   const onMeta = () => {
     audio.removeEventListener('loadedmetadata', onMeta);
     if (audio.src !== next) return;
+    audio._mixTarget = null;
     try { audio.currentTime = to; } catch {}
     if (wasPlaying) audio.play().catch(() => {});
   };
   audio.addEventListener('loadedmetadata', onMeta);
   audio.src = next;
+  audio._mixTarget = to > 0 ? { src: audio.src, pos: to } : null;   // an error before the metadata must not lose the position
   audio.load();
   if (wasPlaying) audio.play().catch(() => {});
 }
@@ -393,7 +441,10 @@ export async function loadAndPlay() {
       audio.src = cached;
     } else {
       const params = new URLSearchParams({ name: cleanName, artist: cleanArtist, token: (store.streamToken || store.authToken) });
-      audio.src = mixPlayUrl(item) || `/api/player/stream?${params}&quality=${streamQuality()}`;
+      // A streamed mix gets a token minted just now: it may play for hours and a token's life is 6 h.
+      const mixTok = item.mix_url ? await freshStreamToken(MIX_TOKEN_MAX_AGE_MS) : '';
+      if (myLoad !== _loadGen) return; // superseded while the token was minted
+      audio.src = mixPlayUrl(item, mixTok) || `/api/player/stream?${params}&quality=${streamQuality()}`;
     }
     audio.load();
     audio.play().catch(() => {});
@@ -521,12 +572,20 @@ function _stallWatchdog() {
   // precisely a stall to recover from. A seek that IS progressing moves currentTime,
   // and the position check below resets the clock on its own.
   if (!audio || audio.paused || !audio.src) { _progressAt = 0; return; }
+  // A streamed mix in recovery owns the element (it waits for the finished file): a re-arm here
+  // would set the source again, which ends that wait silently, and the skip would follow.
+  if (audio._mixRec) { _progressAt = 0; return; }
   const now = Date.now();
   const t = audio.currentTime;
   if (!_progressAt || Math.abs(t - _progressT) > 0.05) {
     _progressT = t; _progressAt = now; _rearmedAt = 0; return;
   }
   const stalledMs = now - _progressAt;
+  // The token in the URL has run out: every request is refused and the element only stalls.
+  if (stalledMs >= 3000 && !audio._tokRec && !audio._mixRec && !String(audio.src).startsWith('blob:')) {
+    const exp = streamTokenExp(audio.src);
+    if (exp > 0 && exp * 1000 <= now && audio._tokTried !== audio.src) { _progressAt = now; _refreshAudioToken(true); return; }
+  }
   if (stalledMs < 6000) return;
   if (stalledMs < 12000) { audio.play().catch(() => {}); return; }
   if (stalledMs < 20000) {
@@ -935,7 +994,7 @@ function _primeAudio(item, pos) {
       if (audio.src !== restoreSrc) return;
       // A streamed mix whose build is gone (a deploy empties the cache) cannot be sought
       // yet: wait for it, with visible state (mixstream.js).
-      if (isMixStreamSrc(restoreSrc)) resumeWhenBuilt(audio, pos, (p) => _reloadFinishedAndSeek(p, store.playerPlaying), () => audio.src === restoreSrc);
+      if (isMixStreamSrc(restoreSrc)) { const gen0 = _loadGen; resumeWhenBuilt(audio, pos, (p) => _reloadFinishedAndSeek(p, store.playerPlaying), () => audio.src === restoreSrc && _loadGen === gen0); }
       else audio.currentTime = pos;
     }, { once: true });
   }
@@ -1187,14 +1246,17 @@ export function init() {
       if (audio._mixRec) return;
       if (!audio.error) { mixLog('error-stale', audio, {}, 'classic'); return; }
       audio._mixRec = true;
-      const failedSrc = audio.src, pos = audio.currentTime || 0;
+      const gen = _loadGen;
+      const failedSrc = audio.src, pos = _mixPos();
       mixLog('recover', audio, { pos: Math.round(pos) }, 'classic');
+      { const exp = streamTokenExp(failedSrc);   // the refusal was the token running out: renew it, at this position
+        if (exp > 0 && exp * 1000 <= Date.now() && audio._tokTried !== failedSrc) { audio._mixRec = false; _refreshAudioToken(store.playerPlaying); return; } }
       const done = () => { audio._mixRec = false; };
       const skip = (why) => {
         done();
         mixLog('skip', audio, { why }, 'classic');
         explainMixFailure(_item, `Stream error (code ${code}), skipping`);
-        setTimeout(() => nextTrack(), 2000);
+        setTimeout(() => { if (audio.src === failedSrc && gen === _loadGen) nextTrack(); }, 2000);   // the listener may have moved on
       };
       const reload = (p) => {
         done();
@@ -1235,7 +1297,7 @@ export function init() {
     if (store.castDevice) {
       cast.castToggle();
     } else {
-      if (audio.paused) audio.play().catch(() => {});
+      if (audio.paused) _playAudio();
       else audio.pause();
     }
   });
@@ -1440,7 +1502,7 @@ export function init() {
         if (store.castDevice) {
           cast.castToggle();
         } else {
-          if (audio.paused) audio.play().catch(() => {}); else audio.pause();
+          if (audio.paused) _playAudio(); else audio.pause();
         }
         break;
       case 'ArrowRight':

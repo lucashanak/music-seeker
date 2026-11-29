@@ -3,9 +3,9 @@
 
 import { store } from './store.js';
 import { $, $$, fmtTime, showToast, setArt} from './utils.js';
-import { apiJson, refreshStreamToken, streamToken, freshStreamToken, mixPlayUrl } from './api.js';
+import { apiJson, refreshStreamToken, streamToken, freshStreamToken, mixPlayUrl, MIX_TOKEN_MAX_AGE_MS, freshStreamTokenWithin } from './api.js';
 import { mixLog, watchMixSrc, watchMixEvents } from './mixlog.js';
-import { isMixStreamSrc, isPrematureMixEnd, mixKnownDuration, mixStatus, awaitFinished, keepMixAlive, planMixSeek, toastSeekBeyondBuilt, explainMixFailure, resumeWhenBuilt } from './mixstream.js';
+import { isMixStreamSrc, isPrematureMixEnd, mixKnownDuration, mixStatus, awaitFinished, keepMixAlive, planMixSeek, toastSeekBeyondBuilt, explainMixFailure, resumeWhenBuilt, streamTokenExpired, streamTokenExp, tokenExpired, withStreamToken } from './mixstream.js';
 import { openModal } from './downloads.js';
 import { renderQueue, shuffleNext, shufflePrev, peekShuffleNext, playOrder, resetShuffleOrder, serializeShuffleOrder, restoreShuffleOrder, autoplayStart, markAutoplayStart, appendAutoplayRows, capAutoplayTail, adoptShuffleIndex, moveInPlayOrder, noteShuffleJump, undoShuffleJump } from './queue.js';
 import { syncFullPlayer } from './fullplayer.js';
@@ -327,6 +327,7 @@ function _setDeckSrc(deck, src) {
   _resetPitchMode(deck);
   deck.src = src;
   deck._mixRec = false;      // a new load supersedes any recovery wait
+  deck._mixTarget = null;
   deck.load();
 }
 function _isExpectedSrc(deck) {
@@ -434,33 +435,132 @@ function _canRearm(deck) {
   const src = String(deck.src || '');
   return !!src && !src.startsWith('blob:') && _rearmedSrc !== src && !_crossfading;
 }
+let _mixOwnerSeq = 0;
+let _pendingOwner = 0;   // the wait that holds _rearmPending: only it may let go
+const _holdPending = (owner) => { _rearmPending = true; _pendingOwner = owner; };
+const _freePending = (owner) => { if (_pendingOwner === owner) { _rearmPending = false; _pendingOwner = 0; } };
+/** Where a mix on `deck` is to resume: the later of what the element says and the target of a
+ *  reload that has not reached its metadata yet (the element reads 0 until then — an error
+ *  before it must not send the set back to the start). */
+function _mixPos(deck) {
+  const t = deck._mixTarget;
+  return Math.max(deck.currentTime || 0, t && t.src === deck.src ? t.pos : 0);
+}
 /** Wait for the finished file of the streamed mix on `deck` and resume at `pos`, with
  *  visible state. The watchdog's error net stays off meanwhile; if the server says it cannot
  *  be fetched, or the listener has moved on, that ends the wait (the skip only for the
- *  former). */
-function _waitMixFinished(deck, pos) {
+ *  former). `healthy`: the deck has no error (a stall re-arm) — a real error then still
+ *  takes the wait over (_takeOverHealthyWait). Each wait owns its flags (`owner`): an older
+ *  wait that ends must not clear a newer one's. */
+function _waitMixFinished(deck, pos, healthy) {
   const gen0 = _loadGen;
-  _rearmPending = true;
-  deck._mixRec = true;               // the ONE owner of this deck while it waits: no watchdog, error net or re-arm touches it
+  const owner = ++_mixOwnerSeq;
+  _holdPending(owner);
+  deck._mixRec = owner;              // the ONE owner of this deck while it waits: no watchdog, error net or re-arm touches it
+  deck._mixHealthy = !!healthy;
   mixLog('wait', deck, { pos: Math.round(pos) }, 'dj');
-  const release = () => { _rearmPending = false; deck._mixRec = false; };
+  const release = () => { _freePending(owner); if (deck._mixRec === owner) { deck._mixRec = false; deck._mixHealthy = false; } };
+  const mine = () => deck._mixRec === owner;
   awaitFinished(deck, pos,
     (p) => {
+      if (!mine()) return;
       release();
       // The element may have recovered by itself while we waited (WebKit retries a failed
       // range request on its own): the server has the finished file, so what is loading IS
       // the same resource — keep it rather than interrupt a load that works.
       if (!deck.error && deck.readyState >= 2) {
         mixLog('keep', deck, { pos: Math.round(p) }, 'dj');
-        if (p > 1 && Math.abs((deck.currentTime || 0) - p) > 5) { try { deck.currentTime = p; } catch {} }
+        // Only forward: a deck that played on past the stall position stays where it is.
+        if (p > 1 && (deck.currentTime || 0) < p - 5) { try { deck.currentTime = p; } catch {} }
         if (store.playerPlaying && deck.paused) deck.play().catch(() => {});
         return;
       }
       mixLog('reload-finished', deck, { pos: Math.round(p) }, 'dj');
       _reloadFinishedAndSeek(deck, p, store.playerPlaying);
     },
-    () => { const ok = deck === _activeDeckEl() && _loadGen === gen0; if (!ok) release(); return ok; },
-    (msg) => { release(); mixLog('skip', deck, { why: String(msg).slice(0, 60) }, 'dj'); showToast(msg, true); _skipAfterError(deck.error ? deck.error.code : undefined); });
+    () => { const ok = mine() && deck === _activeDeckEl() && _loadGen === gen0; if (!ok) release(); return ok; },
+    (msg) => { if (!mine()) return; release(); mixLog('skip', deck, { why: String(msg).slice(0, 60) }, 'dj'); showToast(msg, true); _skipAfterError(deck.error ? deck.error.code : undefined); },
+    undefined,
+    release);
+}
+/** A real error on a deck whose wait was started by a stall (no error then): the wait ends and
+ *  the error goes to the recovery. True when that happened. */
+function _takeOverHealthyWait(deck) {
+  if (!(deck._mixRec && deck._mixHealthy && deck.error)) return false;
+  _freePending(_pendingOwner); deck._mixRec = false; deck._mixHealthy = false;
+  _recoverMixError(deck);
+  return true;
+}
+
+let _xfPrev = null;        // the DJ data _startCrossfade moved
+let _incomingWait = null;   // the wait of a mix that is to FADE IN: { mine() } while it is the one that counts
+/** The position to save/report: while a mix waits to fade in, the index is the mix's but the
+ *  deck that plays is still the old track — its clock is not the mix's position. */
+const _savePos = () => (_incomingWait && _incomingWait.mine() ? 0 : (_activeDeckEl().currentTime || 0));
+
+/** A mix loaded on the inactive deck while another track plays was refused before it could
+ *  start (WebKit's bytes=0-1 probe gets 503 while the build runs). The track that plays is left
+ *  alone; the mix waits for its finished file, then fades in. Only a newer load ends the wait
+ *  (the old track ending first does not: nextTrack refuses an automatic advance past the mix,
+ *  and the mix starts when it is ready). A pause during the wait holds: the mix then comes up
+ *  paused at 0 on the live deck (_primeDeck), with no crossfade and no sound. */
+function _waitIncomingMix(deck, myLoad, resolveIn) {
+  const owner = ++_mixOwnerSeq;
+  deck._mixRec = owner;
+  const mine = () => deck._mixRec === owner && myLoad === _loadGen && deck === _inactiveDeckEl() && !_crossfading;
+  const me = { mine, userPaused: false };   // userPaused: set only by a real pause action during the wait
+  _incomingWait = me;
+  const done = () => { if (_incomingWait === me) _incomingWait = null; };
+  const release = () => { if (deck._mixRec === owner) deck._mixRec = false; done(); };
+  const dead = () => { done(); if (deck === _inactiveDeckEl()) { deck.pause(); deck.src = ''; } resumePrefetch(); _skipAfterError(); };
+  const park = () => {
+    const item = store.playerQueue[store.playerIndex];
+    release();
+    try { deck.pause(); } catch {}
+    deck.src = '';
+    if (item) _primeDeck(item, 0);
+  };
+  mixLog('wait', deck, { incoming: 1 }, 'dj');
+  awaitFinished(deck, 0,
+    async () => {
+      if (!mine()) return;
+      if (me.userPaused) { park(); return; }
+      const tok = await freshStreamTokenWithin(MIX_TOKEN_MAX_AGE_MS);
+      if (!mine()) return;
+      if (me.userPaused) { park(); return; }
+      let src = deck.src;
+      try { const u = new URL(src); u.searchParams.delete('progressive'); src = u.href; } catch {}
+      src = withStreamToken(src, tok);
+      _setDeckSrc(deck, src);          // the finished file: a new load, clears the wait's flag
+      deck.play().catch(() => {});
+      await _waitForCanPlay(deck, 4000);
+      if (myLoad !== _loadGen || deck !== _inactiveDeckEl() || _crossfading || deck.src !== _absUrl(src)) { done(); return; }
+      if (deck.error) { dead(); return; }
+      resolveIn(); _startCrossfade(false);
+      done();
+    },
+    mine,
+    (msg) => { if (!mine()) return; release(); showToast(msg, true); dead(); },
+    undefined,
+    release);
+}
+/** The mix that was fading in failed (the error came after the swap): the outgoing track is the
+ *  live deck again at full level, the failed deck goes back to waiting for the finished file. */
+function _swapBackToOutgoing(failed) {
+  const out = _fadingOutDeck;
+  _teardownCrossfade();
+  _crossfading = false;
+  _fadingOutDeck = null;
+  _activeDeck = _deskKeyOf(out);
+  resetDeckAfterTransitionV3(_deckDesc(failed));
+  resetDeckAfterTransitionV3(_deckDesc(out));
+  const g = _deskNodes(_deskKeyOf(out)).gain.gain;
+  g.cancelScheduledValues(0); g.value = 1;
+  const item = store.playerQueue[store.playerIndex];
+  if (_xfPrev) { _outDjData = _xfPrev.out; _inDjData = _xfPrev.inn; _xfPrev = null; }   // the old track's grid, for the transition into the mix
+  resumePrefetch();   // the crossfade-complete timer that resumes it was torn down
+  mixLog('swap-back', failed, {}, 'dj');
+  _waitIncomingMix(failed, _loadGen, () => { _inDjData = (item && getDjData(_decodeEntities(item.name || ''), _decodeEntities(item.artist || ''))) || null; });
 }
 
 /** A streamed mix failed to load. ONE path owns the deck from the first instant (no watchdog,
@@ -470,30 +570,37 @@ function _waitMixFinished(deck, pos) {
  *  error and is ignored by the caller. */
 async function _recoverMixError(deck) {
   if (deck._mixRec) return;
-  deck._mixRec = true;                 // synchronously: the watchdog's error net runs every 2 s and used to skip in the gap
-  _rearmPending = true;
-  const src = deck.src, pos = deck.currentTime || 0, code = deck.error ? deck.error.code : undefined;
+  const owner = ++_mixOwnerSeq;
+  deck._mixRec = owner;                // synchronously: the watchdog's error net runs every 2 s and used to skip in the gap
+  deck._mixHealthy = false;
+  _holdPending(owner);
+  const release = () => { _freePending(owner); if (deck._mixRec === owner) deck._mixRec = false; };
+  const gen = _loadGen;
+  const src = deck.src, pos = _mixPos(deck), code = deck.error ? deck.error.code : undefined;
   mixLog('recover', deck, { pos: Math.round(pos) }, 'dj');
+  { const exp = streamTokenExp(src);     // the refusal was the token running out: renew it, at this position
+    if (exp > 0 && exp * 1000 <= Date.now() && deck._tokTried !== src) { release(); _refreshDeckToken(deck, store.playerPlaying); return; } }
   const st = await mixStatus(src);
-  if (deck !== _activeDeckEl() || deck.src !== src) { deck._mixRec = false; _rearmPending = false; return; }   // the listener moved on
+  if (deck._mixRec !== owner) return;                                                       // taken over meanwhile
+  if (gen !== _loadGen || deck !== _activeDeckEl() || deck.src !== src) { release(); return; }   // the listener moved on
   const url = (() => { try { return new URL(src).searchParams.get('url') || ''; } catch { return ''; } })();
   const tr = deck._mixTry && deck._mixTry.url === url && Date.now() - deck._mixTry.at < 60000 ? deck._mixTry : { url, n: 0, at: Date.now() };
-  if (st && st.building) { _rearmPending = false; deck._mixRec = false; _waitMixFinished(deck, pos); return; }
+  if (st && st.building) { release(); _waitMixFinished(deck, pos); return; }
   if (st && st.cached && tr.n < 2) {
     tr.n++; tr.at = Date.now(); deck._mixTry = tr;
-    _rearmPending = false; deck._mixRec = false;
+    release();
     mixLog('reload-finished', deck, { pos: Math.round(pos), try: tr.n }, 'dj');
     _reloadFinishedAndSeek(deck, pos, store.playerPlaying);
     return;
   }
-  _rearmPending = false; deck._mixRec = false;
+  release();
   mixLog('skip', deck, { why: st ? (st.cached ? 'again' : 'idle') : 'nostatus' }, 'dj');
   _skipAfterError(code);
 }
 
 function _rearmDeck(deck) {
   if (deck._mixRec) return;           // a streamed mix in recovery has its own owner
-  const old = deck.src, pos = deck.currentTime || 0, rate = deck.playbackRate || 1;
+  const old = deck.src, pos = _mixPos(deck), rate = deck.playbackRate || 1;
   const mode = { lock: deck.preservesPitch, vinyl: deck._deskVinyl, driven: deck._deskDriven }; // the same stream comes back: so does the desk's pitch mode
   const gen = _loadGen;
   _rearmedSrc = old;
@@ -502,7 +609,7 @@ function _rearmDeck(deck) {
   // The request may have failed BECAUSE its token expired (a device asleep past the
   // token's lifetime): asking again with the same URL would fail the same way and the
   // track would be skipped for nothing. Re-issue it with a token known to be fresh.
-  freshStreamToken().catch(() => null).then(async (tok) => {
+  freshStreamToken(isMixStreamSrc(old) ? MIX_TOKEN_MAX_AGE_MS : undefined).catch(() => null).then(async (tok) => {
     _rearmPending = false;
     if (gen !== _loadGen || deck !== _activeDeckEl() || deck.src !== old) return; // superseded meanwhile
     // A streamed mix whose build still runs: a non-progressive request would wait and then be
@@ -510,7 +617,7 @@ function _rearmDeck(deck) {
     if (isMixStreamSrc(old)) {
       const st = await mixStatus(old);
       if (gen !== _loadGen || deck !== _activeDeckEl() || deck.src !== old) return;
-      if (!(st && st.cached)) { _waitMixFinished(deck, pos); return; }
+      if (!(st && st.cached)) { _waitMixFinished(deck, pos, !deck.error); return; }
     }
     // Paused while we waited: bring the stream back, but leave it paused.
     const go = () => { if (store.playerPlaying) deck.play().catch(() => {}); };
@@ -557,6 +664,10 @@ function _stallWatchdog() {
   // and nothing else looked: the icon showed "playing" over a deck that never
   // started. Ask again a few times, then let the icon tell the truth. A real pause
   // (user, audio-focus loss) fires `pause`, clears playerPlaying and never gets here.
+  // A streamed mix in recovery owns the deck — a deck that reads paused while it waits is not a
+  // refused play(), and the icon must not flip to "paused" under a wait that will resume it.
+  // A wait that began as a stall has no error: a real one takes it over.
+  if (deck._mixRec) { _lastProgressAt = 0; _refusedTicks = 0; _takeOverHealthyWait(deck); return; }
   if (deck.paused) {
     _lastProgressAt = 0;
     if (store.playerPlaying && !deck.ended && !_advanceInFlight && !_crossfading) {
@@ -574,7 +685,6 @@ function _stallWatchdog() {
   _refusedTicks = 0;
   // A deck holding a load error will never play, whatever its clock says. The error
   // event normally handles it; this is the net under an event that was missed.
-  if (deck._mixRec) { _lastProgressAt = 0; return; }   // a streamed mix in recovery: nothing else touches this deck
   if (deck.error && _isExpectedSrc(deck) && !_advanceInFlight && !_crossfading
       && store.playerPlaying && !store.radioLoading && !_autofillPending && !_rearmPending) {
     _lastProgressAt = 0;
@@ -591,6 +701,12 @@ function _stallWatchdog() {
     _lastProgressT = t; _lastProgressAt = now; _rearmedAt = 0; return;
   }
   const stalledMs = now - _lastProgressAt;
+  // The token in the URL has run out (a long set, or a deck that sat for hours): every request it
+  // makes is refused, and the element reports nothing but a stall. Renew it now, not at 12 s.
+  if (stalledMs >= 3000 && !_crossfading && !deck._tokRec && !deck.src.startsWith('blob:')) {
+    const exp = streamTokenExp(deck.src);
+    if (exp > 0 && exp * 1000 <= now && deck._tokTried !== deck.src) { _lastProgressAt = now; _refreshDeckToken(deck, true); return; }
+  }
   if (stalledMs < 6000) return;
   // A deck that has not produced a single frame yet is most likely still WAITING for
   // the server: an un-downloaded track is fetched and transcoded in full before the
@@ -661,6 +777,7 @@ function _startCrossfade(seekable = true) {
   // Save DJ data refs for transition BEFORE swapping
   const transOutData = _outDjData;
   const transInData = _inDjData;
+  _xfPrev = { out: transOutData, inn: transInData };   // _swapBackToOutgoing puts them back
   // Swap DJ data so timeupdate uses new track's data for the NEXT crossfade
   _outDjData = _inDjData;
   _inDjData = null;
@@ -1097,7 +1214,10 @@ function _toggleDeadDeck(deck) {
   }
   return true;
 }
+/** A pause/play the listener (or a controller, or a media key) asked for, remembered for a mix that waits to fade in. */
+function _noteUserPause(paused) { if (_incomingWait) _incomingWait.userPaused = paused; }
 function _pauseLocalPlayback() {
+  _noteUserPause(true);
   if (store.castDevice) { cast.castPause(); return; } // notification / lock screen / media keys
   if (_stopErrorBackoff()) return;
   { const d = _activeDeckEl(); if (d.error && store.playerPlaying && _toggleDeadDeck(d)) return; }
@@ -1105,12 +1225,14 @@ function _pauseLocalPlayback() {
   else _activeDeckEl().pause();
 }
 function _resumeLocalPlayback() {
+  _noteUserPause(false);
   if (store.castDevice) { cast.castPlay(); return; } // never start local audio under a cast
   _ensureAudioContext();
   if (_ctx.state !== 'running') _ctx.resume().catch(() => {});
   { const d = _activeDeckEl(); if (!store.playerPlaying && _toggleDeadDeck(d)) return; }
-  _activeDeckEl().play().catch(() => {});
+  _playDeck(_activeDeckEl());
 }
+export { _resumeLocalPlayback as resumePlayback };
 
 // Android native media action callback (notification buttons → WebView)
 window._androidMediaAction = function(action) {
@@ -1316,7 +1438,7 @@ export function getRemoteState() {
   const playing = _castField('playing', 'boolean') ?? _localPlaying();
   return {
     playing,
-    position_seconds: _castPosition() ?? (d.currentTime || 0),
+    position_seconds: _castPosition() ?? _savePos(),
     duration: _castDuration() ?? (_getDuration() || 0),
     volume: store.playerVolume,
     index: store.playerIndex,
@@ -1482,21 +1604,67 @@ export function seekLocal(to) {
 }
 
 /** Load the finished (non-progressive) file of the stream on `d` and seek in it. */
-function _reloadFinishedAndSeek(d, to, play) {
+function _reloadFinishedAndSeek(d, to, play, opts) {
   let src = d.src;
-  try { const u = new URL(src); u.searchParams.delete('progressive'); src = u.href; } catch {}
+  try { const u = new URL(src); if (!(opts && opts.keepProgressive)) u.searchParams.delete('progressive'); src = u.href; } catch {}
+  if (opts && opts.token) src = withStreamToken(src, opts.token);
   const learned = d._msLearned ? { src, dur: d._msLearned.dur } : null;
   const wasPlaying = play === undefined ? !d.paused : !!play;   // after a media error `paused` says nothing
   const onMeta = () => {
     d.removeEventListener('loadedmetadata', onMeta);
     if (d !== _activeDeckEl() || d.src !== src) return;
+    d._mixTarget = null;
     try { d.currentTime = to; } catch {}
     if (wasPlaying) d.play().catch(() => {});
   };
   d.addEventListener('loadedmetadata', onMeta);
   _setDeckSrc(d, src);
+  d._mixTarget = to > 0 ? { src: d.src, pos: to } : null;   // an error before the metadata must not lose the position
   if (learned) d._msLearned = learned;
   if (wasPlaying) d.play().catch(() => {});
+}
+
+/** Put the stream on `deck` back with a freshly minted token, at the position it was at
+ *  (a pending restore position included), through the one reload path. ONE at a time per
+ *  deck (`_tokRec`), and never over a newer load. `play`: start it when it is back. */
+async function _refreshDeckToken(deck, play) {
+  if (deck._tokRec || deck._mixRec) return;
+  deck._tokRec = true;
+  const gen = _loadGen, old = deck.src;
+  deck._tokTried = old;               // the expiry refresh is allowed ONCE per source
+  const pos = _restoreSeek ? _restorePos : _mixPos(deck);
+  const still = () => gen === _loadGen && deck === _activeDeckEl() && deck.src === old;
+  mixLog('token', deck, { pos: Math.round(pos) }, 'dj');
+  try {
+    const tok = await freshStreamTokenWithin(MIX_TOKEN_MAX_AGE_MS);
+    if (!still()) return;
+    if (!tok || tokenExpired(tok)) { if (play) deck.play().catch(() => {}); return; }   // a mint that is itself expired is a failed mint
+    if (!isMixStreamSrc(old)) { _reloadFinishedAndSeek(deck, pos, play, { token: tok, keepProgressive: true }); return; }
+    const st = await mixStatus(old);
+    if (!still()) return;
+    if (st && st.cached) { _reloadFinishedAndSeek(deck, pos, play, { token: tok }); return; }
+    // Still being built: a body cannot be sought yet. Same stream, new token; the position
+    // waits for the finished file (resumeWhenBuilt).
+    const next = withStreamToken(old, tok);
+    const onMeta = () => {
+      deck.removeEventListener('loadedmetadata', onMeta);
+      if (deck !== _activeDeckEl() || deck.src !== next || gen !== _loadGen) return;
+      if (pos > 1) resumeWhenBuilt(deck, pos, (p) => _reloadFinishedAndSeek(deck, p, store.playerPlaying), () => deck === _activeDeckEl() && _loadGen === gen);
+    };
+    deck.addEventListener('loadedmetadata', onMeta);
+    _setDeckSrc(deck, next);
+    if (play) deck.play().catch(() => {});
+  } finally { deck._tokRec = false; }
+}
+/** Start a paused deck. The rule: play() at once, in the user's gesture, unless the token in the
+ *  URL has ALREADY run out (readable exp <= now) — only then the stream is put back with a
+ *  new token first. A token that is valid now but will not last the track is left to the stall
+ *  watchdog (exp passed + stall → _refreshDeckToken), so the gesture is never spent on an await. */
+function _playDeck(deck) {
+  _noteUserPause(false);
+  if (deck._tokRec) return;
+  if (streamTokenExpired(deck.src) && deck._tokTried !== deck.src) { _refreshDeckToken(deck, true); return; }
+  deck.play().catch(() => {});
 }
 
 /** Fraction → seconds with the engine's own idea of the duration (learned lengths included). */
@@ -1662,7 +1830,7 @@ async function _loadAndPlayImpl(keepRec) {
   { const it = store.playerQueue[store.playerIndex]; if (_deskStartAt && !(it && _smartKey(it) === _deskStartAt.key)) _deskStartAt = null; } // not the desk's track
   _deskOnLoad(); // the decks are the engine's again: a lent deck comes back, a manual mix ends
   _rearmedSrc = ''; // a new load: its stream may be re-armed once again
-  _rearmPending = false; // a wait for a mix's finished file that this load superseded must not keep the watchdog's error net off
+  _rearmPending = false; _pendingOwner = 0; // a wait for a mix's finished file that this load superseded must not keep the watchdog's error net off
   // Any pre-analysis still running was started for the previous track; after this
   // point its writes to _inDjData / the prediction would describe the wrong one.
   _analyzeGen++;
@@ -1727,7 +1895,10 @@ async function _loadAndPlayImpl(keepRec) {
   } else {
     _ensureAudioContext();
     if (_ctx.state !== 'running') _ctx.resume().catch(() => {});
-    const streamUrl = mixPlayUrl(item) || `/api/player/stream?${new URLSearchParams({ name: cleanName, artist: cleanArtist, token: streamToken() })}&quality=${streamQuality()}&progressive=1`;
+    // A streamed mix gets a token minted just now: it may play for hours and a token's life is 6 h.
+    const mixTok = item.mix_url ? await freshStreamToken(MIX_TOKEN_MAX_AGE_MS) : '';
+    if (myLoad !== _loadGen) return; // superseded while the token was minted
+    const streamUrl = mixPlayUrl(item, mixTok) || `/api/player/stream?${new URLSearchParams({ name: cleanName, artist: cleanArtist, token: streamToken() })}&quality=${streamQuality()}&progressive=1`;
 
     const currentDeck = _activeDeckEl();
     // Fix 4: a track that ended WITHOUT firing the auto trigger leaves currentDeck paused
@@ -1746,6 +1917,7 @@ async function _loadAndPlayImpl(keepRec) {
       if (myLoad !== _loadGen) return; // superseded while waiting
       const src = cached || streamUrl;
       let incomingFailed = false;
+      let incomingMixWait = false;
       let swapped = false;
       pausePrefetch();
       // Resolve the incoming track's DJ data SYNCHRONOUSLY from the cache so the beat
@@ -1823,7 +1995,8 @@ async function _loadAndPlayImpl(keepRec) {
         // until the stall watchdog gave up on it. Keep the outgoing track playing
         // and move on to the next one instead.
         if (myLoad !== _loadGen) return; // superseded while waiting — the decks are not ours
-        if (nextDeck.error) incomingFailed = true;
+        if (nextDeck.error && isMixStreamSrc(nextDeck.src) && item.mix_url) incomingMixWait = true; // a refused mix is waited for, never skipped
+        else if (nextDeck.error) incomingFailed = true;
         // Re-resolve: anything written to _inDjData during the wait was not for this track.
         else { _resolveIn(); _startCrossfade(false); swapped = true; } // non-seekable live stream — also swaps _activeDeck
       }
@@ -1837,7 +2010,9 @@ async function _loadAndPlayImpl(keepRec) {
       // the incoming deck is still buffering from the stream; starting up to MAX_CONCURRENT=3
       // downloads concurrently would starve it → audible stutter during the fade. Leave
       // prefetch paused and rely on the existing crossfade-complete resume (~line 333).
-      if (incomingFailed) {
+      if (incomingMixWait) {
+        _waitIncomingMix(_inactiveDeckEl(), myLoad, _resolveIn);
+      } else if (incomingFailed) {
         const dead = _inactiveDeckEl();
         dead.pause(); dead.src = '';
         resumePrefetch();
@@ -2035,6 +2210,12 @@ export function nextTrack(opts = {}) {
   // on to, THEN step from there — not from the track the page last saw.
   if (cast.deferUntilFresh(() => nextTrack(opts))) return;
   const reason = opts.reason || 'user';
+  // A mix waits to fade in: it IS what plays next. The old track ending or the auto trigger must
+  // not advance past it (silence with the "Fetching the mix…" state is fine, skipping it is not).
+  if ((reason === 'ended' || reason === 'auto' || reason === 'error') && _incomingWait && _incomingWait.mine()) {
+    if (reason === 'ended') _endedBlend = false;
+    return;
+  }
   // A user skip outranks a pending error backoff — the buttons must never go dead
   // for the length of the wait.
   if (reason === 'user') {
@@ -2430,7 +2611,10 @@ export async function playRecTrack(item) {
   } else {
     _ensureAudioContext();
     if (_ctx.state !== 'running') _ctx.resume().catch(() => {});
-    const streamUrl = mixPlayUrl(item) || `/api/player/stream?${new URLSearchParams({ name: cleanName, artist: cleanArtist, token: streamToken() })}&quality=${streamQuality()}&progressive=1`;
+    const recGen = _loadGen;
+    const mixTok = item.mix_url ? await freshStreamToken(MIX_TOKEN_MAX_AGE_MS) : '';
+    if (recGen !== _loadGen) return; // superseded while the token was minted
+    const streamUrl = mixPlayUrl(item, mixTok) || `/api/player/stream?${new URLSearchParams({ name: cleanName, artist: cleanArtist, token: streamToken() })}&quality=${streamQuality()}&progressive=1`;
     const cached = getCachedUrl(cleanName, cleanArtist, item.id);
     const src = cached || streamUrl;
     const curDeck = _activeDeckEl();
@@ -2648,7 +2832,7 @@ async function saveQueueNow(force, opts) {
     const body = {
       queue: store.playerQueue,
       current_index: store.playerIndex,
-      position_seconds: store.castDevice ? cast.castPosition() : (_activeDeckEl().currentTime || 0),
+      position_seconds: store.castDevice ? cast.castPosition() : _savePos(),
       volume: store.playerVolume,
       playlist_mode: store.playlistMode,
       shuffle_order: serializeShuffleOrder(),
@@ -2945,6 +3129,9 @@ export function init() {
       // receiver (cast.js poll) and the Android shell must not hear a pause — it would
       // drop its wake lock and let the page freeze mid-cast.
       if (cast.castOwnsLocalPause()) return;
+      // A track that ENDS fires `pause` before `ended`. While a mix waits to fade in, that end is
+      // not the listener stopping the music: the state stays "playing" (the mix starts when ready).
+      if (deck.ended && _incomingWait && _incomingWait.mine()) return;
       updatePlayPauseIcon(false);
       pausePrefetch();
       abPause();
@@ -3011,6 +3198,21 @@ export function init() {
         resetDeckAfterTransitionV3(_deckDesc(deck));
         return; // incoming (active) deck continues the crossfade
       }
+      // A streamed mix: placed BEFORE the crossfade teardown — a mix that fails as the incoming deck
+      // must not take the outgoing track down with it (the old track fades out as scheduled).
+      // ONE recovery path owns the deck (any source, progressive or the finished
+      // file). An `error` event while it runs is part of the same failure; one that finds no
+      // error on the element is the stale event of a load we replaced (WebKit fires them after a
+      // src change) and is ignored.
+      if (deck === _activeDeckEl() && isMixStreamSrc(deck.src) && store.playerQueue[store.playerIndex]?.mix_url) {
+        if (_crossfading && deck.error && _fadingOutDeck && deck !== _fadingOutDeck && !_deskMix
+            && !_fadingOutDeck.ended && !_fadingOutDeck.error && _fadingOutDeck.src) { _swapBackToOutgoing(deck); return; }
+        if (deck._mixRec && !_takeOverHealthyWait(deck)) return;
+        if (deck._mixRec) return;
+        if (!deck.error) { mixLog('error-stale', deck, {}, 'dj'); return; }
+        _recoverMixError(deck);
+        return;
+      }
       if (_crossfading) {
         // Error on incoming (active) deck during crossfade — abort crossfade, skip track.
         // Use _teardownCrossfade() so the tempo ramp (_cancelTempoRamp) is cancelled too;
@@ -3023,16 +3225,6 @@ export function init() {
         }
         _teardownCrossfade();
         _crossfading = false;
-      }
-      // A streamed mix: ONE recovery path owns the deck (any source, progressive or the finished
-      // file). An `error` event while it runs is part of the same failure; one that finds no
-      // error on the element is the stale event of a load we replaced (WebKit fires them after a
-      // src change) and is ignored.
-      if (deck === _activeDeckEl() && isMixStreamSrc(deck.src) && store.playerQueue[store.playerIndex]?.mix_url) {
-        if (deck._mixRec) return;
-        if (!deck.error) { mixLog('error-stale', deck, {}, 'dj'); return; }
-        _recoverMixError(deck);
-        return;
       }
       // A connection that dropped part-way through a song (MEDIA_ERR_NETWORK) is not a
       // broken track. Now that this handler really runs for streams, skipping here
@@ -3224,12 +3416,13 @@ export function init() {
       } else if (_toggleDeadDeck(deck)) {
         // a deck that failed to load: stop it, or try the track again
       } else if (deck.paused) {
-        deck.play().catch(() => {});
+        _playDeck(deck);
       } else if (_crossfading) {
         // Finalize the fade to a clean single deck, then pause it (avoids timers/ramps
         // running in wall-clock while paused → wrong gain/rate on resume).
         _finalizeCrossfadeOnPause().pause();
       } else {
+        _noteUserPause(true);
         deck.pause();
       }
     }
@@ -3361,7 +3554,7 @@ export function init() {
     resumeLocal: _resumeLocalPlayback,
     flushQueue,
     onCastPlaying: updatePlayPauseIcon,
-    localPosition: () => (_currentRecItem ? 0 : (_restoreSeek ? _restorePos : (_activeDeckEl().currentTime || 0))),
+    localPosition: () => (_currentRecItem ? 0 : (_restoreSeek ? _restorePos : _savePos())),
     primeLocal: (idx, pos) => { const it = _currentRecItem || store.playerQueue[idx]; if (it) _primeDeck(it, pos); },
   });
   cast.wireControls();
@@ -3425,10 +3618,11 @@ export function init() {
           } else if (_toggleDeadDeck(deck)) {
             // failed deck: stop, or retry the track
           } else if (deck.paused) {
-            deck.play().catch(() => {});
+            _playDeck(deck);
           } else if (_crossfading) {
             _finalizeCrossfadeOnPause().pause();
           } else {
+            _noteUserPause(true);
             deck.pause();
           }
         }
@@ -3484,7 +3678,7 @@ export function init() {
         if (store.deviceId) xhr.setRequestHeader('X-Device-ID', store.deviceId);
         xhr.send(JSON.stringify({
           queue: store.playerQueue, current_index: store.playerIndex,
-          position_seconds: store.castDevice ? cast.castPosition() : (_activeDeckEl().currentTime || 0), volume: store.playerVolume,
+          position_seconds: store.castDevice ? cast.castPosition() : _savePos(), volume: store.playerVolume,
           playlist_mode: store.playlistMode,
           shuffle_order: serializeShuffleOrder(),
           radio_mode: !!store.radioMode,
@@ -3710,6 +3904,7 @@ export function deskInfo() {
 export function deskLend() {
   if (_deskLoan) return _deskLoan.key;
   if (_deskBlocked() || _crossfading || _advanceInFlight || _errRetryTimer || _loadsPending > 0) return null;
+  if (_inactiveDeckEl()._mixRec || (_incomingWait && _incomingWait.mine())) return null;   // a mix waits on that deck
   if (!deskGraph()) return null;
   const el = _inactiveDeckEl();
   try { el.pause(); } catch {}
@@ -3740,7 +3935,9 @@ export async function deskLoad(item, { startAt = 0, play = true, index = null, w
   // YouTube fetch of a track nobody owns.
   if (warm) { resumePrefetch(); if (!item.mix_url) prefetchTrack(name, artist, item.id); }   // never a whole set by title
   const cached = getCachedUrl(name, artist, item.id);
-  const src = cached || mixPlayUrl(item) || `/api/player/stream?${new URLSearchParams({ name, artist, token: streamToken() })}&quality=${streamQuality()}`;
+  const mixTok = !cached && item.mix_url ? await freshStreamToken(MIX_TOKEN_MAX_AGE_MS) : '';
+  if (_deskLoan !== loan || loan.gen !== gen) return false; // superseded while the token was minted
+  const src = cached || mixPlayUrl(item, mixTok) || `/api/player/stream?${new URLSearchParams({ name, artist, token: streamToken() })}&quality=${streamQuality()}`;
   clearPendingSeek(el);
   try { el.pause(); } catch {}
   el.playbackRate = 1;

@@ -15,6 +15,7 @@ import * as queueMod from './queue.js';
 let nextTrack, prevTrack, loadAndPlay, hidePlayerBar, saveQueueDebounced, updatePlayPauseIcon;
 let _audioRef = null;    // static ref (classic player)
 let _engineSeek = null;
+let _engineResume = null; // the engine's own resume: renews a stale stream token first
 let _engineVolume = null; // DJ engine: sets both decks, not just the one playing
 let _audioGetter = null; // dynamic getter (crossfade player — returns active deck)
 
@@ -33,6 +34,7 @@ export function setPlayerRefs(refs) {
   _audioGetter = refs.getAudio || null;
   _engineSeek = refs.seekToFraction || null; // DJ engine only; classic leaves it unset
   _engineVolume = refs.setVolume || null;
+  _engineResume = refs.resumePlayback || null;
 }
 
 // ── Remote control (this device drives another one) ──
@@ -606,7 +608,7 @@ export function init() {
       castToggle();
     } else {
       const a = audio();
-      if (a.paused) a.play().catch(() => {}); else a.pause();
+      if (a.paused) { if (_engineResume) _engineResume(); else a.play().catch(() => {}); } else a.pause();
     }
   });
   $('#fpPrev').addEventListener('click', (e) => {

@@ -13,6 +13,47 @@ import { streamToken } from './api.js';
 import { showToast } from './utils.js';
 
 export const isMixStreamSrc = (src) => String(src || '').includes('/api/player/mix-stream');
+/** `exp` (seconds) of the token in a stream URL's `token=`; 0 when there is none or it cannot be read.
+ *  The server's tokens (auth.py: stream, session, remote) are `<urlsafe base64 of a JSON payload,
+ *  padded>.<hex HMAC>` — the payload is part 0, the signature is not JSON. Every part is tried
+ *  so a conventional three-part JWT reads too. */
+export function streamTokenExp(src) {
+  try { return tokenExp(new URL(src, location.href).searchParams.get('token') || ''); } catch { return 0; }
+}
+/** `exp` (seconds) of a bare token; 0 when unreadable. */
+export function tokenExp(tok) {
+  for (const part of String(tok || '').split('.')) {
+    try {
+      const b64 = part.replace(/-/g, '+').replace(/_/g, '/');
+      const json = typeof atob === 'function' ? atob(b64 + '='.repeat((4 - b64.length % 4) % 4)) : Buffer.from(b64, 'base64').toString();
+      const exp = Number(JSON.parse(json).exp);
+      if (exp > 0) return exp;
+    } catch {}
+  }
+  return 0;
+}
+/** A bare token whose readable expiry has passed (a mint that fell back to the old token). */
+export const tokenExpired = (tok, nowMs = Date.now()) => { const e = tokenExp(tok); return e > 0 && e * 1000 <= nowMs; };
+
+/** Has the token in this live /api/player/ URL already run out? Only a READABLE expiry says so:
+ *  a token we cannot read is left to the stall watchdog and the error recovery (blind reloads of
+ *  every resume cost a round trip each). A blob: or any other URL never expires. */
+export function streamTokenExpired(src, nowMs = Date.now()) {
+  const s = String(src || '');
+  if (!s || s.startsWith('blob:') || !s.includes('/api/player/')) return false;
+  const exp = streamTokenExp(s);
+  return exp > 0 && exp * 1000 <= nowMs;
+}
+
+/** The same URL with its token replaced (unchanged when it has none or the URL is unreadable). */
+export function withStreamToken(src, token) {
+  try {
+    const u = new URL(src, location.href);
+    if (token && u.searchParams.has('token')) u.searchParams.set('token', token);
+    return u.href;
+  } catch { return src; }
+}
+
 const isProgressive = (src) => String(src || '').includes('progressive=1');
 
 // What the server said about each mix's finished file: url -> its real length in seconds.
@@ -60,15 +101,19 @@ export function bufferedTo(el, t) {
 }
 
 /** The server's view of the stream behind `src`: {ok, cached, building, status, message} or null. */
+export const MIX_STATUS_TIMEOUT_MS = 8000;
 export async function mixStatus(src) {
+  let ctl, timer;
   try {
     const u = new URL(src, location.href);
     const q = new URLSearchParams({ url: u.searchParams.get('url') || '', token: streamToken() });
-    const r = await fetch(`/api/player/mix-stream-status?${q}`);
+    ctl = new AbortController();
+    timer = setTimeout(() => ctl.abort(), MIX_STATUS_TIMEOUT_MS);   // a hung request must not blind the watchdog
+    const r = await fetch(`/api/player/mix-stream-status?${q}`, { signal: ctl.signal });
     const st = r.ok ? await r.json() : null;
     if (st && st.cached && st.duration > 0) _finished.set(u.searchParams.get('url') || '', st.duration);
     return st;
-  } catch { return null; }
+  } catch { return null; } finally { clearTimeout(timer); }
 }
 
 /** What to do for a seek to `to` on an element playing a streamed mix:
@@ -102,9 +147,10 @@ export async function explainMixFailure(item, fallback = 'Stream error') {
  *  loading — as soon as the element holds another source (`still()` is false or the source
  *  changed): a poll started for one mix must never move a different one. `giveUp(message)`
  *  when the server says the mix cannot be fetched or after ~10 minutes. */
-export function awaitFinished(el, pos, load, still, giveUp, label) {
+export function awaitFinished(el, pos, load, still, giveUp, label, onStop) {
   const src0 = el.src;
   const same = () => el.src === src0 && still();
+  const stopped = () => { if (onStop) onStop(); };    // the poll ends because the listener moved on: the caller lets go of what it held
   const say = (st) => {            // one calm line, not an error: what the server has fetched so far
     let tail = '';
     if (st && st.progress > 0) tail = ` ${Math.round(st.progress * 100)} %`;
@@ -114,9 +160,9 @@ export function awaitFinished(el, pos, load, still, giveUp, label) {
   say(null);
   let tries = 0;
   const poll = async () => {
-    if (!same()) return;
+    if (!same()) { stopped(); return; }
     const st = await mixStatus(src0);
-    if (!same()) return;
+    if (!same()) { stopped(); return; }
     if (st && st.cached) { load(pos); return; }
     say(st);
     if (st && st.ok === false) { if (giveUp) giveUp(st.message || 'The mix could not be fetched'); return; }

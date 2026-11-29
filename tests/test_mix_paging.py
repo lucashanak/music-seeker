@@ -102,6 +102,8 @@ def test_each_source_is_asked_by_its_own_offset(monkeypatch):
     asyncio.run(go())
     assert seen["mc"][1] == {"term": "q", "after": mix_sources.mixcloud_cursor(39)}
     assert "after: $after" in seen["mc"][0]
+    # one brace too many made Mixcloud answer "Syntax Error: Unexpected '}'" on every page >= 2
+    assert seen["mc"][0].count("{") == seen["mc"][0].count("}")
     assert seen["ht"]["page"] == 3 and seen["ht"]["count"] == 20
     assert seen["sc"][seen["sc"].index("--playlist-start") + 1] == "21"
     assert seen["sc"][seen["sc"].index("--playlist-end") + 1] == "30" and seen["sc"][-1] == "scsearch30:q"

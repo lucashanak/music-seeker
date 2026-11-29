@@ -774,3 +774,43 @@ def test_the_client_log_is_authenticated_capped_and_never_carries_a_token(env, c
     bare = FastAPI()
     bare.include_router(player_router2.router)
     assert asyncio.run(go(bare, {"k": "x"})).status_code in (401, 403)
+
+
+def test_the_client_log_refuses_a_large_body_unread(env, caplog):
+    import logging
+    from app.routers import player as player_router2
+    caplog.set_level(logging.INFO, logger="musicseeker.mixstream")
+    app = FastAPI()
+    app.include_router(player_router2.router)
+    app.dependency_overrides[auth.get_current_user] = lambda: {"username": "big"}
+    player_router2._client_log.clear()
+
+    async def post(content, headers=None):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+            return await c.post("/api/player/client-log", content=content, headers={"Content-Type": "application/json", **(headers or {})})
+    big = '{"k":"error","em":"' + "x" * (player_router2.CLIENT_LOG_MAX_BODY + 10) + '"}'
+    assert asyncio.run(post(big)).status_code == 413
+    assert asyncio.run(post('{"k":"error"}')).status_code == 204
+    async def pieces():
+        for _ in range(8):
+            yield b'{"k":"' + b"x" * 2000        # chunked: no Content-Length to read
+    assert asyncio.run(post(pieces())).status_code == 413
+    assert asyncio.run(post("[" * 8000)).status_code == 422      # nested deep enough to exhaust the parser's stack
+    assert asyncio.run(post("not json")).status_code == 422
+    assert asyncio.run(post("[1,2]")).status_code == 422
+    lines = [x for x in caplog.records if x.getMessage().startswith("client-log")]
+    assert len(lines) == 1 and "xxxx" not in lines[0].getMessage()
+
+
+def test_the_stream_token_has_the_shape_the_client_reads_its_expiry_from():
+    """static/js/mixstream.js streamTokenExp relies on: `<urlsafe base64 of a JSON payload>.<hex HMAC>`,
+    payload first, with an integer `exp`; the signature part is not JSON."""
+    import base64
+    import json as _json
+    for tok in (auth.create_stream_token("u"), auth._create_token("u", False)):
+        head, sig = tok.split(".")
+        assert "+" not in head and "/" not in head            # the urlsafe alphabet
+        payload = _json.loads(base64.urlsafe_b64decode(head))  # padded, as the client re-pads
+        assert isinstance(payload["exp"], int)
+        assert all(c in "0123456789abcdef" for c in sig)
+    assert _json.loads(base64.urlsafe_b64decode(auth.create_stream_token("u").split(".")[0]))["aud"] == "stream"

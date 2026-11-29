@@ -540,10 +540,33 @@ pub fn run() {
                     .item(&change_server)
                     .build()?;
 
-                let menu = MenuBuilder::new(app)
+                // Copy/paste MUST sit inside a submenu. macOS takes only submenus as
+                // top-level entries of the menu bar (the first one becomes the app
+                // menu); bare items put there never get their key equivalents, so
+                // Cmd+C / Cmd+V / Cmd+A did nothing anywhere in the app — a WKWebView
+                // has no clipboard shortcuts of its own, they come from this menu.
+                let app_menu = SubmenuBuilder::new(app, "MusicSeeker")
+                    .about(None)
+                    .separator()
+                    .hide()
+                    .hide_others()
+                    .show_all()
+                    .separator()
+                    .quit()
+                    .build()?;
+                let edit_menu = SubmenuBuilder::new(app, "Edit")
+                    .undo()
+                    .redo()
+                    .separator()
+                    .cut()
                     .copy()
                     .paste()
                     .select_all()
+                    .build()?;
+
+                let menu = MenuBuilder::new(app)
+                    .item(&app_menu)
+                    .item(&edit_menu)
                     .item(&view_menu)
                     .build()?;
 

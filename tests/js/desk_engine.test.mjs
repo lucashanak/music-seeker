@@ -156,6 +156,8 @@ const elById = (id) => {
 const deskEvents = [];
 let mixStatusAnswer = { ok: true, cached: false, building: true }; // GET /api/player/mix-stream-status
 const mixStatusCalls = [];
+let tokenAnswer = null;      // GET /api/player/stream-token answers this token (404 while null)
+let tokenCalls = 0;
 let cachedNames = new Set(); // stream requests for these track names answer with audio
 const streamFetches = [];    // names of every /api/player/stream fetch (prefetch downloads)
 const heldNames = new Map(); // name → release(): such a download stays in flight until released
@@ -206,6 +208,10 @@ before(async () => {
     if (u.pathname === '/api/player/mix-stream-status') {
       mixStatusCalls.push(u.searchParams.get('url'));
       return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => mixStatusAnswer, text: async () => '{}', blob: async () => new Blob([]), body: null };
+    }
+    if (u.pathname === '/api/player/stream-token' && tokenAnswer) {
+      tokenCalls++;
+      return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({ token: tokenAnswer }), text: async () => '{}', blob: async () => new Blob([]), body: null };
     }
     if (u.pathname === '/api/player/stream') streamFetches.push(u.searchParams.get('name'));
     if (u.pathname === '/api/player/stream' && heldNames.has(u.searchParams.get('name'))) {
@@ -1797,4 +1803,531 @@ test('a load that works by itself while we wait for the finished file is kept, n
   await flush(4);
   assert.equal(a.src, src, 'the working load is kept (the server has the finished file: it is the same resource)');
   assert.equal(a.loads, loads);
+});
+
+
+// ── A stream URL's token runs out (paused overnight, or a set longer than the token) ───────
+// A token exactly as auth.create_stream_token mints it: <urlsafe base64 (padded) of the JSON payload>.<hex HMAC>
+const jwtExp = (secFromNow) => `${Buffer.from(JSON.stringify({ sub: 'u', aud: 'stream', exp: Math.floor(Date.now() / 1000) + secFromNow })).toString('base64').replace(/\+/g, '-').replace(/\//g, '_')}.${'ab'.repeat(32)}`;
+const tokenOf = (src) => new URL(src).searchParams.get('token');
+
+/** The mix on the active deck, loaded with a token that expires in `ttl` s, then `wait` s pass. */
+async function mixWithToken(ttl, wait, keepPlaying = false) {
+  mock.timers.tick(6 * 60 * 1000);                       // the cached stream token is older than the mix rule
+  tokenAnswer = jwtExp(ttl);
+  const a = await playMix();
+  assert.equal(tokenOf(a.src), tokenAnswer, 'a mix is loaded with a token minted for it');
+  if (!keepPlaying) { a.pause(); store.playerPlaying = false; }  // the watchdog must not act on it meanwhile
+  mock.timers.tick(wait * 1000);
+  return a;
+}
+const pauseIt = (a) => { a.pause(); store.playerPlaying = false; };
+
+test('a mix load mints its token anew even when the cached one is a few hours old', async () => {
+  mock.timers.tick(6 * 60 * 1000);
+  const before = tokenCalls;
+  tokenAnswer = jwtExp(6 * 3600);
+  const a = await playMix();
+  assert.equal(tokenCalls, before + 1);
+  assert.equal(tokenOf(a.src), tokenAnswer);
+});
+
+test('resume after the token expired: reloads the finished file with a new token at the old position and plays', async () => {
+  mixStatusAnswer = { ok: true, cached: true, building: false, duration: 3600 };
+  const a = await mixWithToken(60, 400);
+  a.currentTime = 1234; pauseIt(a);
+  const old = tokenOf(a.src), loads = a.loads;
+  tokenAnswer = jwtExp(6 * 3600);
+  P.resumePlayback();
+  await flush(3);
+  assert.equal(tokenOf(a.src), tokenAnswer);
+  assert.notEqual(tokenOf(a.src), old);
+  assert.equal(new URL(a.src).searchParams.get('progressive'), null, 'the finished file, which has Range');
+  assert.equal(new URL(a.src).searchParams.get('url'), MIXURL);
+  assert.equal(a.loads, loads + 1);
+  ready(a, 3600);
+  await flush();
+  assert.equal(a.currentTime, 1234, 'the position is kept');
+  assert.equal(a.paused, false, 'and it plays');
+});
+
+test('resume with a token that outlives the track: no reload, just play', async () => {
+  const a = await mixWithToken(6 * 3600, 60);
+  a.currentTime = 500; pauseIt(a);
+  const src = a.src, loads = a.loads, calls = tokenCalls;
+  P.resumePlayback();
+  await flush();
+  assert.equal(a.src, src);
+  assert.equal(a.loads, loads);
+  assert.equal(tokenCalls, calls, 'no token request');
+  assert.equal(a.paused, false);
+});
+
+test('resume with a token that is valid now but short of the track: play() at once, no await, no reload (the watchdog renews it at expiry)', async () => {
+  const a = await mixWithToken(1800, 400);
+  a.currentTime = 100; pauseIt(a);
+  const src = a.src, loads = a.loads, calls = tokenCalls;
+  P.resumePlayback();
+  assert.equal(a.paused, false, 'started synchronously, inside the gesture');
+  await flush(2);
+  assert.equal(a.src, src);
+  assert.equal(a.loads, loads);
+  assert.equal(tokenCalls, calls);
+});
+
+test('resume: a blob: source is never touched', async () => {
+  const a = await fresh({ n: 2, idx: 0 });
+  a.src = 'blob:http://test/77';
+  pauseIt(a);
+  const loads = a.loads, calls = tokenCalls;
+  P.resumePlayback();
+  await flush();
+  assert.equal(a.src, 'blob:http://test/77');
+  assert.equal(a.loads, loads);
+  assert.equal(tokenCalls, calls);
+  assert.equal(a.paused, false);
+});
+
+test('resume honours a pending restored position when the token is stale', async () => {
+  mixStatusAnswer = { ok: true, cached: true, building: false, duration: 3600 };
+  mock.timers.tick(6 * 60 * 1000);
+  store.streamToken = jwtExp(60);                         // what loadQueueState builds the URL from
+  await fresh({ n: 1, idx: 0 });
+  deckA.pause(); deckB.pause();
+  store.playerQueue = [mixItem()];
+  store.playerIndex = 0;
+  castMod._internals.ctx().primeLocal(0, 900);
+  const a = el(P.deskInfo().active);
+  assert.equal(tokenOf(a.src), store.streamToken);
+  mock.timers.tick(400 * 1000);                           // it sat overnight
+  tokenAnswer = jwtExp(6 * 3600);
+  P.resumePlayback();
+  await flush(3);
+  assert.equal(tokenOf(a.src), tokenAnswer);
+  ready(a, 3600);
+  await flush();
+  assert.equal(a.currentTime, 900);
+  assert.equal(a.paused, false);
+  store.streamToken = null;
+});
+
+test('a running mix whose token has run out and stalls is re-armed with a new token at its position', async () => {
+  mixStatusAnswer = { ok: true, cached: true, building: false, duration: 3600 };
+  const a = await mixWithToken(30, 400);
+  store.playerPlaying = true; a.paused = false; a.currentTime = 777;
+  mock.timers.tick(2000); await flush(1);                  // the watchdog notes the position
+  tokenAnswer = jwtExp(6 * 3600);
+  mock.timers.tick(6000);                                  // ... and that it does not move
+  await flush(3);
+  assert.equal(tokenOf(a.src), tokenAnswer);
+  ready(a, 3600);
+  await flush();
+  assert.equal(a.currentTime, 777);
+});
+
+test('one recovery per deck: two resumes in a row mint and reload once', async () => {
+  mixStatusAnswer = { ok: true, cached: true, building: false, duration: 3600 };
+  const a = await mixWithToken(60, 400);
+  a.currentTime = 50; pauseIt(a);
+  tokenAnswer = jwtExp(6 * 3600);
+  const loads = a.loads;
+  P.resumePlayback(); P.resumePlayback();
+  await flush(3);
+  assert.equal(a.loads, loads + 1);
+});
+
+test('a load that supersedes the token refresh is left alone', async () => {
+  mixStatusAnswer = { ok: true, cached: true, building: false, duration: 3600 };
+  const a = await mixWithToken(60, 400);
+  a.currentTime = 50; pauseIt(a);
+  tokenAnswer = jwtExp(6 * 3600);
+  P.resumePlayback();
+  store.playerQueue = tracks(1); store.playerIndex = 0;
+  await P.loadAndPlay();
+  await flush(3);
+  assert.ok(!String(el(P.deskInfo().active).src).includes('mix-stream'), 'the newer track was not replaced by the mix');
+});
+
+
+// ── Review of 847d99d: the mix recovery ─────────────────────────────────────────────────────
+const progOf = (src) => new URL(src).searchParams.get('progressive');
+const stallFor = async (n) => { for (let i = 0; i < n; i++) { mock.timers.tick(2000); await flush(1); } await flush(3); };
+
+test('R1: a mix refused as the INCOMING deck waits for its finished file; the playing track is not skipped, cut or emptied, then the mix fades in', async () => {
+  mixStatusAnswer = { ok: true, cached: false, building: true };
+  await fresh({ n: 1, idx: 0 });
+  const a = el(P.deskInfo().active);
+  a.paused = false; a.currentTime = 30;
+  store.playerQueue.push(mixItem(), { name: 'after', artist: 'x' });
+  store.playerPlaying = true;
+  store.playerIndex = 1;
+  const oldSrc = a.src;
+  const p = P.loadAndPlay();
+  await flush(2);
+  const inc = el(other(P.deskInfo().active));
+  assert.match(inc.src, /mix-stream/);
+  inc.error = { code: 4, message: '503' }; inc.readyState = 0;
+  inc.dispatchEvent(new Event('error'));
+  mock.timers.tick(2600); await flush(3);
+  await p; await flush(2);
+  await stallFor(2);
+  assert.equal(store.playerIndex, 1, 'the mix was not skipped');
+  assert.equal(a.src, oldSrc, 'the playing track was not emptied');
+  assert.equal(a.paused, false, 'and it plays on');
+  assert.equal(P.deskInfo().active, el('A') === a ? 'A' : 'B', 'no swap yet');
+  assert.ok(mixStatusCalls.length > 0, 'the server is asked about the build');
+  mixStatusAnswer = { ok: true, cached: true, building: false, duration: 3600 };
+  await stallFor(3);
+  assert.equal(progOf(inc.src), null, 'the finished file is loaded on the incoming deck');
+  ready(inc, 3600);
+  await flush(3);
+  assert.notEqual(el(P.deskInfo().active), a, 'the mix is now the live deck');
+  assert.equal(store.playerIndex, 1);
+});
+
+test('R2: an older wait that ends does not release a newer wait of the same stream', async () => {
+  mixStatusAnswer = { ok: true, cached: false, building: true };
+  const a = await playMix();
+  store.playerQueue.push({ name: 'after', artist: 'x' });
+  store.playerPlaying = true;
+  a.currentTime = 0;
+  a.error = { code: 4, message: '503' }; a.readyState = 0;
+  a.dispatchEvent(new Event('error'));
+  await flush(4);                                   // W1 waits
+  mock.timers.tick(600); await flush(1);
+  store.playerIndex = 0;
+  await P.loadAndPlay(); await flush();             // the same mix again
+  const d = el(P.deskInfo().active);
+  d.paused = false;
+  d.error = { code: 4, message: '503' }; d.readyState = 0;
+  d.dispatchEvent(new Event('error'));
+  await flush(4);                                   // W2 waits
+  assert.ok(d._mixRec, 'W2 owns the deck');
+  for (let i = 0; i < 4; i++) { mock.timers.tick(2000); await flush(2); }   // W1's poll finds its own load gone
+  assert.ok(d._mixRec, 'W1 ending did not wipe W2');
+  assert.equal(store.playerIndex, 0, 'nothing was skipped');
+});
+
+test('R3: a deck that reads paused during a wait keeps the "playing" state and the finished file starts playing', async () => {
+  mixStatusAnswer = { ok: true, cached: false, building: true };
+  const a = await playMix();
+  store.playerPlaying = true;
+  a.currentTime = 0;
+  a.error = { code: 4, message: '503' }; a.readyState = 0;
+  a.paused = true;
+  const realPlay = a.play;
+  a.play = function () { return Promise.reject(new Error('NotSupported')); };
+  a.dispatchEvent(new Event('error'));
+  await flush(3);
+  await stallFor(10);
+  assert.equal(store.playerPlaying, true, 'the icon was not flipped to paused under the wait');
+  a.play = realPlay;
+  mixStatusAnswer = { ok: true, cached: true, building: false, duration: 3600 };
+  a.error = null;
+  mock.timers.tick(3100); await flush(4);
+  assert.equal(progOf(a.src), null);
+  ready(a, 3600); await flush();
+  assert.equal(a.paused, false);
+});
+
+test('R5: a stall wait on a deck that recovers on its own never seeks back; a real error during it is still recovered', async () => {
+  mixStatusAnswer = { ok: true, cached: false, building: true };
+  const a = await playMix();
+  store.playerPlaying = true;
+  a.currentTime = 600;
+  await stallFor(8);                                // frozen: the watchdog re-arms into a wait
+  assert.ok(a._mixRec, 'a wait is running');
+  for (let i = 0; i < 20; i++) { a.currentTime += 45; mock.timers.tick(2000); await flush(1); }
+  const before = a.currentTime;
+  mixStatusAnswer = { ok: true, cached: true, building: false, duration: 3600 };
+  mock.timers.tick(3100); await flush(4);
+  assert.ok(a.currentTime >= before, `${a.currentTime} is not behind ${before}`);
+});
+
+test('R5b: a real error on a deck whose wait began as a stall goes to the recovery', async () => {
+  mixStatusAnswer = { ok: true, cached: false, building: true };
+  const a = await playMix();
+  store.playerPlaying = true;
+  a.currentTime = 600;
+  await stallFor(8);
+  assert.ok(a._mixRec);
+  mixStatusAnswer = { ok: true, cached: true, building: false, duration: 3600 };
+  a.error = { code: 2, message: 'net' }; a.readyState = 0;
+  a.dispatchEvent(new Event('error'));
+  await flush(4);
+  assert.equal(progOf(a.src), null, 'the finished file at once');
+  ready(a, 3600); await flush();
+  assert.equal(a.currentTime, 600);
+});
+
+test('R6: a recovery load that fails before its metadata keeps the position', async () => {
+  mixStatusAnswer = { ok: true, cached: false, building: true };
+  const a = await playMix();
+  store.playerPlaying = true;
+  a.currentTime = 2100;
+  a.dispatchEvent(new Event('ended'));              // premature end: the finished file is loaded at 2100
+  await flush(3);
+  assert.equal(progOf(a.src), null);
+  a.error = { code: 4, message: '503' }; a.readyState = 0;   // refused before any metadata (currentTime reads 0)
+  a.dispatchEvent(new Event('error'));
+  await flush(4);
+  mixStatusAnswer = { ok: true, cached: true, building: false, duration: 3600 };
+  a.error = null;
+  mock.timers.tick(5000); await flush(4);
+  ready(a, 3600); await flush();
+  assert.equal(a.currentTime, 2100, 'not back at 0:00');
+});
+
+test('R8: a wait whose poll ends because the source changed lets go of the watchdog net', async () => {
+  mixStatusAnswer = { ok: true, cached: false, building: true };
+  const a = await playMix();
+  store.playerQueue.push({ name: 'after', artist: 'x' });
+  store.playerPlaying = true;
+  a.currentTime = 100;
+  a.error = { code: 2, message: 'net' }; a.readyState = 0;
+  a.dispatchEvent(new Event('error'));
+  await flush(4);                                   // a wait
+  mixStatusAnswer = { ok: true, cached: true, building: false, duration: 3600 };
+  P.seekLocal(900);                                 // the user seeks: the finished file is loaded, the wait's source is gone
+  await flush(4);
+  mock.timers.tick(3100); await flush(4);           // the poll notices and stops
+  ready(a, 3600); await flush();
+  a.paused = false;
+  a.error = { code: 3, message: 'decode' };         // an error whose event was missed
+  const idx = store.playerIndex;
+  elById('toastMsg').textContent = '';
+  await stallFor(4);
+  assert.notEqual(store.playerIndex, idx, 'the watchdog net is on again: the broken track is skipped');
+});
+
+test('R9: a recovery started for one load never acts on a newer one', async () => {
+  mixStatusAnswer = { ok: true, cached: true, building: false, duration: 3600 };
+  const a = await playMix();
+  store.playerQueue = [mixItem(), mixItem()];
+  store.playerIndex = 0;
+  store.playerPlaying = true;
+  a.currentTime = 100;
+  a.error = { code: 2, message: 'net' }; a.readyState = 0;
+  a.dispatchEvent(new Event('error'));              // recovery waits on mixStatus ...
+  store.playerIndex = 0;
+  const loading = P.loadAndPlay();                  // ... a newer load of the same mix supersedes it, same src
+  await flush(4); await loading; await flush(3);
+  const d = el(P.deskInfo().active);
+  const loads = d.loads;
+  await flush(3);
+  assert.equal(d.loads, loads, 'the old recovery did not reload the newer load');
+});
+
+
+// ── Verification review: real token format, incoming-mix wait, token timeout ───────────────
+test('V-T1: an ordinary live track resumed with a valid server-format token: no await, no reload, no token request', async () => {
+  store.streamToken = jwtExp(6 * 3600);
+  tokenAnswer = jwtExp(6 * 3600);
+  const a = await fresh({ n: 2, idx: 0, dur: 240 });
+  a.currentTime = 60; pauseIt(a);
+  const src = a.src, loads = a.loads, calls = tokenCalls;
+  mock.timers.tick(10 * 60 * 1000);
+  P.resumePlayback();
+  assert.equal(a.paused, false, 'play() ran synchronously');
+  await flush(3);
+  assert.equal(a.src, src);
+  assert.equal(a.loads, loads);
+  assert.equal(tokenCalls, calls);
+  store.streamToken = null; tokenAnswer = null;
+});
+
+test('V-T2: a session token in the URL (the stream-token fallback) is judged by its own exp', async () => {
+  const a = await fresh({ n: 2, idx: 0, dur: 240 });
+  a.src = `http://test/api/player/stream?name=x&artist=y&token=${encodeURIComponent(jwtExp(-10))}`;   // expired
+  a.currentTime = 60; pauseIt(a);
+  tokenAnswer = jwtExp(6 * 3600);
+  mock.timers.tick(6 * 60 * 1000);
+  const loads = a.loads;
+  P.resumePlayback();
+  await flush(3);
+  assert.equal(a.loads, loads + 1, 'expired: reloaded');
+  assert.equal(tokenOf(a.src), tokenAnswer);
+  a.src = `http://test/api/player/stream?name=x&artist=y&token=${encodeURIComponent(jwtExp(3600))}`;   // valid
+  pauseIt(a);
+  const l2 = a.loads;
+  P.resumePlayback();
+  await flush(2);
+  assert.equal(a.loads, l2, 'valid: not reloaded');
+  tokenAnswer = null;
+});
+
+test('V-C1: a token request that hangs does not hold Play: it falls back to a plain play() after the timeout', async () => {
+  const a = await fresh({ n: 2, idx: 0, dur: 240 });
+  a.src = `http://test/api/player/stream?name=x&artist=y&token=${encodeURIComponent(jwtExp(-10))}`;
+  a.currentTime = 60; pauseIt(a);
+  mock.timers.tick(6 * 60 * 1000);
+  const orig = globalThis.fetch;
+  globalThis.fetch = (url, o) => (String(url).includes('/stream-token') ? new Promise(() => {}) : orig(url, o));
+  try {
+    P.resumePlayback(); await flush(3);
+    assert.equal(a.paused, true, 'waiting for the token');
+    mock.timers.tick(9000); await flush(3);
+    assert.equal(a.paused, false, 'plain play() after the timeout');
+    assert.equal(a._tokRec, false, 'the recovery slot is free again');
+    // and the hung request does not hold the shared mint slot: a later mint (a mix load) is answered
+    globalThis.fetch = orig;
+    tokenAnswer = jwtExp(6 * 3600);
+    mock.timers.tick(6 * 60 * 1000);
+    let minted = null;
+    import('../../static/js/api.js').then((api) => api.freshStreamToken(5 * 60 * 1000)).then((t) => { minted = t; });
+    await flush(3);
+    assert.equal(minted, tokenAnswer, 'a later mint is not stuck behind the hung one');
+    tokenAnswer = null;
+  } finally { globalThis.fetch = orig; }
+});
+
+async function incomingWait() {
+  mixStatusAnswer = { ok: true, cached: false, building: true };
+  await fresh({ n: 1, idx: 0, dur: 240 });
+  const a = el(P.deskInfo().active); a.paused = false; a.currentTime = 30;
+  store.playerQueue.push(mixItem(), { name: 'after', artist: 'x' });
+  store.playerPlaying = true; store.playerIndex = 1;
+  const p = P.loadAndPlay(); await flush(2);
+  const inc = el(other(P.deskInfo().active));
+  inc.error = { code: 4, message: '503' }; inc.readyState = 0; inc.dispatchEvent(new Event('error'));
+  mock.timers.tick(2600); await flush(3);
+  await p; await flush(2);
+  return { a, inc };
+}
+
+test('V-B1: a pause during the incoming-mix wait holds: the finished mix comes up paused, no crossfade, no sound', async () => {
+  const { a, inc } = await incomingWait();
+  window._androidMediaAction('pause');          // a real pause action: the media key / the button
+  a.pause(); store.playerPlaying = false;
+  await flush(2);
+  mixStatusAnswer = { ok: true, cached: true, building: false, duration: 3600 };
+  mock.timers.tick(3100); await flush(4);
+  const live = el(P.deskInfo().active);
+  assert.equal(live.paused, true, 'nothing plays');
+  assert.equal(inc.paused, true);
+  assert.equal(store.playerPlaying, false);
+  assert.match(live.src, /mix-stream/, 'the mix is the live deck, waiting for Play');
+  assert.equal(inc.src === '' || live === inc, true);
+  assert.equal(G.nodes[P.deskInfo().active].gain.gain.value, 1, 'the live deck is at full level (no fade pending)');
+});
+
+test('V-B2: the old track ending during the incoming-mix wait does not advance past the mix', async () => {
+  const { a, inc } = await incomingWait();
+  a.currentTime = 240; a.ended = true;
+  a.pause();                                     // a real element fires `pause` BEFORE `ended`
+  a.dispatchEvent(new Event('ended'));
+  await flush(4); mock.timers.tick(1000); await flush(4);
+  assert.equal(store.playerPlaying, true, 'a natural end is not the listener pausing');
+  assert.equal(store.playerIndex, 1, 'still on the mix');
+  assert.ok(inc._mixRec, 'still waiting for it');
+  mixStatusAnswer = { ok: true, cached: true, building: false, duration: 3600 };
+  await stallFor(3);
+  assert.equal(progOf(inc.src), null);
+  ready(inc, 3600); await flush(3);
+  assert.equal(el(P.deskInfo().active), inc, 'the mix starts when it is ready');
+  assert.equal(inc.paused, false, 'and it plays');
+  assert.equal(store.playerIndex, 1);
+});
+
+test('V-B2b: a queue save during the incoming-mix wait does not put the old track\'s position on the mix', async () => {
+  const { a } = await incomingWait();
+  a.currentTime = 123;
+  const user0 = store.currentUser;
+  store.currentUser = { username: 't' };
+  const bodies = [];
+  const orig = globalThis.fetch;
+  globalThis.fetch = async (url, o) => { if (String(url).includes('/api/player/queue') && o && o.body) bodies.push(JSON.parse(o.body)); return orig(url, o); };
+  try {
+    await P.flushQueue(); await flush(2);
+  } finally { globalThis.fetch = orig; store.currentUser = user0; }
+  assert.ok(bodies.length, 'a save was sent');
+  assert.equal(bodies.at(-1).current_index, 1);
+  assert.equal(bodies.at(-1).position_seconds, 0);
+});
+
+test('V-D: the mix erroring after the swap: the outgoing track is the live deck again at full level, and the mix waits', async () => {
+  mixStatusAnswer = { ok: true, cached: false, building: true };
+  await fresh({ n: 1, idx: 0, dur: 240 });
+  const a = el(P.deskInfo().active); a.paused = false; a.currentTime = 30;
+  store.playerQueue.push(mixItem(), { name: 'after', artist: 'x' });
+  store.playerPlaying = true; store.playerIndex = 1;
+  const p = P.loadAndPlay(); await flush(2);
+  const inc = el(other(P.deskInfo().active));
+  mock.timers.tick(2600); await flush(3); await p; await flush(2);      // canplay timed out: swapped
+  assert.equal(el(P.deskInfo().active), inc, 'swapped to the mix');
+  const oldSrc = a.src;
+  inc.error = { code: 4, message: '503' }; inc.readyState = 0; inc.dispatchEvent(new Event('error'));
+  await flush(4);
+  assert.equal(el(P.deskInfo().active), a, 'the outgoing track is live again');
+  assert.equal(a.src, oldSrc);
+  assert.equal(a.paused, false);
+  assert.equal(G.nodes[P.deskInfo().active].gain.gain.value, 1);
+  assert.ok(inc._mixRec, 'the mix waits');
+  assert.equal(store.playerIndex, 1);
+  mixStatusAnswer = { ok: true, cached: true, building: false, duration: 3600 };
+  inc.error = null;
+  await stallFor(3);
+  ready(inc, 3600); await flush(3);
+  assert.equal(el(P.deskInfo().active), inc, 'then the mix fades in');
+});
+
+test('V-B4: the desk is not lent a deck that a mix waits on', async () => {
+  const { inc } = await incomingWait();
+  assert.equal(P.deskLend(), null);
+  assert.ok(inc._mixRec);
+});
+
+
+// ── Last round: an expired token that cannot be renewed, swap-back state ───────────────────
+const expiredUrl = () => `http://test/api/player/stream?name=x&artist=y&token=${encodeURIComponent(jwtExp(-10))}`;
+
+test('N3: an expired token and a failing /stream-token: the expiry refresh runs once per source, then the ordinary skip logic takes over', async () => {
+  const a = await fresh({ n: 3, idx: 0, dur: 240 });
+  store.streamToken = jwtExp(-10);                 // the mint falls back to this expired token
+  tokenAnswer = null;
+  a.src = expiredUrl();
+  a.paused = false; a.currentTime = 60; store.playerPlaying = true;
+  mock.timers.tick(6 * 60 * 1000);
+  const loads = a.loads, idx = store.playerIndex;
+  await stallFor(45);                              // 90 s of a frozen deck
+  store.streamToken = null;
+  assert.ok(a.loads - loads <= 1, `reloaded ${a.loads - loads} times`);
+  assert.notEqual(store.playerIndex, idx, 'given up on and skipped as on HEAD');
+});
+
+test('N3b: a resume whose mint fails plays the existing URL once and does not reload', async () => {
+  const a = await fresh({ n: 2, idx: 0, dur: 240 });
+  store.streamToken = jwtExp(-10); tokenAnswer = null;
+  a.src = expiredUrl();
+  a.currentTime = 60; pauseIt(a);
+  mock.timers.tick(6 * 60 * 1000);
+  const loads = a.loads;
+  P.resumePlayback(); await flush(3);
+  assert.equal(a.loads, loads);
+  assert.equal(a.paused, false);
+  pauseIt(a);
+  P.resumePlayback(); await flush(2);              // the second press: no second refresh
+  store.streamToken = null;
+  assert.equal(a.loads, loads);
+  assert.equal(a.paused, false);
+});
+
+test('swap-back leaves prefetch running (the crossfade-complete timer that resumes it was torn down)', async () => {
+  mixStatusAnswer = { ok: true, cached: false, building: true };
+  await fresh({ n: 1, idx: 0, dur: 240 });
+  const a = el(P.deskInfo().active); a.paused = false; a.currentTime = 30;
+  store.playerQueue.push(mixItem(), { name: 'after', artist: 'x' });
+  store.playerPlaying = true; store.playerIndex = 1;
+  const p = P.loadAndPlay(); await flush(2);
+  const inc = el(other(P.deskInfo().active));
+  mock.timers.tick(2600); await flush(3); await p; await flush(2);
+  assert.equal(el(P.deskInfo().active), inc);
+  prefetch.pausePrefetch();                         // what the uncached incoming path did before the swap
+  inc.error = { code: 4, message: '503' }; inc.readyState = 0; inc.dispatchEvent(new Event('error'));
+  await flush(4);
+  assert.equal(el(P.deskInfo().active), a);
+  streamFetches.length = 0;
+  prefetch.prefetchTrack('pf-after-swapback', 'a');
+  await flush(2);
+  assert.ok(streamFetches.includes('pf-after-swapback'), 'prefetch is not left paused');
 });
