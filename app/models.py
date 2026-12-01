@@ -28,6 +28,10 @@ class MixFollowRequest(BaseModel):
     url: str = ""
 
 
+class MixPrefsUpdate(BaseModel):
+    auto_download_new: bool | None = None
+
+
 class MixFollowUpdate(BaseModel):
     auto_download: bool | None = None
     min_kbps: int | None = None

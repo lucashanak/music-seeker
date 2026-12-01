@@ -25,6 +25,13 @@ Guards (what this protects, and from what):
    declared) is never cached;
  - the cache is bounded (MAX_CACHE_BYTES, oldest first, never a file being sent or
    touched in the last 5 minutes) and so is one file (MAX_FILE_BYTES);
+ - WebKit (the macOS app, Safari, iOS) cannot follow a growing MP4 (its first request is a
+   Range probe), so the same ffmpeg writes a SECOND copy as an HLS EVENT playlist of TS
+   segments (`<base>.hls.m3u8`, `<base>.hls.NNNNN.ts`, flat in the cache directory so the
+   size accounting and the eviction see them) — only when the request that started the build
+   asked for it (`hls=1`). The playlist grows while the set is fetched and gets ENDLIST only
+   when the whole build was verified; the segments go HLS_IDLE after the last request once
+   the plain file exists, and at once when the build fails;
  - nothing is held in memory: bytes go pipe to pipe to disk, and the page cache the
    file fills is given back every PAGECACHE_EVERY bytes (the container is limited to
    2 GiB and counts page cache — it was OOM-killed twice by file work).
@@ -35,6 +42,7 @@ import hashlib
 import logging
 import os
 import re
+import secrets
 import signal
 import tempfile
 import time
@@ -69,6 +77,20 @@ FAIL_MAX = 200
 USER_BUILDS = 2
 GLOBAL_BUILDS = 4
 PAGECACHE_EVERY = 32 * 1024 * 1024
+HLS_TIME = 4                 # seconds per HLS segment (the first one is what the listener waits for)
+HLS_TRUNCATE_MAX = 15.0      # ... until the page load has fetched a segment, but never for longer than this
+HLS_CLEAN_AFTER = 35.0       # a written segment this old is clean on disk: its page cache can go without an fsync
+HLS_BANDWIDTH = 320000       # the (single) variant of the master playlist; a hint the player never acts on here
+HLS_ROOM = 200 * 1024 * 1024   # a build gets an HLS copy only if the cache has this much room beside what is in it
+HLS_FIRST_SEGMENTS = 2       # a session's FIRST playlist lists only this many: AVFoundation starts a growing playlist ~3 segments from its end, not at 0
+HLS_IDLE = 300.0             # the HLS copy of a finished set goes after this long without a request for it
+HLS_PRESSURE_IDLE = 60.0     # ... and when a new build finds the cache full, after only this long
+HLS_FORMATS = ("frag", "mp3")   # AAC and MP3 are copied into TS segments as they are; Opus/Vorbis are not
+HLS_WAIT = 20.0              # how long a playlist request waits for the first segment
+HLS_KEEP = 25.0              # a playlist/segment request keeps the build alive this long
+_HLS_SID = re.compile(r"^[A-Za-z0-9_-]{6,32}$")
+_HLS_SEG = re.compile(r"^([0-9a-f]{8})\.\d{5}\.ts$")
+_HLS_BASE = re.compile(r"^[0-9a-f]{20}$")
 
 SELECTOR = mixes.FORMAT_SELECTOR   # the download's: AAC before Opus, never a 30 s preview
 
@@ -91,6 +113,26 @@ _FORMATS = {
     "mp3": ("mp3", "audio/mpeg", ["-c:a", "copy", "-f", "mp3"]),
 }
 _FALLBACK = ("mp3", "audio/mpeg", ["-c:a", "libmp3lame", "-b:a", "192k", "-f", "mp3"])   # a codec we know nothing of
+# The same two outputs when the HLS copy is written too (-f tee, see _run).
+_TEE_MAIN = {
+    "frag": "f=mp4:movflags=frag_keyframe+delay_moov+default_base_moof:frag_duration=2000000:bsfs/a=aac_adtstoasc",
+    "mp3": "f=mp3",
+}
+# The tee muxer has no codec-tag table, so a copied stream keeps its INPUT tag. An AAC set that
+# arrives as MPEG-TS (every Mixcloud HLS source) carries the TS stream type 0x0F there; the MP4
+# slave refuses it ("Tag incompatible with output codec id", error writing header), tee carries
+# on with the HLS slave alone and ffmpeg exits 0 over an EMPTY main file: the build "failed:
+# output of 0 bytes" ~15 s in, its HLS copy was deleted and the listener ran dry after the
+# 7-10 minutes already buffered (2026-11-30). A plain MP4 output resets the tag by itself.
+_TEE_TAG = {"frag": ["-tag:a", "mp4a"]}
+
+
+def _tee_spec(ext: str, tmp: str, seg_pattern: str, playlist: str) -> str:
+    """The -f tee argument: the main file and the HLS copy. `onfail=ignore` on the HLS slave."""
+    return (f"[{_TEE_MAIN[ext]}]{tmp}|[f=hls:hls_time={HLS_TIME}:hls_playlist_type=event:"
+            f"hls_flags=temp_file+independent_segments:hls_segment_filename={seg_pattern}:onfail=ignore]{playlist}")
+
+
 # Finished files, best first: the plain MP4 (moov up front, a real duration) before the
 # fragmented one a failed remux leaves.
 _EXTS = ["m4a", "frag", "opus", "ogg", "mp3"]
@@ -129,9 +171,12 @@ class _Lease:
 
 class Build:
     """One build of one URL, shared by every request for it."""
-    def __init__(self, base: str, user: str):
+    def __init__(self, base: str, user: str, want_hls: bool = False):
         self.base = base                      # cache path without extension
         self.user = user
+        self.want_hls = want_hls              # the request that started the build was a WebKit one
+        self.hls = False                      # ffmpeg really writes the HLS copy (known once the codec is)
+        self.hls_released: set[str] = set()   # segments whose page cache was already handed back
         self.fmt: asyncio.Future = asyncio.get_running_loop().create_future()   # (ext, mime, path)
         self.task: asyncio.Task | None = None
         self.listeners = 0
@@ -249,7 +294,9 @@ def sweep_stale() -> None:
         with os.scandir(CACHE_DIR) as it:
             for e in it:
                 doomed = e.name.endswith(".frag") and os.path.exists(e.path[:-5] + ".m4a")
-                if e.name.endswith(".tmp") or e.name.startswith("probe-") or doomed:
+                # ".hls.": the HLS copy of a build that died with the process (nobody can be
+                # following it — its sessions lived in memory) or of one that finished.
+                if e.name.endswith(".tmp") or e.name.startswith("probe-") or doomed or ".hls." in e.name:
                     try:
                         os.unlink(e.path)
                     except OSError:
@@ -273,7 +320,12 @@ def _ensure_dir() -> None:
 async def _kill(proc) -> None:
     """Kill the process AND its children: both are started as session leaders, because
     yt-dlp may run an ffmpeg of its own and an orphan of that would keep the pipe (and the
-    download) alive after yt-dlp itself is gone."""
+    download) alive after yt-dlp itself is gone.
+
+    The transport is closed BEFORE waiting: a killed yt-dlp leaves unread output in its stdout pipe,
+    the stream reader paused that pipe at its buffer limit, and `proc.wait()` only returns once every
+    pipe has disconnected — so it sat out its whole 10 s timeout (and left the transport open for the
+    garbage collector, "Event loop is closed" when the loop was gone by then)."""
     if proc is not None and proc.returncode is None:
         try:
             os.killpg(proc.pid, signal.SIGKILL)
@@ -283,6 +335,12 @@ async def _kill(proc) -> None:
             except Exception:
                 pass
     if proc is not None:
+        transport = getattr(proc, "_transport", None)
+        if transport is not None:
+            try:
+                transport.close()
+            except Exception:
+                pass
         try:
             await asyncio.wait_for(proc.wait(), timeout=10)
         except Exception:
@@ -313,6 +371,7 @@ async def _probe_codec(first: bytes) -> str | None:
             os.unlink(probe)
         except OSError:
             pass
+        await _kill(proc)             # a finished ffprobe too: its pipe transport is closed now, not whenever it is collected
     name = (out or b"").decode("utf-8", "replace").strip().splitlines()
     return name[0].strip().lower() if name else None
 
@@ -390,14 +449,297 @@ def _drop_doomed() -> None:
         pass
 
 
-def _evict() -> None:
-    """player.evict_cache_dir, saying which files went."""
+# ── The HLS copy (WebKit) ──────────────────────────────────────────────────────────────────
+class _Hls:
+    """The HLS copy of ONE build (`gen` names it: segment files and URLs carry it, so nothing of
+    an earlier build of the same URL can be mistaken for this one's — in the disk cache, the
+    browser's HTTP cache, or after a restart). `complete`: the whole set was fetched AND
+    verified, so the playlist may say ENDLIST. `sids`: per page load, when its first playlist
+    was asked for and whether it has fetched a segment yet."""
+    def __init__(self):
+        self.gen = secrets.token_hex(4)
+        self.complete = False
+        self.touched = time.monotonic()
+        self.sids: dict[str, list] = {}      # sid -> [first seen, fetched a segment]
+
+
+_hls: dict[str, _Hls] = {}            # cache base -> its HLS copy
+_hls_timer: asyncio.TimerHandle | None = None
+
+
+def hls_playlist_path(base: str) -> str:
+    return f"{base}.hls.m3u8"
+
+
+def _hls_files(base: str) -> list[str]:
+    prefix = os.path.basename(base) + ".hls."
+    try:
+        return [os.path.join(CACHE_DIR, n) for n in os.listdir(CACHE_DIR) if n.startswith(prefix)]
+    except OSError:
+        return []
+
+
+def _unlink_all(paths: list[str]) -> None:
+    for path in paths:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+def _drop_hls(base: str) -> None:
+    """Forget the copy at once (its generation is no longer served: a refresh of its playlist
+    is answered 410) and delete its files — a long set has thousands, so beyond a handful the
+    unlinking runs in a worker thread, not on the event loop. The list is taken NOW: a build
+    that starts afterwards has another generation and its files are not in it."""
+    _hls.pop(base, None)
+    paths = _hls_files(base)
+    if len(paths) > 40:
+        try:
+            asyncio.get_running_loop().run_in_executor(None, _unlink_all, paths)
+            return
+        except RuntimeError:
+            pass
+    _unlink_all(paths)
+
+
+_bg: set = set()
+
+
+def _playlist_seconds(path: str) -> float:
+    total = 0.0
+    for ln in (_read_playlist(path) or "").splitlines():
+        if ln.startswith("#EXTINF:"):
+            try:
+                total += float(ln[8:].split(",")[0])
+            except ValueError:
+                pass
+    return total
+
+
+def _release_hls_cache(build: "Build", final: bool = False) -> None:
+    """Hand the page cache of finished segments back (the container's memory limit counts it).
+    Runs in a worker thread, never inside the pump. No fsync per segment (a long set has
+    thousands: measured, it stalled the pump): a segment older than the kernel's dirty-expire
+    time is clean and DONTNEED frees it; a younger one waits for the next round. `final`: the
+    build is over, nothing is written any more, flush and free what is left."""
+    now = time.time()
+    for path in _hls_files(build.base):
+        if not path.endswith(".ts") or path in build.hls_released:
+            continue
+        try:
+            age = now - os.stat(path).st_mtime
+        except OSError:
+            continue
+        if age < HLS_CLEAN_AFTER and not final:
+            continue
+        build.hls_released.add(path)
+        try:
+            fd = os.open(path, os.O_RDONLY)
+        except OSError:
+            continue
+        try:
+            if final and age < HLS_CLEAN_AFTER:
+                os.fsync(fd)
+            os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+        except (OSError, AttributeError):
+            pass
+        finally:
+            os.close(fd)
+
+
+def _drop_idle_hls(idle: float | None = None) -> None:
+    """Drop the HLS copies of finished sets nobody has asked for in `idle` seconds (HLS_IDLE)."""
+    idle = HLS_IDLE if idle is None else idle
+    now = time.monotonic()
+    for base, h in list(_hls.items()):
+        if h.complete and now - h.touched > idle:
+            logger.info("mix stream: HLS copy %s dropped (idle %.0fs, the plain file serves later plays)",
+                        os.path.basename(base), now - h.touched)
+            _drop_hls(base)
+
+
+def _hls_tick() -> None:
+    global _hls_timer
+    _hls_timer = None
+    _drop_idle_hls()
+    if any(h.complete for h in _hls.values()):
+        _arm_hls_timer()
+
+
+def _arm_hls_timer() -> None:
+    global _hls_timer
+    if _hls_timer is None:
+        try:
+            _hls_timer = asyncio.get_running_loop().call_later(60.0, _hls_tick)
+        except RuntimeError:
+            pass
+
+
+def hls_touch(base: str) -> None:
+    h = _hls.get(base)
+    if h is not None:
+        h.touched = time.monotonic()
+
+
+def valid_sid(sid: str) -> bool:
+    return bool(_HLS_SID.match(sid or ""))
+
+
+def hls_active(build: "Build") -> bool:
+    return bool(build is not None and build.hls)
+
+
+def build_for_base(base: str) -> "Build | None":
+    for b in _builds.values():
+        if b.base == base:
+            return b
+    return None
+
+
+def hls_master(curl: str, sid: str, token: str) -> str:
+    """What `mix-stream?hls=1` answers while the set is being built: a master playlist with ONE
+    variant, whose URL names this build's generation. The media playlist is what the player
+    refreshes from then on, so a refresh can never be mistaken for a first request or answered
+    with another kind of file (a restart, a dropped copy, a rebuild: the generation is gone, 410)."""
+    base = cache_base(curl)
+    h = _hls.get(base)
+    if h is None:
+        raise MixStreamError(410, "This mix stream has ended — reload it")
+    from urllib.parse import quote
+    url = f"/api/player/mix-hls/{os.path.basename(base)}/{h.gen}.m3u8?token={quote(token or '', safe='')}&sid={quote(sid, safe='')}"
+    return f"#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-STREAM-INF:BANDWIDTH={HLS_BANDWIDTH}\n{url}\n"
+
+
+def _read_playlist(path: str) -> str | None:
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+async def hls_media(base_name: str, gen: str, sid: str, token: str, budget: float) -> str:
+    """The media playlist of one build, rewritten from ffmpeg's: every segment line becomes an
+    absolute URL carrying the caller's token and sid, ffmpeg's ENDLIST is dropped and put back
+    only when the build finished and was verified, and — until this page load has fetched its
+    first segment — only HLS_FIRST_SEGMENTS are listed (AVFoundation starts a growing playlist
+    ~3 segments before its end: a load that began while the build was minutes ahead would start
+    there, not at 0:00; WebKit asks for the playlist several times at start, so "the first
+    request" is not the rule, "nothing fetched yet" is). Raises MixStreamError."""
+    if not _HLS_BASE.match(base_name or ""):
+        raise MixStreamError(404, "No such playlist")
+    base = os.path.join(CACHE_DIR, base_name)
+    h = _hls.get(base)
+    if h is None or h.gen != gen:
+        raise MixStreamError(410, "This mix stream has ended — reload it")
+    build = build_for_base(base)
+    path = hls_playlist_path(base)
+    deadline = time.monotonic() + min(HLS_WAIT, budget)
+    while True:
+        text = _read_playlist(path)
+        if text and "#EXTINF" in text:
+            break
+        if _hls.get(base) is not h:
+            raise MixStreamError(410, "This mix stream has ended — reload it")
+        if build is None:
+            raise MixStreamError(410, "This mix stream has ended — reload it")
+        if build.task is None or build.task.done():
+            raise MixStreamError(502, "Could not fetch this mix")
+        if time.monotonic() > deadline:
+            build.keep(KEEP_AFTER_503)
+            raise MixStreamError(504, "The mix is taking too long to start")
+        await asyncio.sleep(0.1)
+    now = time.monotonic()
+    h.touched = now
+    st = h.sids.get(sid)
+    if st is None:
+        if len(h.sids) >= 200:
+            h.sids.pop(next(iter(h.sids)))
+        st = h.sids[sid] = [now, False]
+    truncate = not st[1] and now - st[0] < HLS_TRUNCATE_MAX
+    name = os.path.basename(base)
+    seg_re = re.compile(r"^" + re.escape(name) + r"\.hls\." + re.escape(h.gen) + r"\.(\d{5})\.ts$")
+    head: list[str] = []
+    segs: list[tuple[str, str]] = []
+    extinf = None
+    for ln in text.splitlines():
+        ln = ln.strip()
+        if not ln or ln.startswith("#EXT-X-ENDLIST"):
+            continue
+        if ln.startswith("#EXTINF"):
+            extinf = ln
+        elif ln.startswith("#"):
+            if not segs and extinf is None:
+                head.append(ln)
+        elif extinf is not None:
+            m = seg_re.match(ln)
+            if m:
+                segs.append((extinf, m.group(1)))
+            extinf = None
+    total = len(segs)
+    if truncate:
+        segs = segs[:HLS_FIRST_SEGMENTS]
+    from urllib.parse import quote
+    q = f"?token={quote(token or '', safe='')}&sid={quote(sid, safe='')}"
+    out = list(head)
+    for ext_line, n in segs:
+        out.append(ext_line)
+        out.append(f"/api/player/mix-hls/{name}/{h.gen}.{n}.ts{q}")
+    if h.complete and len(segs) == total:
+        out.append("#EXT-X-ENDLIST")
+    if build is not None:
+        build.keep(HLS_KEEP)
+        if truncate and total > HLS_FIRST_SEGMENTS or st[0] == now:
+            logger.info("mix stream HLS session %s: playlist %d of %d segments (%s), %.1fs after the build started",
+                        sid[:6], len(segs), total, "first view" if truncate else "full", now - build.started)
+    return "\n".join(out) + "\n"
+
+
+def hls_segment_file(base_name: str, name: str, sid: str = "") -> str | None:
+    """The finished segment `name` (`<gen>.NNNNN.ts`) of the copy cached under `base_name`, or
+    None: a segment of another build, of a dropped copy, or not (yet) finished is not served."""
+    m = _HLS_SEG.match(name or "")
+    if not (_HLS_BASE.match(base_name or "") and m):
+        return None
+    base = os.path.join(CACHE_DIR, base_name)
+    h = _hls.get(base)
+    if h is None or h.gen != m.group(1):
+        return None
+    path = f"{base}.hls.{name}"
+    if not os.path.isfile(path):
+        return None
+    h.touched = time.monotonic()
+    st = h.sids.get(sid)
+    if st is not None:
+        st[1] = True                       # this page load has what it needs to start where it was told to
+    b = build_for_base(base)
+    if b is not None:
+        b.keep(HLS_KEEP)
+    return path
+
+
+def _in_use_hls_file(path: str) -> bool:
+    name = os.path.basename(path)
+    return ".hls." in name and os.path.join(CACHE_DIR, name.split(".hls.", 1)[0]) in _hls
+
+
+def _evict(limit: int | None = None) -> None:
+    """player.evict_cache_dir (down to `limit`, default MAX_CACHE_BYTES), saying which files went."""
+    _drop_idle_hls()
     _drop_doomed()
+    if _dir_total() > MAX_CACHE_BYTES:
+        # Over the bound: the HLS copy of a set nobody has fetched from lately goes BEFORE anybody's
+        # finished file is evicted (it is a second representation, the plain file serves later plays).
+        _drop_idle_hls(HLS_PRESSURE_IDLE)
     try:
         before = set(os.listdir(CACHE_DIR))
     except OSError:
         before = set()
-    player.evict_cache_dir(CACHE_DIR, MAX_CACHE_BYTES)
+    # An HLS copy that is in use is ONE unit: the sweep ranks single files, and a segment written but
+    # not yet fetched has only its build-time mtime (the volume is noatime) — it would go first, while
+    # the playlist still lists it. Copies leave only whole, through _drop_idle_hls.
+    player.evict_cache_dir(CACHE_DIR, MAX_CACHE_BYTES if limit is None else limit, skip=_in_use_hls_file)
     try:
         gone = before - set(os.listdir(CACHE_DIR))
     except OSError:
@@ -429,8 +771,10 @@ async def _run(curl: str, source: str, build: Build) -> str | None:
     """Fetch `curl` into build.base + ext. Returns the finished path or None."""
     ytdlp = ffmpeg = None
     tmp = None
+    success = False
     pump_task = None
     info_task = None
+    err_task = ff_task = None
     try:
         _ensure_dir()
         info_task = asyncio.ensure_future(_expected_duration(curl))
@@ -467,14 +811,26 @@ async def _run(curl: str, source: str, build: Build) -> str | None:
             # its index at the end cannot be read from a pipe at all) is not re-encoded into
             # something that "works" — it is a failure, remembered for FAIL_TTL.
             raise RuntimeError("unidentifiable stream (not readable from a pipe)")
-        ext, mime, out_args = _FORMATS.get(codec, _FALLBACK)
-        logger.info("mix stream %s: codec %s, building a .%s (format learned after %.1fs)", curl, codec, ext, time.monotonic() - build.started)
+        known = _FORMATS.get(codec)
+        ext, mime, out_args = known or _FALLBACK
+        build.hls = bool(build.want_hls and known and ext in HLS_FORMATS)
+        logger.info("mix stream %s: codec %s, building a .%s%s (format learned after %.1fs)", curl, codec, ext,
+                    " + HLS" if build.hls else "", time.monotonic() - build.started)
         final = f"{build.base}.{ext}"
         tmp = final + ".tmp"
         player._fresh_tmp(tmp)
+        if build.hls:
+            _drop_hls(build.base)                 # nothing of an earlier build may be mistaken for this one's
+            h = _hls[build.base] = _Hls()
+            # ONE ffmpeg, two outputs through the tee muxer: the HLS output is allowed to FAIL
+            # (onfail=ignore) without taking the MP4 — which Chromium followers of the same build
+            # read — down with it (as a plain second output did: exit 254, MP4 cut at 4 s).
+            tee = _tee_spec(ext, tmp, f"{build.base}.hls.{h.gen}.%05d.ts", hls_playlist_path(build.base))
+            out_cmd = ["-y", "-map", "0:a:0", "-c:a", "copy", *_TEE_TAG.get(ext, []), "-f", "tee", tee]
+        else:
+            out_cmd = [*out_args, "-y", tmp]
         ffmpeg = await asyncio.create_subprocess_exec(
-            "ffmpeg", "-hide_banner", "-loglevel", "info", "-i", "pipe:0", "-vn", *out_args,
-            "-y", tmp,
+            "ffmpeg", "-hide_banner", "-loglevel", "info", "-i", "pipe:0", "-vn", *out_cmd,
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.PIPE, start_new_session=True)
         ff_err: list[bytes] = []
@@ -513,7 +869,13 @@ async def _run(curl: str, source: str, build: Build) -> str | None:
                     if since_drop >= PAGECACHE_EVERY:
                         since_drop = 0
                         await asyncio.to_thread(mixes.release_page_cache, tmp)
-                        if _dir_total() > MAX_CACHE_BYTES + MAX_FILE_BYTES:
+                        if build.hls:
+                            # not awaited: the pump must keep feeding ffmpeg (a long set has thousands of segments)
+                            t = asyncio.ensure_future(asyncio.to_thread(_release_hls_cache, build))
+                            _bg.add(t)
+                            t.add_done_callback(_bg.discard)
+                        # the HLS copy is a second file of the same size beside the one being built
+                        if _dir_total() > MAX_CACHE_BYTES + (2 if build.hls else 1) * MAX_FILE_BYTES:
                             raise RuntimeError("cache directory over its bound")
                     data = await ytdlp.stdout.read(65536)
                     if not data:
@@ -549,6 +911,20 @@ async def _run(curl: str, source: str, build: Build) -> str | None:
         await asyncio.to_thread(mixes.release_page_cache, tmp)
         os.rename(tmp, final)          # same inode: a follower keeps reading across it
         tmp = None
+        if build.hls and build.base in _hls:
+            await asyncio.to_thread(_release_hls_cache, build, True)
+            listed = _playlist_seconds(hls_playlist_path(build.base))
+            if abs(listed - dur) > max(10.0, 0.02 * dur):
+                # The HLS output failed on its own (onfail=ignore kept the MP4 alive) and stopped
+                # short: a playlist ended here would cut the listener's set. Its copy goes, a
+                # refresh is told 410 and the page reloads the plain file.
+                logger.warning("mix stream %s: the HLS copy lists %.0fs of %.0fs — dropped", curl, listed, dur)
+                _drop_hls(build.base)
+            else:
+                # Verified: from now on the playlist ends (ENDLIST) and the listener carries on to the end.
+                _hls[build.base].complete = True
+                _hls[build.base].touched = time.monotonic()
+                _arm_hls_timer()
         info = f"{size / 1e6:.1f} MB, {dur:.0f}s of audio in {time.monotonic() - build.started:.0f}s"
         if ext == "frag":
             # Followers hold the fragmented file's inode (the `final` path is what they are told
@@ -568,6 +944,7 @@ async def _run(curl: str, source: str, build: Build) -> str | None:
                 info += ", REMUX FAILED (the fragmented file stays)"
         logger.info("mix stream finished %s: %s", curl, info)
         _evict()
+        success = True
         return final
     except asyncio.CancelledError:
         logger.info("mix stream %s cancelled after %.0fs (%.1f MB fetched)", curl, time.monotonic() - build.started, build.bytes / 1e6)
@@ -586,6 +963,17 @@ async def _run(curl: str, source: str, build: Build) -> str | None:
                 os.unlink(tmp)
             except OSError:
                 pass
+        if build.hls and not success:
+            # A set that failed or was cancelled leaves no HLS copy: its playlist would otherwise
+            # stay open for ever (no ENDLIST) or end early. ffmpeg is stopped first so it cannot
+            # write one more segment behind the clean-up; this runs BEFORE the build leaves
+            # _builds, i.e. before a new build of the same URL can register its own copy.
+            if ffmpeg is not None and ffmpeg.returncode is None:
+                try:
+                    os.killpg(ffmpeg.pid, signal.SIGKILL)
+                except Exception:
+                    pass
+            _drop_hls(build.base)
         _builds.pop(curl, None)
         n = _user_count.get(build.user, 1) - 1
         if n > 0:
@@ -597,12 +985,22 @@ async def _run(curl: str, source: str, build: Build) -> str | None:
             build.fmt.set_exception(MixStreamError(502, "Could not fetch this mix"))
         if info_task is not None and not info_task.done():
             info_task.cancel()
+            # awaited: the cancelled lookup kills its own yt-dlp -J on the way out; left un-awaited the
+            # process and its pipes were abandoned to the garbage collector
+            await asyncio.gather(info_task, return_exceptions=True)
         if pump_task is not None:
             if not pump_task.done():
                 pump_task.cancel()
             await asyncio.gather(pump_task, return_exceptions=True)   # retrieved: no log noise
         await _kill(ffmpeg)
         await _kill(ytdlp)
+        # the stderr readers end at EOF now that both are dead; awaited so none is abandoned mid-read
+        readers = [t for t in (err_task, ff_task) if t is not None]
+        for t in readers:
+            if not t.done():
+                t.cancel()
+        if readers:
+            await asyncio.gather(*readers, return_exceptions=True)
 
 
 async def _canonical(url: str) -> tuple[str, str] | None:
@@ -632,11 +1030,12 @@ def _gate(curl: str, source: str, username: str) -> None:
         raise MixStreamError(429, "Too many mixes are being prepared — wait a moment")
 
 
-async def prepare(url: str, username: str) -> tuple[str, str, str | None, Build | None]:
+async def prepare(url: str, username: str, hls: bool = False) -> tuple[str, str, str | None, Build | None]:
     """Validate `url` and make sure its file exists or is being built.
 
     Returns (canonical url, source, finished_path_or_None, running_build_or_None).
-    The caller takes a lease on the build at once. Raises MixStreamError."""
+    The caller takes a lease on the build at once. `hls`: the caller is a WebKit page — a NEW
+    build then also writes the HLS copy. Raises MixStreamError."""
     parsed = await _canonical(url)
     if not parsed or parsed[0] not in ("mixcloud", "soundcloud", "hearthis", "youtube"):
         raise MixStreamError(400, mixes.NOT_A_MIX)
@@ -653,7 +1052,17 @@ async def prepare(url: str, username: str) -> tuple[str, str, str | None, Build 
     if _dir_total() > MAX_CACHE_BYTES:
         # What is left cannot be evicted (being built, being played, touched a moment ago).
         raise MixStreamError(503, "The mix cache is full — try again in a few minutes")
-    b = Build(cache_base(curl), username)
+    if hls and _dir_total() + HLS_ROOM > MAX_CACHE_BYTES:
+        # A steady-state cache sits near its bound: make the room the way any new build does —
+        # idle HLS copies first (inside _evict), then finished files oldest first, never one that is
+        # being built, served or touched lately (evict_cache_dir's rules).
+        _evict(MAX_CACHE_BYTES - HLS_ROOM)
+    if hls and _dir_total() + HLS_ROOM > MAX_CACHE_BYTES:
+        # Still no room for both representations: this build has none for HLS (a WebKit listener then
+        # waits for the finished file, as before) — nobody's playing file is evicted for a copy.
+        logger.info("mix stream %s: no room for an HLS copy (%.0f MB in the cache)", curl, _dir_total() / 1e6)
+        hls = False
+    b = Build(cache_base(curl), username, want_hls=hls)
     _builds[curl] = b
     _user_count[username] = _user_count.get(username, 0) + 1
     logger.info("mix stream started: user=%s source=%s %s", username, source, curl)
@@ -689,6 +1098,7 @@ async def peek(url: str, username: str) -> dict:
     if not parsed or parsed[0] not in ("mixcloud", "soundcloud", "hearthis", "youtube"):
         return {"ok": False, "status": 400, "message": mixes.NOT_A_MIX, "cached": False, "building": False}
     source, curl = parsed
+    hls_touch(cache_base(curl))          # a page that asks is a page that still listens: the HLS copy stays
     b = _builds.get(curl)
     if b is None:
         done = cached_file(curl)

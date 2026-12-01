@@ -233,10 +233,12 @@ def _ua_family(ua: str) -> str:
 
 @router.get("/mix-stream")
 async def mix_stream_get(request: Request, url: str, progressive: int = 0, dur: int = 0,   # dur: a display hint of the client, never used here
+                         hls: int = 0, sid: str = "",
                          user: dict = Depends(_stream_auth)):
     """Play a mix found in search ... (see _mix_stream_impl)."""
     try:
-        return await _mix_stream_impl(request, url, progressive, user)
+        return await _mix_stream_impl(request, url, progressive, user,
+                                      hls_sid=sid if hls and mix_stream.valid_sid(sid) else "")
     except HTTPException as e:
         # We were blind in the log once: every refusal says what, why, and who asked how.
         logger.info("mix-stream %s: %s | range=%s progressive=%s | %s | user=%s",
@@ -245,20 +247,28 @@ async def mix_stream_get(request: Request, url: str, progressive: int = 0, dur: 
         raise
 
 
-async def _mix_stream_impl(request: Request, url: str, progressive: int, user: dict):
+async def _mix_stream_impl(request: Request, url: str, progressive: int, user: dict, hls_sid: str = ""):
     """Play a mix found in search, from its own site, without downloading it into the
     library (see services/mix_stream.py). The exact URL plays — never a title lookup.
     `dur`: the length in seconds the search result gave (optional), to tell a cut
     download from a whole one. The server judges that itself (yt-dlp's info); `dur` only
-    travels in the URL for the client's own use."""
+    travels in the URL for the client's own use.
+
+    `hls_sid` (WebKit pages: `hls=1&sid=<random per load>`): while the set is being built the
+    answer is an HLS master playlist (one variant) whose media playlist — an EVENT playlist that
+    grows — is /mix-hls/<base>/<generation>.m3u8: AVFoundation cannot follow a body with no
+    length, but it plays (and seeks in) a playlist that grows. A finished set is always the plain
+    file; the media playlist names the build's generation, so its refreshes never reach this
+    route (and a dropped or restarted copy answers them 410, not another kind of file)."""
     t0 = time.monotonic()
     rng = (request.headers.get("range") or "").replace(" ", "").lower()
     progressive = bool(progressive) and rng in ("", "bytes=0-")
     try:
-        curl, source, done, build = await mix_stream.prepare(url, user["username"])
+        curl, source, done, build = await mix_stream.prepare(url, user["username"], hls=bool(hls_sid))
     except mix_stream.MixStreamError as e:
         raise HTTPException(e.status, e.message)
     headers = {"X-Stream-Source": "mix-stream"}
+    token = request.query_params.get("token", "")
     if done:
         player.touch_cache_file(done)
         return _MixServedFile(done, media_type=mix_stream.mime_of(done),
@@ -275,6 +285,14 @@ async def _mix_stream_impl(request: Request, url: str, progressive: int, user: d
         except asyncio.TimeoutError:
             build.keep(mix_stream.KEEP_AFTER_503)      # the player will ask again: do not lose the build
             raise HTTPException(504, "The mix is taking too long to start", headers={"Retry-After": "5"})
+        if hls_sid and mix_stream.hls_active(build):
+            try:
+                text = mix_stream.hls_master(curl, hls_sid, token)
+            except mix_stream.MixStreamError as e:
+                raise HTTPException(e.status, e.message)
+            build.keep(mix_stream.HLS_KEEP)
+            return Response(content=text, media_type="application/vnd.apple.mpegurl",
+                            headers={**headers, "Cache-Control": "no-store", "X-Stream-Kind": "hls"})
         if not progressive:
             # A seek (Range) into a file that is still being built cannot be answered from
             # a part of it: wait for the rest of this request's budget (nginx cuts at 60 s),
@@ -303,6 +321,47 @@ async def _mix_stream_impl(request: Request, url: str, progressive: int, user: d
     finally:
         if not handed:
             lease.release()
+
+
+class _SegmentFile(_MixServedFile):
+    """A segment that vanishes between the lookup and the response (the copy was dropped) is a
+    404, not a 500."""
+
+    async def __call__(self, scope, receive, send):
+        started = False
+
+        async def watch(message):
+            nonlocal started
+            if message.get("type") == "http.response.start":
+                started = True
+            await send(message)
+        try:
+            await super().__call__(scope, receive, watch)
+        except (FileNotFoundError, RuntimeError):
+            if started:
+                raise
+            await Response("No such segment", status_code=404)(scope, receive, send)
+
+
+@router.get("/mix-hls/{base}/{name}")
+async def mix_hls(request: Request, base: str, name: str, sid: str = "", user: dict = Depends(_stream_auth)):
+    """What the master playlist of mix-stream points at: the media playlist of one build
+    (`<generation>.m3u8`) and its TS segments (`<generation>.NNNNN.ts`). See services/mix_stream."""
+    if name.endswith(".m3u8"):
+        try:
+            text = await mix_stream.hls_media(base, name[:-5], sid if mix_stream.valid_sid(sid) else "x" * 8,
+                                              request.query_params.get("token", ""), mix_stream.REQUEST_BUDGET)
+        except mix_stream.MixStreamError as e:
+            logger.info("mix-hls %s: %s | %s | user=%s", e.status, e.message,
+                        _ua_family(request.headers.get("user-agent", "")), user.get("username"))
+            raise HTTPException(e.status, e.message)
+        return Response(content=text, media_type="application/vnd.apple.mpegurl",
+                        headers={"X-Stream-Source": "mix-stream", "X-Stream-Kind": "hls", "Cache-Control": "no-store"})
+    path = mix_stream.hls_segment_file(base, name, sid)
+    if not path:
+        raise HTTPException(404, "No such segment")
+    return _SegmentFile(path, media_type="video/mp2t",
+                        headers={"X-Stream-Source": "mix-stream", "Cache-Control": "private, max-age=3600"})
 
 
 @router.get("/stream-duration")

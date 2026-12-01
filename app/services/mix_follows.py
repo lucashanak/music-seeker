@@ -53,19 +53,69 @@ def _load() -> dict:
         return {}
 
 
-def _save(data: dict) -> None:
-    FOLLOWS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=str(FOLLOWS_FILE.parent), prefix=".mix_follows.", suffix=".tmp")
+def _atomic_write(path: Path, data: dict) -> None:
+    """tmp + os.replace in the same directory; the tmp file never outlives a failure."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.stem}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w") as f:
             json.dump(data, f, ensure_ascii=False)
-        os.replace(tmp, FOLLOWS_FILE)
+        os.replace(tmp, path)
     except Exception:
         try:
             os.unlink(tmp)
         except OSError:
             pass
         raise
+
+
+def _save(data: dict) -> None:
+    _atomic_write(FOLLOWS_FILE, data)
+
+
+# ── Per-user preferences: {username: {"auto_download_new": bool}} ──
+# The master switch for the downloads the check starts. Off, the check does nothing for that
+# user (the "New from DJs you follow" feed shows the uploads instead); each follow's own
+# auto_download checkbox is left as the user set it.
+
+PREFS_FILE = DATA_DIR / "mix_prefs.json"
+DEFAULT_PREFS = {"auto_download_new": True}
+
+
+def _load_prefs() -> dict:
+    try:
+        data = json.loads(PREFS_FILE.read_text())
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def get_prefs(username: str) -> dict:
+    mine = _load_prefs().get(username)
+    return {**DEFAULT_PREFS, **({k: v for k, v in mine.items() if k in DEFAULT_PREFS} if isinstance(mine, dict) else {})}
+
+
+def auto_download_enabled(username: str) -> bool:
+    return bool(get_prefs(username)["auto_download_new"])
+
+
+def set_prefs(username: str, auto_download_new: bool | None = None) -> dict:
+    """Turning the switch back ON makes every follow re-seed: what its DJ uploaded while
+    the switch was off is history, not news, so the first check afterwards downloads nothing
+    (the `seeded` mechanism of a follow made while the site was down)."""
+    was = auto_download_enabled(username)
+    prefs = _load_prefs()
+    mine = dict(prefs.get(username) or {})
+    if auto_download_new is not None:
+        mine["auto_download_new"] = bool(auto_download_new)
+    prefs[username] = mine
+    _atomic_write(PREFS_FILE, prefs)
+    if auto_download_new and not was:
+        data = _load()
+        for f in data.get(username, []):
+            f["seeded"] = False
+        _save(data)
+    return get_prefs(username)
 
 
 def _find(lst: list, source: str, user_id: str) -> dict | None:
@@ -257,7 +307,7 @@ async def check_follow(username: str, follow: dict, fetch, in_library, start_job
         if st in ("queued", "running"):
             continue
         if st in ("failed", "cancelled") and int(rec.get("n") or 0) < MAX_ATTEMPTS \
-                and started < MAX_PER_DJ_PER_RUN:
+                and started < MAX_PER_DJ_PER_RUN and auto_download_enabled(username):
             item = {"url": url, "title": rec.get("title") or url, "uploader": rec.get("uploader") or ""}
             launch(url, item["title"], item["uploader"], int(rec.get("n") or 0) + 1, item)
         elif st in ("failed", "cancelled") and int(rec.get("n") or 0) < MAX_ATTEMPTS:
@@ -267,6 +317,14 @@ async def check_follow(username: str, follow: dict, fetch, in_library, start_job
     mark_seen(username, src, uid, done)
 
     items = await fetch(src, uid, CHECK_LIMIT)
+    # The read took a while: the switch may have gone off (and on again, which re-seeds every
+    # follow), or the DJ been unfollowed. Decide on what is stored NOW, not on the snapshot
+    # this check started from.
+    if not auto_download_enabled(username):
+        return {"queued": queued}
+    follow = _find(_load().get(username, []), src, uid)
+    if follow is None:
+        return {"queued": queued}
     if not follow.get("seeded"):
         # The follow was made while the site did not answer: what is there now
         # is the history, not news.
@@ -284,6 +342,8 @@ async def check_follow(username: str, follow: dict, fetch, in_library, start_job
         if owned:
             mark_seen(username, src, uid, [it["url"]])
             continue
+        if not auto_download_enabled(username):
+            break
         launch(it["url"], it["title"], it["uploader"], 1, it)
     return {"queued": queued}
 
@@ -306,13 +366,19 @@ async def check_user(username: str, fetch=None, in_library=None, start_job=None,
     instead of queueing behind it past the proxy's timeout."""
     if not wait and _user_lock(username).locked():
         return {"status": "already_running", "checked": 0, "queued": [], "errors": {}}
-    fetch = fetch or mix_sources.uploads
+    if not auto_download_enabled(username):
+        return {"status": "disabled", "checked": 0, "queued": [], "errors": {}}
+    if fetch is None:
+        from app.services import mix_feed
+        fetch = mix_feed.fetch_and_store   # what the check reads is what the feed shows
     if in_library is None:
         from app.services import library
         in_library = library.find_song_id
     start_job = start_job or start_mix_job
     async with _user_lock(username):
         # Read under the lock: a check that waited sees what the previous one wrote.
+        if not auto_download_enabled(username):     # it may have been switched off while we waited
+            return {"status": "disabled", "checked": 0, "queued": [], "errors": {}}
         follows = [f for f in _load().get(username, []) if f.get("auto_download")]
         result = {"checked": 0, "queued": [], "errors": {}}
         if not follows:
@@ -348,7 +414,7 @@ def start_mix_job(username: str, item: dict):
 async def check_all() -> dict:
     out = {}
     for username, lst in all_follows().items():
-        if any(f.get("auto_download") for f in lst):
+        if any(f.get("auto_download") for f in lst) and auto_download_enabled(username):
             try:
                 out[username] = r = await check_user(username)
                 for key, err in r["errors"].items():

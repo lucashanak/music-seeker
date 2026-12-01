@@ -8,13 +8,14 @@
 // Loaded lazily by library.js switchLibraryTab; the first load wires the
 // controls, so app.js needs no init call.
 
-import { $, $$, esc, escAttr, showToast, formatSize, showConfirmModal } from './utils.js';
+import { $, $$, esc, escAttr, showToast, formatSize, showConfirmModal, historyBack } from './utils.js';
 import { store } from './store.js';
 import { apiJson } from './api.js';
 import { openPanel } from './downloads.js';
 import {
   MIX_SOURCES, applyMixFilters, normalizeFilters, qualityClass, fmtMixDuration,
 } from './mixfilter.js';
+import { mergeDjs, djMeta, djInitials, nextFeedPoll } from './mixdjs.js';
 
 const FILTER_KEY = 'ms_mix_filters';
 const SOURCE_LABEL = { soundcloud: 'SoundCloud', youtube: 'YouTube', mixcloud: 'Mixcloud', hearthis: 'hearthis.at' };
@@ -25,10 +26,19 @@ let _searchGen = 0;
 // Two places draw the same rows: Library → Mixes and the Search page's Mixes type.
 // A view is where one of them lives and the last answer it was given; the ids in
 // its status line carry `idp` so the two never share an id.
+// `djBox` holds the DJs row (search views only), `djServer` what GET /api/mixes/djs answered.
+// A view with `fetchPage` takes its next pages from there instead of the mix search (the DJ
+// page); `anySource` = the shared quality/length filters apply but not the source chips and
+// not the quality sort — a DJ's uploads stay newest first, all from one site.
 const _view = (o) => ({ last: null, shown: [], q: '', srcs: [], errs: {}, page: 1, done: true, loading: false,
-  stalled: false, paused: false, sid: '', note: '', gen: 0, observer: null, ...o });
-const _libView = _view({ box: '#mixResults', status: '#mixSearchStatus', idp: 'mix' });
-const _searchView = _view({ box: '#searchResults', status: '#mixSearchViewStatus', idp: 'smix', onOpenLib: null });
+  stalled: false, paused: false, sid: '', note: '', gen: 0, observer: null, djBox: null, djServer: [], djList: [],
+  fetchPage: null, anySource: false, djLink: true, ...o });
+const _libView = _view({ box: '#mixResults', status: '#mixSearchStatus', idp: 'mix', djBox: '#mixDjs' });
+const _searchView = _view({ box: '#searchResults', status: '#mixSearchViewStatus', idp: 'smix', onOpenLib: null,
+  djBox: '#mixSearchViewDjs' });
+const _djView = _view({ box: '#mixDjResults', status: '#mixDjStatus', idp: 'mixdj', anySource: true, djLink: false });
+const _feedView = _view({ box: '#mixFeed', idp: 'mixfeed', anySource: true });
+const viewFilters = (view) => (view.anySource ? { ..._filters, sort: 'relevance', sources: MIX_SOURCES } : _filters);
 // More pages: at most this many requests per scroll trigger, until a screenful of new
 // VISIBLE rows has arrived (the filters run here, so a page may add few).
 const MORE_SCREENFUL = 8;
@@ -36,6 +46,7 @@ const MORE_MAX_PER_TRIGGER = 3;
 let _follows = [];         // [{source, user_id, ...}]
 let _followsGen = 0;
 let _followsLoaded = false;
+let _prefs = { auto_download_new: true };
 let _libGen = 0;
 // Downloads started from this page, by URL: a re-render (a filter change, a new
 // follow) must not hand back an enabled button for a mix already on its way.
@@ -73,8 +84,12 @@ function isFollowed(source, uid) {
 }
 
 /** One result row — the same for search results and a DJ's uploads. */
-function resultRow(it, idx, { showFollow = true } = {}) {
-  const meta = [it.uploader, fmtMixDuration(it.duration), it.date].filter(Boolean).join(' · ');
+function resultRow(it, idx, { showFollow = true, djLink = false } = {}) {
+  // The uploader's name opens their page when the site gave us an id that can list uploads.
+  const who = djLink && it.uploader_id
+    ? `<button type="button" class="mix-dj-link" data-act="dj" title="Open ${escAttr(it.uploader)}'s page">${esc(it.uploader)}</button>`
+    : esc(it.uploader);
+  const meta = [who, esc(fmtMixDuration(it.duration)), esc(it.date)].filter(Boolean).join(' · ');
   const also = (it.also || []).length
     ? `<div class="mix-also">Also on ${it.also.map((a) => `${esc(a.source_label)} ${esc(a.quality_label || '')}`).join(', ')}</div>`
     : '';
@@ -87,7 +102,7 @@ function resultRow(it, idx, { showFollow = true } = {}) {
       ${thumb(it.thumbnail)}
       <div class="mix-info">
         <div class="mix-title">${href ? `<a href="${escAttr(href)}" target="_blank" rel="noopener noreferrer">${esc(it.title)}</a>` : esc(it.title)}</div>
-        <div class="mix-meta">${esc(meta)}</div>
+        <div class="mix-meta">${meta}</div>
         <div class="mix-badges">
           ${qualityBadge(it)}
           <span class="mix-src mix-src--${escAttr(it.source)}">${esc(it.source_label || SOURCE_LABEL[it.source] || it.source)}</span>
@@ -115,8 +130,13 @@ function wireRows(container, items) {
     if (dl) dl.addEventListener('click', () => downloadMix(it, dl));
     const fol = row.querySelector('[data-act="follow"]');
     if (fol) fol.addEventListener('click', () => followDj(it, fol));
+    const dj = row.querySelector('[data-act="dj"]');
+    if (dj) dj.addEventListener('click', () => openDj({ source: it.source, user_id: it.uploader_id, name: it.uploader,
+      image: '', url: it.uploader_url || '' }));
   });
 }
+
+const rowOpts = (view) => ({ djLink: view.djLink, showFollow: !view.anySource });
 
 /** Play a search result at once. A mix the user owns plays its library file the usual way
  *  (the stream resolves it by title + artist); any other plays from its own site through
@@ -183,6 +203,59 @@ function startView(view, q, data, sid) {
   view.stalled = false;
   view.note = '';
   view.shown = [];
+  view.djServer = [];
+}
+
+// ── The DJs row ──
+// Above the results of a mix search: DJs the sites found for the query (answered apart from the
+// mix search, so the rows never wait for it) plus the uploaders of the rows below. See mixdjs.js.
+
+function djCard(d, i) {
+  const followed = isFollowed(d.source, d.user_id);
+  const avatar = d.image
+    ? thumb(d.image, 'mix-avatar')
+    : `<div class="mix-avatar mix-avatar--initials" aria-hidden="true">${esc(djInitials(d.name))}</div>`;
+  const also = (d.also || []).length
+    ? `<div class="mix-also">Also on ${d.also.map((a, j) => `<button type="button" class="mix-linkbtn" data-act="also" data-ai="${j}">${esc(a.source_label || a.source)}</button>`).join(', ')}</div>`
+    : '';
+  return `
+    <div class="mix-djcard" data-di="${i}">
+      <button type="button" class="mix-djcard-main" data-act="open" aria-label="Open ${escAttr(d.name)}'s page">
+        ${avatar}
+        <span class="mix-djcard-text">
+          <span class="mix-djcard-name">${esc(d.name)}</span>
+          <span class="mix-djcard-meta">${esc(djMeta(d))}</span>
+        </span>
+      </button>
+      ${also}
+      <button type="button" class="import-btn mix-follow-btn" data-act="follow"${followed ? ' disabled' : ''}>${followed ? 'Following' : '+ Follow DJ'}</button>
+    </div>`;
+}
+
+function renderDjStrip(view) {
+  const el = view.djBox ? $(view.djBox) : null;
+  if (!el) return;
+  const list = view.last
+    ? mergeDjs(view.djServer, view.last.results, { sources: _filters.sources }) : [];
+  view.djList = list;
+  if (!list.length) { el.style.display = 'none'; el.innerHTML = ''; return; }
+  el.style.display = '';
+  el.innerHTML = `<div class="mix-djs-title">DJs</div><div class="mix-djs-row">${list.map(djCard).join('')}</div>`;
+  $$('.mix-djcard', el).forEach((card) => {
+    const d = list[Number(card.dataset.di)];
+    card.querySelector('[data-act="open"]').addEventListener('click', () => openDj(d));
+    card.querySelector('[data-act="follow"]').addEventListener('click', (e) => followRaw(d, e.currentTarget));
+    $$('[data-act="also"]', card).forEach((b) => b.addEventListener('click', () => openDj(d.also[Number(b.dataset.ai)])));
+  });
+}
+
+/** The sites' DJ search for `q`; never throws — the DJs row is an extra, not the search. */
+async function fetchDjs(q, signal) {
+  try {
+    const params = new URLSearchParams({ q, sources: _filters.sources.join(',') });
+    const data = await apiJson(`/api/mixes/djs?${params}`, { signal });
+    return data.djs || [];
+  } catch { return []; }
 }
 
 function hiddenNote(r) {
@@ -200,11 +273,11 @@ function renderStatus(view) {
   const last = view.last;
   if (!status || !last) return;
   const idp = view.idp;
-  const r = applyMixFilters(last.results || [], _filters);
+  const r = applyMixFilters(last.results || [], viewFilters(view));
   const total = (last.results || []).length;
   const hidden = hiddenNote(r);
   const errs = Object.entries(view.errs || {})
-    .filter(([s]) => _filters.sources.includes(s))
+    .filter(([s]) => viewFilters(view).sources.includes(s))
     .map(([s, msg]) => `<div class="mix-err">${esc(SOURCE_LABEL[s] || s)}: ${esc(msg)}</div>`).join('');
   let more = '';
   if (view.loading) more = '<div class="mix-count mix-more">Loading more…</div>';
@@ -238,24 +311,28 @@ function renderResults(view = _libView) {
   const status = $(view.status);
   const last = view.last;
   if (!box || !status) return;
+  renderDjStrip(view);
   if (!last) { if (view === _libView) { box.innerHTML = ''; status.innerHTML = ''; } return; }
-  const r = applyMixFilters(last.results || [], _filters);
+  const r = applyMixFilters(last.results || [], viewFilters(view));
   view.shown = r.shown;
   renderStatus(view);
   if (!r.shown.length) {
     const total = (last.results || []).length;
     box.innerHTML = `<div class="empty-state mix-empty"><p>${total ? 'Nothing passes the filters.' : (view.done ? 'No mixes found.' : 'Looking further…')}</p></div>`;
   } else {
-    box.innerHTML = r.shown.map((it, i) => resultRow(it, i)).join('');
+    box.innerHTML = r.shown.map((it, i) => resultRow(it, i, rowOpts(view))).join('');
     wireRows(box, view.shown);
   }
   armSentinel(view);
 }
 
 function renderAll() {
-  _libView.paused = false; _searchView.paused = false;     // a filter or sort change is a reason to look again
+  _libView.paused = false; _searchView.paused = false; _djView.paused = false;   // a filter or sort change is a reason to look again
   renderResults(_libView);
   renderResults(_searchView);
+  if (_djView.last) renderResults(_djView);
+  renderFeed();
+  refreshDjHeader();
 }
 
 // ── More pages ──
@@ -298,18 +375,25 @@ function appendPage(view, data) {
     if (idx >= 0 && box) {
       if (view.shown[idx] !== row) view.shown[idx] = { ...view.shown[idx], also: [...(view.shown[idx].also || []), ...(f.also || [])] };
       const el = box.querySelector(`.mix-row[data-idx="${idx}"]`);
-      if (el) { el.outerHTML = resultRow(view.shown[idx], idx); wireRows(box, view.shown); }
+      if (el) { el.outerHTML = resultRow(view.shown[idx], idx, rowOpts(view)); wireRows(box, view.shown); }
     }
   }
-  last.results.push(...(data.results || []));
+  // A DJ's pages are asked one by one and the DJ may upload in between: the offsets shift and a
+  // row can come twice. (The mix search folds copies on the server; this view has none.)
+  let fresh = data.results || [];
+  if (view.fetchPage) {
+    const have = new Set(last.results.map((x) => x.url));
+    fresh = fresh.filter((x) => !have.has(x.url));
+  }
+  last.results.push(...fresh);
   Object.assign(view.errs, data.errors || {});
   view.page = data.page || view.page + 1;
   view.done = data.done === true;
-  const r = applyMixFilters(data.results || [], _filters);
+  const r = applyMixFilters(fresh, viewFilters(view));
   if (box && r.shown.length) {
     if (box.querySelector('.mix-empty')) box.innerHTML = '';
     const sent = box.querySelector('.mix-sentinel');
-    const html = r.shown.map((it, i) => resultRow(it, view.shown.length + i)).join('');
+    const html = r.shown.map((it, i) => resultRow(it, view.shown.length + i, rowOpts(view))).join('');
     if (sent) sent.insertAdjacentHTML('beforebegin', html); else box.insertAdjacentHTML('beforeend', html);
     view.shown.push(...r.shown);
     wireRows(box, view.shown);
@@ -321,7 +405,7 @@ function appendPage(view, data) {
 // while the view was hidden was ignored, and would not fire again by itself).
 if (typeof document !== 'undefined' && document.addEventListener) {
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) { armSentinel(_libView); armSentinel(_searchView); }
+    if (!document.hidden) { armSentinel(_libView); armSentinel(_searchView); armSentinel(_djView); }
   });
 }
 
@@ -336,10 +420,10 @@ async function loadMore(view) {
     while (tries < MORE_MAX_PER_TRIGGER && !view.done && visibleAdded < MORE_SCREENFUL) {
       tries++;
       const params = new URLSearchParams({ q: view.q, sources: view.srcs.join(','), page: String(view.page + 1), sid: view.sid });
-      const data = await apiJson(`/api/mixes/search?${params}`);
+      const data = view.fetchPage ? await view.fetchPage(view.page + 1) : await apiJson(`/api/mixes/search?${params}`);
       if (gen !== view.gen) return;                 // a new query or another type: this page is nobody's
       visibleAdded += appendPage(view, data);
-      if (!(data.results || []).length && !(data.folds || []).length) { view.done = true; break; }   // adds nothing: stop
+      if (!(data.results || []).length && !(data.folds || []).length) { view.done = true; break; }   // the site gave nothing: stop
     }
     // A trigger's pages all hidden by the filters: do not keep walking the sources unattended —
     // say so and let the user choose (Show all / Load more).
@@ -357,6 +441,16 @@ async function loadMore(view) {
   }
 }
 
+/** Put the sites' DJs into `view`'s row once they arrive, unless the view has moved on. */
+function attachDjs(view, promise) {
+  const gen = view.gen;
+  promise.then((djs) => {
+    if (view.gen !== gen || !view.last) return;
+    view.djServer = djs;
+    renderDjStrip(view);
+  });
+}
+
 async function runSearch() {
   const input = $('#mixSearchInput');
   const q = (input && input.value || '').trim();
@@ -371,13 +465,16 @@ async function runSearch() {
   try {
     const sid = newSid();
     const params = new URLSearchParams({ q, sources: _filters.sources.join(','), sid });
+    const djs = fetchDjs(q);                       // asked alongside; the rows never wait for it
     const data = await apiJson(`/api/mixes/search?${params}`);
     if (gen !== _searchGen) return;
     startView(_libView, q, data, sid);
     renderResults(_libView);
+    attachDjs(_libView, djs);
   } catch (e) {
     if (gen !== _searchGen) return;
     _libView.gen++; _libView.last = null;
+    renderDjStrip(_libView);
     box.innerHTML = '';
     $('#mixSearchStatus').innerHTML = `<div class="mix-err">${esc(e.message || 'Search failed')}</div>`;
   } finally {
@@ -394,20 +491,29 @@ function syncFilterControls() {
   if ($('#mixMinKbps')) $('#mixMinKbps').value = String(_filters.minKbps);
   if ($('#mixMinMinutes')) $('#mixMinMinutes').value = String(_filters.minMinutes);
   if ($('#mixSort')) $('#mixSort').value = _filters.sort;
+  if ($('#mixDjMinKbps')) $('#mixDjMinKbps').value = String(_filters.minKbps);
+  if ($('#mixDjMinMinutes')) $('#mixDjMinMinutes').value = String(_filters.minMinutes);
 }
 
 // ── Followed DJs ──
 
-async function followDj(it, btn) {
+function followDj(it, btn) {
+  return followRaw({ source: it.source, user_id: it.uploader_id, name: it.uploader, image: it.thumbnail || '',
+    url: it.uploader_url || '' }, btn);
+}
+
+/** Follow a DJ given as {source, user_id, name, image, url} (a mix row, a DJ card, the DJ page). */
+async function followRaw(d, btn) {
   btn.disabled = true;
   try {
     await apiJson('/api/mixes/follows', {
       method: 'POST',
-      body: { source: it.source, user_id: it.uploader_id, name: it.uploader, image: it.thumbnail || '', url: it.uploader_url || '' },
+      body: { source: d.source, user_id: d.user_id, name: d.name, image: d.image || '', url: d.url || '' },
     });
-    showToast(`Following ${it.uploader}`);
+    showToast(`Following ${d.name}`);
     await loadFollows();
     renderAll();
+    loadFeed();                  // their uploads join the feed (read in the background)
   } catch (e) {
     btn.disabled = false;
     showToast('Follow failed: ' + (e.message || 'error'), true);
@@ -429,8 +535,8 @@ function followCard(f, i) {
       <div class="mix-follow-main">
         ${thumb(f.image, 'mix-avatar')}
         <div class="mix-info">
-          <div class="mix-title">${href ? `<a href="${escAttr(href)}" target="_blank" rel="noopener noreferrer">${esc(f.name)}</a>` : esc(f.name)}</div>
-          <div class="mix-meta">${esc(label)}</div>
+          <div class="mix-title"><button type="button" class="mix-dj-link" data-act="dj" title="Open ${escAttr(f.name)}'s page">${esc(f.name)}</button></div>
+          <div class="mix-meta">${esc(label)}${href ? ` · <a href="${escAttr(href)}" target="_blank" rel="noopener noreferrer">Open on ${esc(label)}</a>` : ''}</div>
         </div>
         <div class="mix-actions">
           <button type="button" class="import-btn" data-act="uploads" aria-expanded="false">Latest mixes</button>
@@ -438,7 +544,7 @@ function followCard(f, i) {
         </div>
       </div>
       <div class="mix-follow-opts">
-        <label class="mix-toggle"><input type="checkbox" data-act="auto"${f.auto_download ? ' checked' : ''}> Auto-download new mixes</label>
+        <label class="mix-toggle"><input type="checkbox" data-act="auto"${f.auto_download ? ' checked' : ''}${_prefs.auto_download_new ? '' : ' disabled'}> Auto-download new mixes</label>
         <select data-act="kbps" aria-label="Minimum quality for auto-download">${opts(KBPS_OPTS, f.min_kbps)}</select>
         <select data-act="minutes" aria-label="Minimum length for auto-download">${opts(MIN_OPTS, f.min_minutes)}</select>
       </div>
@@ -464,6 +570,7 @@ async function loadFollows() {
   if (gen !== _followsGen) return;   // a newer load is on its way
   _follows = data.follows || [];
   _followsLoaded = true;
+  renderFeed();                      // the feed exists only while someone is followed
   if (!box) return;
   if (!_follows.length) {
     box.innerHTML = '<p class="mix-hint">Follow a DJ from a search result to see their latest mixes here. With auto-download on, new mixes are fetched every 6 hours — never their back catalogue.</p>';
@@ -474,6 +581,8 @@ async function loadFollows() {
     const f = _follows[Number(card.dataset.fi)];
     card.querySelector('[data-act="uploads"]').addEventListener('click', (e) => toggleUploads(f, card, e.currentTarget));
     card.querySelector('[data-act="unfollow"]').addEventListener('click', () => unfollow(f));
+    card.querySelector('[data-act="dj"]').addEventListener('click', () => openDj({ source: f.source, user_id: f.user_id,
+      name: f.name, image: f.image, url: f.url }));
     const put = async (body) => {
       try { await apiJson(followPath(f), { method: 'PUT', body }); Object.assign(f, body); }
       catch (e) { showToast('Could not save: ' + (e.message || 'error'), true); loadFollows(); }
@@ -524,6 +633,7 @@ async function unfollow(f) {
   }
   await loadFollows();
   renderAll();
+  loadFeed();
 }
 
 async function checkNow(btn) {
@@ -531,6 +641,7 @@ async function checkNow(btn) {
   try {
     const r = await apiJson('/api/mixes/follows/check', { method: 'POST' });
     if (r.status === 'already_running') { showToast('A check is already running'); return; }
+    if (r.status === 'disabled') { showToast('Automatic download is turned off'); return; }
     const n = (r.queued || []).length;
     const errs = Object.keys(r.errors || {}).length;
     if (!r.checked && !errs) showToast('No followed DJ has auto-download on');
@@ -540,6 +651,233 @@ async function checkNow(btn) {
     showToast('Check failed: ' + (e.message || 'error'), true);
   } finally {
     btn.disabled = false;
+  }
+}
+
+// ── The master switch for automatic downloads ──
+
+async function loadPrefs() {
+  try { _prefs = { ..._prefs, ...(await apiJson('/api/mixes/prefs')) }; } catch { return; }
+  syncPrefsControls();
+}
+
+function syncPrefsControls() {
+  const on = !!_prefs.auto_download_new;
+  const box = $('#mixAutoMaster');
+  if (box) box.checked = on;
+  const hint = $('#mixAutoMasterHint');
+  if (hint) {
+    hint.textContent = on
+      ? 'DJs with “Auto-download new mixes” ticked are checked every 6 hours — only mixes uploaded after you followed them.'
+      : 'Nothing downloads by itself. New uploads of the DJs you follow are listed under “New from DJs you follow”.';
+  }
+  $$('#mixFollows [data-act="auto"]').forEach((c) => { c.disabled = !on; });
+}
+
+async function setAutoMaster(on) {
+  try {
+    _prefs = { ..._prefs, ...(await apiJson('/api/mixes/prefs', { method: 'PUT', body: { auto_download_new: on } })) };
+    if (on) showToast('Automatic download is on again — mixes uploaded while it was off are not downloaded');
+  } catch (e) {
+    showToast('Could not save: ' + (e.message || 'error'), true);
+  }
+  syncPrefsControls();
+}
+
+// ── New from DJs you follow ──
+// The server answers from what it already read (the 6-hourly check, DJ pages); DJs it has no
+// fresh read of are fetched in the background and `pending` says how many. The page asks again
+// a few times while the section is on screen — it never triggers a read of every DJ by itself.
+
+// The asking keeps going with a growing delay while the number pending keeps dropping (mixdjs.js
+// nextFeedPoll); when it stops dropping, or after a few minutes, the note says so plainly.
+const FEED_GAVE_UP = 'Still reading some DJs — open this page again a bit later';
+let _feed = { items: [], pending: 0, errors: {}, failed: '', gaveUp: false };
+let _feedGen = 0;
+let _feedTimer = null;
+let _feedPoll = null;
+
+async function loadFeed({ refresh = false, poll = false } = {}) {
+  clearTimeout(_feedTimer);
+  if (!_follows.length) { renderFeed(); return; }
+  if (!poll) _feedPoll = null;
+  const gen = ++_feedGen;
+  const btn = $('#mixFeedRefresh');
+  if (refresh && btn) btn.disabled = true;
+  try {
+    const data = await apiJson(`/api/mixes/feed${refresh ? '?refresh=true' : ''}`);
+    if (gen !== _feedGen) return;
+    _feed = { items: data.items || [], pending: data.pending || 0, errors: data.errors || {}, failed: '', gaveUp: false };
+  } catch (e) {
+    if (gen !== _feedGen) return;
+    _feed = { ..._feed, pending: 0, failed: e.message || 'Could not load the feed', gaveUp: false };
+  } finally {
+    if (btn && gen === _feedGen) btn.disabled = false;
+  }
+  const step = nextFeedPoll(_feedPoll, _feed.pending, Date.now());
+  _feedPoll = step.state;
+  if (step.giveUp) _feed.gaveUp = true;
+  renderFeed();
+  if (step.delay) {
+    _feedTimer = setTimeout(() => { if (viewVisible(_feedView)) loadFeed({ poll: true }); }, step.delay);
+  }
+}
+
+function renderFeed() {
+  const sec = $('#mixFeedSection');
+  const box = $('#mixFeed');
+  if (!sec || !box) return;
+  if (!_follows.length) { sec.style.display = 'none'; box.innerHTML = ''; return; }
+  sec.style.display = '';
+  const r = applyMixFilters(_feed.items, viewFilters(_feedView));
+  _feedView.shown = r.shown;
+  const hidden = r.hiddenQuality + r.hiddenLength;
+  const note = $('#mixFeedNote');
+  if (note) {
+    note.textContent = [
+      _feed.gaveUp ? FEED_GAVE_UP
+        : _feed.pending > 0 ? `Reading ${_feed.pending} DJ${_feed.pending === 1 ? '' : 's'}…` : '',
+      hidden ? `${hidden} hidden by your filters` : '',
+    ].filter(Boolean).join(' · ');
+  }
+  if (!r.shown.length) {
+    const msg = _feed.failed ? _feed.failed
+      : _feed.pending > 0 && !_feed.gaveUp ? 'Looking for new uploads…'
+      : _feed.items.length ? 'Nothing passes the filters.'
+      : 'No recent uploads found from the DJs you follow.';
+    box.innerHTML = `<p class="mix-hint${_feed.failed ? ' mix-err' : ''}">${esc(msg)}</p>`;
+    return;
+  }
+  box.innerHTML = r.shown.map((it, i) => resultRow(it, i, rowOpts(_feedView))).join('');
+  wireRows(box, _feedView.shown);
+}
+
+// ── A DJ's page ──
+// A layer of its own, not a part of Library or Search: it takes the place of the page it was
+// opened from (kept in the DOM, scroll position remembered), pushes {layer:'mixDj'}, and Back /
+// Escape / the arrow close it (router.js handles Back and Escape through closeMixDj). The rows
+// are the same renderer under the same shared quality/length filters.
+
+const PAGE_OF = { search: '#pageSearch', library: '#pageLibrary', discover: '#pageDiscover', settings: '#pageSettings' };
+let _djOpen = null;          // { dj, from, scroll }
+let _djWired = false;
+
+const djPath = (dj) => `/api/mixes/dj/${encodeURIComponent(dj.source)}/${encodeURIComponent(dj.user_id)}/uploads`;
+
+function wireDj() {
+  if (_djWired) return;
+  _djWired = true;
+  $('#mixDjBack').addEventListener('click', () => closeMixDj());
+  $('#mixDjFollow').addEventListener('click', (e) => {
+    if (!_djOpen) return;
+    const d = _djOpen.dj;
+    const f = _follows.find((x) => x.source === d.source && x.user_id === d.user_id);
+    if (f) unfollow(f); else followRaw(d, e.currentTarget);   // "Following" is a toggle: clicking it unfollows
+  });
+  const onSel = (id, key) => $(id).addEventListener('change', (e) => {
+    _filters[key] = Number(e.target.value);
+    _saveFilters();
+    syncFilterControls();
+    renderAll();
+  });
+  onSel('#mixDjMinKbps', 'minKbps');
+  onSel('#mixDjMinMinutes', 'minMinutes');
+}
+
+export function openDj(dj) {
+  const root = $('#pageMixDj');
+  if (!root || !dj || !dj.user_id) return;
+  wireDj();
+  const known = _follows.find((f) => f.source === dj.source && f.user_id === dj.user_id) || {};
+  const d = { source: dj.source, user_id: dj.user_id, name: dj.name || known.name || dj.user_id,
+    image: dj.image || known.image || '', url: dj.url || known.url || '',
+    source_label: SOURCE_LABEL[dj.source] || dj.source, followers: dj.followers || 0, uploads: dj.uploads || 0 };
+  const reopen = _djOpen && root.offsetParent !== null;       // already up: show the other DJ in place
+  if (!reopen) {
+    const from = store.currentPage;
+    _djOpen = { dj: d, from, scroll: window.scrollY };
+    const pageEl = PAGE_OF[from] ? $(PAGE_OF[from]) : null;
+    if (pageEl) pageEl.style.display = 'none';
+    root.style.display = '';
+    history.pushState({ layer: 'mixDj' }, '');
+    window.scrollTo(0, 0);
+  } else {
+    _djOpen.dj = d;
+  }
+  syncFilterControls();
+  fillDjHeader();
+  loadDj();
+}
+
+export function closeMixDj(fromPopstate) {
+  const root = $('#pageMixDj');
+  const open = _djOpen;
+  _djOpen = null;
+  _djView.gen++;
+  if (_djView.observer) { try { _djView.observer.disconnect(); } catch {} _djView.observer = null; }
+  _djView.last = null;
+  if (root) root.style.display = 'none';
+  if (open) {
+    // Only if the user is still where the DJ was opened from: a page switch has put the right
+    // page on screen already, and must not get another one painted over it.
+    const pageEl = PAGE_OF[open.from] ? $(PAGE_OF[open.from]) : null;
+    if (pageEl && store.currentPage === open.from) { pageEl.style.display = ''; window.scrollTo(0, open.scroll || 0); }
+  }
+  if (!fromPopstate) historyBack();
+}
+
+function fillDjHeader() {
+  const { dj } = _djOpen;
+  $('#mixDjName').textContent = dj.name;
+  const av = $('#mixDjAvatar');
+  av.textContent = djInitials(dj.name);
+  if (dj.image) {
+    const img = document.createElement('img');
+    img.alt = '';
+    img.src = dj.image;
+    img.addEventListener('error', () => img.remove());
+    av.appendChild(img);
+  }
+  $('#mixDjMeta').textContent = djMeta(dj);
+  const site = $('#mixDjSite');
+  const href = safeHref(dj.url);
+  site.style.display = href ? '' : 'none';
+  if (href) { site.href = href; site.textContent = `Open on ${dj.source_label}`; }
+  refreshDjHeader();
+}
+
+function refreshDjHeader() {
+  if (!_djOpen) return;
+  const btn = $('#mixDjFollow');
+  if (!btn) return;
+  const followed = isFollowed(_djOpen.dj.source, _djOpen.dj.user_id);
+  btn.disabled = false;
+  btn.textContent = followed ? 'Following' : '+ Follow DJ';
+  btn.title = followed ? 'Click to unfollow' : '';
+}
+
+async function loadDj() {
+  const v = _djView;
+  const { dj } = _djOpen;
+  v.gen++;
+  if (v.observer) { try { v.observer.disconnect(); } catch {} v.observer = null; }
+  v.last = null;
+  const gen = v.gen;
+  const box = $(v.box);
+  const status = $(v.status);
+  status.innerHTML = '';
+  box.innerHTML = '<div class="skeleton" style="height:180px;"></div>';
+  try {
+    const data = await apiJson(`${djPath(dj)}?page=1`);
+    if (v.gen !== gen) return;
+    startView(v, dj.user_id, data, '');
+    v.fetchPage = (p) => apiJson(`${djPath(dj)}?page=${p}`);
+    renderResults(v);
+  } catch (e) {
+    if (v.gen !== gen) return;
+    box.innerHTML = '';
+    status.innerHTML = `<div class="mix-err">${esc(e.message || 'Could not load uploads')} <button type="button" class="mix-linkbtn" id="mixDjRetry">Try again</button></div>`;
+    $('#mixDjRetry').addEventListener('click', () => loadDj());
   }
 }
 
@@ -658,13 +996,16 @@ function wire() {
   onSel('#mixMinMinutes', 'minMinutes');
   onSel('#mixSort', 'sort');
   $('#mixCheckNow').addEventListener('click', (e) => checkNow(e.currentTarget));
+  $('#mixFeedRefresh').addEventListener('click', () => loadFeed({ refresh: true }));
+  $('#mixAutoMaster').addEventListener('change', (e) => setAutoMaster(e.target.checked));
   $('#mixLibRefresh').addEventListener('click', () => refreshMixLibrary());
   syncFilterControls();
 }
 
 export function loadMixesPage() {
   wire();
-  loadFollows();
+  loadPrefs();
+  loadFollows().then(() => loadFeed());
   refreshMixLibrary();
 }
 
@@ -677,6 +1018,7 @@ export async function searchMixesInView(q, { box, status, signal, isStale, onOpe
   const v = _searchView;
   v.onOpenLib = onOpenLib || null;
   v.gen++; v.last = null;
+  renderDjStrip(v);
   status.style.display = '';
   status.innerHTML = '<div class="mix-count">Searching SoundCloud, YouTube, Mixcloud and hearthis.at…</div>';
   box.innerHTML = '<div class="skeleton" style="height:180px;"></div>';
@@ -685,11 +1027,13 @@ export async function searchMixesInView(q, { box, status, signal, isStale, onOpe
   // The follows are drawn as "Following" on the rows: load them once, with the search.
   const follows = _followsLoaded ? null : loadFollows().catch(() => {});
   try {
+    const djs = fetchDjs(q, signal);               // asked alongside; the rows never wait for it
     const data = await apiJson(`/api/mixes/search?${params}`, { signal });
     if (follows) await follows;
     if (isStale()) return;
     startView(v, q, data, sid);
     renderResults(v);
+    attachDjs(v, djs);
   } catch (e) {
     if (isStale()) return;
     box.innerHTML = '';
@@ -703,4 +1047,5 @@ export function resetSearchView() {
   if (_searchView.observer) { try { _searchView.observer.disconnect(); } catch {} _searchView.observer = null; }
   _searchView.last = null;
   _searchView.loading = false;
+  renderDjStrip(_searchView);
 }

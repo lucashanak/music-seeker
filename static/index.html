@@ -217,6 +217,7 @@
        pasted into the search box (it also hides #searchResults while it's up). -->
   <div id="importBanner" class="import-banner" style="display:none;"></div>
   <div id="mixSearchViewStatus" class="mix-search-status" style="display:none;"></div>
+  <div id="mixSearchViewDjs" class="mix-djs" style="display:none;"></div>
   <div id="searchResults" class="grid"></div>
   <div id="searchLoadMore" style="text-align:center; padding:20px; display:none;">
     <div class="skeleton" style="height:40px; width:200px; margin:0 auto;"></div>
@@ -543,7 +544,19 @@
         </div>
       </div>
       <div id="mixSearchStatus" class="mix-status"></div>
+      <div id="mixDjs" class="mix-djs" style="display:none"></div>
       <div id="mixResults" class="mix-list"></div>
+    </section>
+
+    <section class="mix-section" id="mixFeedSection" style="display:none">
+      <div class="mix-section-head">
+        <h3 class="mix-section-title">New from DJs you follow</h3>
+        <div class="mix-section-tools">
+          <span id="mixFeedNote" class="mix-total"></span>
+          <button type="button" id="mixFeedRefresh" class="btn-check-new" title="Read the followed DJs' pages again">Refresh</button>
+        </div>
+      </div>
+      <div id="mixFeed" class="mix-list"></div>
     </section>
 
     <section class="mix-section" id="mixFollowSection">
@@ -551,6 +564,8 @@
         <h3 class="mix-section-title">Followed DJs</h3>
         <button type="button" id="mixCheckNow" class="btn-check-new" title="Download new mixes of DJs with auto-download on">Check now</button>
       </div>
+      <label class="mix-toggle mix-master"><input type="checkbox" id="mixAutoMaster" checked> Download new mixes automatically</label>
+      <p class="mix-hint" id="mixAutoMasterHint"></p>
       <div id="mixFollows"></div>
     </section>
 
@@ -584,6 +599,43 @@
   </div><!-- /pageFavorites sub-view -->
 </main><!-- /pageLibrary -->
 
+
+<!-- ── A DJ's page: reached from a DJ in the mix search, the uploader name on any mix row, or a
+     followed DJ. A layer of its own (history entry {layer:'mixDj'}, Back and Escape close it)
+     that takes the place of the page it was opened from. Filled by static/js/mixes.js. ── -->
+<main id="pageMixDj" style="display:none">
+  <button type="button" id="mixDjBack" class="tag-back-btn" style="margin-bottom:18px;">&larr; Back</button>
+  <div class="mix-dj-hero">
+    <div id="mixDjAvatar" class="mix-dj-avatar"></div>
+    <div class="mix-dj-hero-info">
+      <h2 id="mixDjName"></h2>
+      <p id="mixDjMeta" class="mix-meta"></p>
+    </div>
+    <div class="mix-dj-hero-actions">
+      <a id="mixDjSite" class="import-btn" target="_blank" rel="noopener noreferrer" style="display:none"></a>
+      <button type="button" id="mixDjFollow" class="import-btn import-btn-primary">+ Follow DJ</button>
+    </div>
+  </div>
+  <div class="mix-selects mix-dj-filters">
+    <label>Quality
+      <select id="mixDjMinKbps">
+        <option value="0">Any</option>
+        <option value="128">&ge; 128 kbps</option>
+        <option value="160">&ge; 160 kbps</option>
+        <option value="192">&ge; 192 kbps</option>
+      </select>
+    </label>
+    <label>Length
+      <select id="mixDjMinMinutes">
+        <option value="0">Any</option>
+        <option value="20">&ge; 20 min</option>
+        <option value="45">&ge; 45 min</option>
+      </select>
+    </label>
+  </div>
+  <div id="mixDjStatus" class="mix-status"></div>
+  <div id="mixDjResults" class="mix-list"></div>
+</main>
 <!-- ── Settings Page ── -->
 <main id="pageSettings" style="display:none">
   <h2 class="page-title">Settings</h2>

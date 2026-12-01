@@ -159,7 +159,7 @@ def is_audio_response(resp) -> bool:
             or ctype in ("application/octet-stream", "application/ogg"))
 
 
-def evict_cache_dir(path: str, max_bytes: int) -> None:
+def evict_cache_dir(path: str, max_bytes: int, skip=None) -> None:
     """Best-effort LRU-ish sweep of an on-disk temp cache directory.
 
     When the directory's total size exceeds ``max_bytes``, delete files
@@ -196,6 +196,8 @@ def evict_cache_dir(path: str, max_bytes: int) -> None:
                 continue  # too recently touched — may be mid-stream/just-written
             if being_served(fpath):
                 continue  # a response is still sending it (a long mix on a receiver)
+            if skip is not None and skip(fpath):
+                continue  # the caller keeps this one (a part of a set that is still in use)
             try:
                 os.unlink(fpath)
                 total -= size

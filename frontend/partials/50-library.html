@@ -222,7 +222,19 @@
         </div>
       </div>
       <div id="mixSearchStatus" class="mix-status"></div>
+      <div id="mixDjs" class="mix-djs" style="display:none"></div>
       <div id="mixResults" class="mix-list"></div>
+    </section>
+
+    <section class="mix-section" id="mixFeedSection" style="display:none">
+      <div class="mix-section-head">
+        <h3 class="mix-section-title">New from DJs you follow</h3>
+        <div class="mix-section-tools">
+          <span id="mixFeedNote" class="mix-total"></span>
+          <button type="button" id="mixFeedRefresh" class="btn-check-new" title="Read the followed DJs' pages again">Refresh</button>
+        </div>
+      </div>
+      <div id="mixFeed" class="mix-list"></div>
     </section>
 
     <section class="mix-section" id="mixFollowSection">
@@ -230,6 +242,8 @@
         <h3 class="mix-section-title">Followed DJs</h3>
         <button type="button" id="mixCheckNow" class="btn-check-new" title="Download new mixes of DJs with auto-download on">Check now</button>
       </div>
+      <label class="mix-toggle mix-master"><input type="checkbox" id="mixAutoMaster" checked> Download new mixes automatically</label>
+      <p class="mix-hint" id="mixAutoMasterHint"></p>
       <div id="mixFollows"></div>
     </section>
 

@@ -166,3 +166,83 @@ test('mixStatus gives up on a request that never answers', async () => {
   } finally { globalThis.setTimeout = realSet; }
   assert.equal(aborted, true);
 });
+
+// ── WebKit: a growing HLS playlist instead of a growing MP4 ──
+const WEBKIT_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15';
+const CHROME_UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0 Safari/537.36';
+
+function pageThatCanPlayHls(ua, can = 'maybe', ls = {}) {
+  Object.defineProperty(globalThis, 'navigator', { value: { userAgent: ua }, configurable: true, writable: true });
+  globalThis.document.createElement = () => ({ canPlayType: (t) => (t === 'application/vnd.apple.mpegurl' ? can : '') });
+  globalThis.localStorage = { getItem: (k) => ls[k] ?? null, setItem() {}, removeItem() {} };
+}
+
+test('only a WebKit page that can play HLS asks for it; Chromium (even one that says "maybe"), Firefox and Android never do', async () => {
+  const item = { name: 'S', artist: 'D', mix_url: 'https://www.mixcloud.com/dj/set/', duration_ms: 3600000 };
+  const fresh = async (ua, can, ls) => {
+    pageThatCanPlayHls(ua, can, ls);
+    const a = await import(`../../static/js/api.js?hls${Math.random()}`);   // the verdict is remembered per module
+    return a;
+  };
+  let a = await fresh(WEBKIT_UA, 'maybe');
+  const u = a.mixPlayUrl(item, 'tok');
+  const q = new URL(u, 'http://x').searchParams;
+  assert.equal(q.get('hls'), '1');
+  assert.match(q.get('sid'), /^[A-Za-z0-9_-]{6,32}$/);
+  assert.equal(q.get('progressive'), '1', 'a build that has no HLS copy still falls back to the growing body');
+  assert.notEqual(new URL(a.mixPlayUrl(item, 'tok'), 'http://x').searchParams.get('sid'), q.get('sid'), 'a sid per load');
+  a = await fresh(CHROME_UA, 'maybe');
+  assert.ok(!a.mixPlayUrl(item, 'tok').includes('hls='), 'recent Chromium answers maybe for HLS and still follows the growing MP4 best');
+  a = await fresh(WEBKIT_UA, '');
+  assert.ok(!a.mixPlayUrl(item, 'tok').includes('hls='), 'a WebKit that cannot play HLS');
+  a = await fresh('Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36', 'maybe');
+  assert.ok(!a.mixPlayUrl(item, 'tok').includes('hls='), 'an Android WebView');
+  a = await fresh(WEBKIT_UA, 'maybe', { ms_mix_hls: '0' });
+  assert.ok(!a.mixPlayUrl(item, 'tok').includes('hls='), 'the switch');
+  a = await fresh(CHROME_UA, '', { ms_mix_hls: '1' });
+  assert.ok(a.mixPlayUrl(item, 'tok').includes('hls=1'), 'the switch');
+  globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+});
+
+test('an HLS stream is a live mix: its declared length stands, its finished URL drops hls and sid, a seek the playlist lists is direct', async () => {
+  globalThis.location = { href: 'http://x/' };
+  const ms = await import('../../static/js/mixstream.js');
+  const src = 'http://x/api/player/mix-stream?url=https%3A%2F%2Fm.example%2Fa2&token=t&progressive=1&dur=1479&hls=1&sid=abcdefgh';
+  assert.ok(ms.isMixStreamSrc(src) && ms.isHlsSrc(src));
+  assert.equal(ms.mixKnownDuration(src), 1479, 'the element reports a growing duration: never trusted while the set is built');
+  const fin = new URL(ms.finishedMixSrc(src));
+  assert.equal(fin.searchParams.get('hls'), null);
+  assert.equal(fin.searchParams.get('sid'), null);
+  assert.equal(fin.searchParams.get('progressive'), null);
+  assert.equal(fin.searchParams.get("url"), "https://m.example/a2");
+  assert.equal(fin.searchParams.get('token'), 't');
+  assert.equal(fin.searchParams.get('dur'), '1479');
+  assert.ok(!ms.isHlsSrc('http://x/api/player/mix-stream?url=u&token=t&progressive=1'));
+  // a seek: what the playlist lists is the element's own; beyond it the server is asked
+  const el = (seekEnd) => ({ src, buffered: { length: 0 }, seekable: { length: 1, start: () => 0, end: () => seekEnd } });
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({ ok: true, cached: false, building: true }) });
+  assert.equal(await ms.planMixSeek(el(600), 300), 'direct');
+  assert.equal(await ms.planMixSeek(el(600), 700), 'wait', 'beyond what is listed: told, not reloaded');
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({ ok: true, cached: true, building: false, duration: 1470 }) });
+  assert.equal(await ms.planMixSeek(el(600), 700), 'reload', 'the finished plain file');
+  // WebKit says seekable 0–Infinity for a playlist that has not ended: that is no answer, the server is asked
+  assert.equal(await ms.planMixSeek(el(Infinity), 700), 'reload');
+  // a plain progressive stream keeps its rule
+  const prog = { src: 'http://x/api/player/mix-stream?url=u&token=t&progressive=1', buffered: { length: 0 }, seekable: { length: 1, start: () => 0, end: () => 600 } };
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({ ok: true, cached: false, building: true }) });
+  assert.equal(await ms.planMixSeek(prog, 300), 'wait');
+});
+
+test('a stream put back with a new token is a new load of the HLS mix: it gets a new sid', async () => {
+  globalThis.location = { href: 'http://x/' };
+  const ms = await import('../../static/js/mixstream.js');
+  const src = 'http://x/api/player/mix-stream?url=u&token=old&progressive=1&hls=1&sid=abcdefgh';
+  const next = new URL(ms.withStreamToken(src, 'new')).searchParams;
+  assert.equal(next.get('token'), 'new');
+  assert.equal(next.get('hls'), '1');
+  assert.notEqual(next.get('sid'), 'abcdefgh');
+  assert.match(next.get('sid'), /^[A-Za-z0-9_-]{6,32}$/);
+  const plain = new URL(ms.withStreamToken('http://x/api/player/mix-stream?url=u&token=old&progressive=1', 'new')).searchParams;
+  assert.equal(plain.get('sid'), null, 'a stream without a sid gets none');
+  assert.equal(new URL(ms.withStreamToken('http://x/api/player/stream?name=a&token=old', 'new')).searchParams.get('sid'), null);
+});

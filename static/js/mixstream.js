@@ -9,7 +9,7 @@
 //  - a refusal (429 / 502 / 503) reaches the audio element as a bare "error": the
 //    server is asked what it was, and the listener is told;
 //  - restoring a saved position in a build that is not there yet waits for it.
-import { streamToken } from './api.js';
+import { streamToken, newSid } from './api.js';
 import { showToast } from './utils.js';
 
 export const isMixStreamSrc = (src) => String(src || '').includes('/api/player/mix-stream');
@@ -50,11 +50,33 @@ export function withStreamToken(src, token) {
   try {
     const u = new URL(src, location.href);
     if (token && u.searchParams.has('token')) u.searchParams.set('token', token);
+    // A new load of an HLS mix is a new page load for the server (its playlist starts at 0:00 again):
+    // it gets a new sid, not the one of the load it replaces.
+    if (u.searchParams.has('sid')) u.searchParams.set('sid', newSid());
     return u.href;
   } catch { return src; }
 }
 
-const isProgressive = (src) => String(src || '').includes('progressive=1');
+// A streamed mix is "live" while it is built: a growing body (progressive=1) or, on WebKit, a growing
+// HLS playlist (hls=1). Same rules for both: the finished file is what a position beyond the built part waits for.
+export const isHlsSrc = (src) => /[?&]hls=1(&|$)/.test(String(src || ''));
+const isProgressive = (src) => String(src || '').includes('progressive=1') || isHlsSrc(src);
+
+/** The same stream's URL for the FINISHED plain file (with Range): no progressive / hls / sid. */
+export function finishedMixSrc(href) {
+  try {
+    const u = new URL(href, location.href);
+    for (const k of ['progressive', 'hls', 'sid']) u.searchParams.delete(k);
+    return u.href;
+  } catch { return href; }
+}
+
+const seekableTo = (el, t) => {
+  try {
+    for (let i = 0; i < el.seekable.length; i++) { const end = el.seekable.end(i); if (isFinite(end) && t >= el.seekable.start(i) && t <= end - 0.5) return true; }
+  } catch {}
+  return false;
+};
 
 // What the server said about each mix's finished file: url -> its real length in seconds.
 const _finished = new Map();
@@ -122,6 +144,7 @@ export async function mixStatus(src) {
 export async function planMixSeek(el, to) {
   if (!isProgressive(el.src)) return 'direct';          // the finished file, with Range
   if (bufferedTo(el, to)) return 'direct';
+  if (isHlsSrc(el.src) && seekableTo(el, to)) return 'direct';   // the playlist lists it already (everything, once it has ended)
   const st = await mixStatus(el.src);
   return st && st.cached ? 'reload' : 'wait';
 }
@@ -178,7 +201,7 @@ export function awaitFinished(el, pos, load, still, giveUp, label, onStop) {
  *  position cannot be sought yet: wait for the finished file, then jump (awaitFinished). */
 export function resumeWhenBuilt(el, pos, reload, still) {
   const seekable = (() => {      // a finished file served with Range: the element can seek itself
-    try { for (let i = 0; i < el.seekable.length; i++) if (pos >= el.seekable.start(i) && pos <= el.seekable.end(i)) return true; } catch {}
+    try { for (let i = 0; i < el.seekable.length; i++) if (isFinite(el.seekable.end(i)) && pos >= el.seekable.start(i) && pos <= el.seekable.end(i)) return true; } catch {}   // WebKit reports 0–Infinity for an HLS playlist that has not ended: no answer
     return false;
   })();
   if (!isMixStreamSrc(el.src) || !isProgressive(el.src) || bufferedTo(el, pos) || seekable) {

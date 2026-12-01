@@ -111,7 +111,38 @@ export function mixPlayUrl(item, token) {
   if (!item || !item.mix_url) return '';
   // dur: the length the search result gave — the server refuses a download clearly shorter.
   const dur = item.duration_ms > 0 ? `&dur=${Math.round(item.duration_ms / 1000)}` : '';
-  return `/api/player/mix-stream?${new URLSearchParams({ url: item.mix_url, token: token || streamToken() })}&progressive=1${dur}`;
+  // hls + sid: WebKit cannot follow a growing MP4, so the server answers a growing HLS playlist
+  // instead while the set is built. `sid` names THIS load (one per src assignment): the server
+  // starts each load's playlist at 0:00 and keeps answering its refreshes with playlists.
+  const hls = mixHlsWanted() ? `&hls=1&sid=${newSid()}` : '';
+  return `/api/player/mix-stream?${new URLSearchParams({ url: item.mix_url, token: token || streamToken() })}&progressive=1${dur}${hls}`;
+}
+
+export const newSid = () => (Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-5)).padEnd(8, '0');
+
+let _hlsWanted;
+/** Does this page play a mix that is still being fetched as an HLS playlist? WebKit (the macOS app,
+ *  Safari, iOS) does — it plays HLS natively and cannot follow a growing MP4. Detected by what the
+ *  element says it can play, minus every Chromium (recent ones answer "maybe" for HLS too, and the
+ *  growing MP4 is what they follow best; Android WebViews are Chromium). `ms_mix_hls` = '1' / '0'
+ *  forces it (diagnosis only). */
+export function mixHlsWanted() {
+  try {
+    const f = localStorage.getItem('ms_mix_hls');
+    if (f === '1') return true;
+    if (f === '0') return false;
+  } catch {}
+  if (_hlsWanted === undefined) {
+    _hlsWanted = false;
+    try {
+      const ua = navigator.userAgent || '';
+      const brands = (navigator.userAgentData && navigator.userAgentData.brands) || [];
+      const chromium = /Chrome\/|Chromium\/|Edg\/|Android/.test(ua) || brands.some((b) => /Chromium/i.test(b.brand));
+      const can = document.createElement('audio').canPlayType('application/vnd.apple.mpegurl');
+      _hlsWanted = !chromium && !!can;
+    } catch {}
+  }
+  return _hlsWanted;
 }
 
 /** A token minted this recently outlives the longest mix (6 h) with the 6 h token life. */

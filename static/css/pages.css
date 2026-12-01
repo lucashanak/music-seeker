@@ -361,11 +361,61 @@
 .mix-dj-meta { font-size: 12px; color: var(--text-muted); white-space: nowrap; }
 .mix-lib-row + .mix-lib-row { margin-top: 6px; }
 
+/* The DJs row above mix results, the clickable DJ name, the DJ page and the feed. */
+.mix-djs { margin: 0 0 14px; min-width: 0; }
+.mix-djs-title { font-size: 13px; font-weight: 600; color: var(--text-muted); margin: 0 2px 8px; }
+.mix-djs-row { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 6px; scroll-snap-type: x proximity; -webkit-overflow-scrolling: touch; }
+.mix-djcard {
+  flex: 0 0 230px; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; scroll-snap-align: start;
+  background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius-sm); min-width: 0;
+}
+.mix-djcard-main {
+  display: flex; align-items: center; gap: 10px; min-width: 0; padding: 0; background: none; border: none;
+  color: inherit; font-family: inherit; text-align: left; cursor: pointer;
+}
+.mix-djcard-text { display: flex; flex-direction: column; min-width: 0; }
+.mix-djcard-name { font-size: 14px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mix-djcard-meta { font-size: 11px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mix-djcard-main:hover .mix-djcard-name { text-decoration: underline; }
+.mix-djcard .mix-follow-btn { align-self: flex-start; padding: 6px 12px; font-size: 12px; }
+.mix-djcard .mix-follow-btn:disabled { opacity: .55; cursor: default; }
+.mix-djcard .mix-also { margin-top: 0; }
+.mix-avatar--initials { font-size: 15px; font-weight: 700; color: var(--text-muted); border: 1px solid var(--border); }
+.mix-dj-link {
+  background: none; border: none; padding: 0; margin: 0; color: inherit; font: inherit; cursor: pointer; max-width: 100%;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; text-align: left;
+}
+.mix-dj-link:hover { color: var(--accent); text-decoration: underline; }
+.mix-dj-link:focus-visible, .mix-djcard-main:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.mix-meta a { color: var(--accent); }
+.mix-dj-hero {
+  display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 14px;
+  padding: 18px; background: var(--bg-card); border: 1px solid var(--border); border-radius: 16px;
+}
+.mix-dj-avatar {
+  position: relative; width: 84px; height: 84px; border-radius: 50%; flex-shrink: 0; overflow: hidden;
+  display: flex; align-items: center; justify-content: center; font-size: 28px; font-weight: 700;
+  color: var(--text-muted); background: var(--bg-elevated); border: 1px solid var(--border);
+}
+.mix-dj-avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.mix-dj-hero-info { flex: 1 1 200px; min-width: 0; }
+.mix-dj-hero-info h2 { margin: 0; font-size: 22px; overflow-wrap: anywhere; }
+.mix-dj-hero-info .mix-meta { white-space: normal; }
+.mix-dj-hero-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.mix-dj-hero-actions .import-btn { text-decoration: none; display: inline-flex; align-items: center; }
+.mix-dj-hero-actions .import-btn:disabled { opacity: .55; cursor: default; }
+.mix-dj-filters { margin-bottom: 10px; }
+.mix-master { margin: 2px 0 0; font-size: 13px; }
+
 @media (max-width: 640px) {
   .mix-row, .mix-follow-main { flex-wrap: wrap; }
   .mix-row .mix-info, .mix-follow-main .mix-info { flex: 1 1 calc(100% - 80px); }
   .mix-row .mix-actions, .mix-follow-main .mix-actions { width: 100%; justify-content: flex-start; }
   .mix-thumb { width: 48px; height: 48px; }
+  .mix-dj-hero { padding: 14px; gap: 12px; }
+  .mix-dj-avatar { width: 64px; height: 64px; font-size: 22px; }
+  .mix-dj-hero-actions { width: 100%; }
+  .mix-djcard { flex-basis: 78%; }
 }
 
 /* ── mixcut: cut a clip out of a downloaded set (static/js/mixcut.js) ── */

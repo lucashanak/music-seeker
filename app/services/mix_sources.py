@@ -55,6 +55,10 @@ class SourceError(Exception):
     """A user-facing reason one source gave no results."""
 
 
+# Our own yt-dlp pool was full for SLOT_WAIT: not the site's failure, so never remembered as one.
+BUSY_TEXT = "busy — try again in a minute"
+
+
 # ── HTTP ──
 
 async def get_json(url: str, params: dict | None = None, timeout: float = SOURCE_TIMEOUT):
@@ -189,7 +193,7 @@ class _Slot:
         try:
             await asyncio.wait_for(self.sem.acquire(), SLOT_WAIT)
         except asyncio.TimeoutError:
-            raise SourceError("busy — try again in a minute")
+            raise SourceError(BUSY_TEXT)
 
     async def __aexit__(self, *exc):
         self.sem.release()
@@ -693,31 +697,38 @@ def valid_user_id(source: str, user_id: str) -> bool:
     return False
 
 
-async def uploads_mixcloud(user_id: str, limit: int) -> list[dict]:
-    query = ("query($u: String!) { userLookup(lookup: {username: $u}) { username displayName"
-             f" picture {{ urlRoot }} uploads(first: {int(limit)}) {{ edges {{ node {{ {_MC_NODE} }} }} }} }} }}")
-    data = await mixcloud_graphql(query, {"u": user_id})
+def _raw(rows) -> int:
+    """How many rows the site itself returned, before the parsers dropped any (a Go+ preview,
+    a live stream, a malformed row). Whether there is a next page is decided on THIS."""
+    return len(rows) if isinstance(rows, list) else 0
+
+
+async def uploads_mixcloud(user_id: str, limit: int, offset: int = 0) -> tuple[list[dict], int]:
+    query = ("query($u: String!, $after: String) { userLookup(lookup: {username: $u}) { username displayName"
+             f" picture {{ urlRoot }} uploads(first: {int(limit)}, after: $after) {{ edges {{ node {{ {_MC_NODE} }} }} }} }} }}")
+    data = await mixcloud_graphql(query, {"u": user_id, "after": mixcloud_cursor(offset - 1)})
     user = _dict(data.get("userLookup"))
     if not user:
         raise SourceError("Mixcloud: no such user")
     owner = {"username": user.get("username") or user_id, "displayName": user.get("displayName"),
              "picture": user.get("picture")}
     edges = _dict(user.get("uploads")).get("edges")
-    return _parse_all(lambda e: parse_mixcloud_node(_dict(e.get("node")), owner), edges)
+    return _parse_all(lambda e: parse_mixcloud_node(_dict(e.get("node")), owner), edges), _raw(edges)
 
 
-async def uploads_soundcloud(user_id: str, limit: int) -> list[dict]:
-    # Full extraction (formats per track): measured 3.8 s for 5 tracks.
-    d, _ = await _ytdlp_json(["-J", "--playlist-end", str(int(limit)),
+async def uploads_soundcloud(user_id: str, limit: int, offset: int = 0) -> tuple[list[dict], int]:
+    # Full extraction (formats per track): measured 3.8 s for 5 tracks. --playlist-items
+    # skips the rows before `offset` without extracting them.
+    d, _ = await _ytdlp_json(["-J", "--playlist-items", f"{offset + 1}-{offset + int(limit)}",
                               f"https://soundcloud.com/{user_id}/tracks"], timeout=SOURCE_TIMEOUT * 2,
                              kind="uploads")
-    return parse_soundcloud_playlist(d)
+    return parse_soundcloud_playlist(d), _raw(_dict(d).get("entries"))
 
 
-async def uploads_hearthis(user_id: str, limit: int) -> list[dict]:
+async def uploads_hearthis(user_id: str, limit: int, offset: int = 0) -> tuple[list[dict], int]:
     data = await get_json(f"{HEARTHIS_API}/{user_id}/",
-                          {"type": "tracks", "page": 1, "count": int(limit)})
-    return parse_hearthis_list(data)
+                          {"type": "tracks", "page": offset // max(1, int(limit)) + 1, "count": int(limit)})
+    return parse_hearthis_list(data), _raw(data)
 
 
 def parse_youtube_channel(d: dict) -> list[dict]:
@@ -726,11 +737,11 @@ def parse_youtube_channel(d: dict) -> list[dict]:
     return _parse_all(parse_youtube_entry, d.get("entries"), ch)
 
 
-async def uploads_youtube(user_id: str, limit: int) -> list[dict]:
-    d = await _youtube_flat(["--playlist-end", str(int(limit)),
+async def uploads_youtube(user_id: str, limit: int, offset: int = 0) -> tuple[list[dict], int]:
+    d = await _youtube_flat(["--playlist-items", f"{offset + 1}-{offset + int(limit)}",
                              f"https://www.youtube.com/channel/{user_id}/videos"],
-                            f"mix uploads {user_id}", kind="uploads")
-    return parse_youtube_channel(d)
+                            f"mix uploads {user_id} +{offset}", kind="uploads")
+    return parse_youtube_channel(d), _raw(_dict(d).get("entries"))
 
 
 UPLOADERS = {
@@ -740,10 +751,105 @@ UPLOADERS = {
     "youtube": uploads_youtube,
 }
 
+UPLOADS_MAX_PAGE = 12
 
-async def uploads(source: str, user_id: str, limit: int = UPLOADS_DEFAULT) -> list[dict]:
-    """The DJ's latest uploads, newest first, in the search-result shape."""
+
+async def uploads_page(source: str, user_id: str, limit: int = UPLOADS_DEFAULT, page: int = 1) -> tuple[list[dict], int]:
+    """(rows, raw): the DJ's uploads, newest first, in the search-result shape — `page` 1.. of
+    `limit` rows — and how many entries the site returned for the page before parsing."""
     if source not in UPLOADERS or not valid_user_id(source, user_id):
         raise SourceError("Not a DJ this source can list")
     limit = max(1, min(int(limit or UPLOADS_DEFAULT), 30))
-    return await UPLOADERS[source](user_id, limit)
+    page = max(1, min(int(page or 1), UPLOADS_MAX_PAGE))
+    return await UPLOADERS[source](user_id, limit, (page - 1) * limit)
+
+
+async def uploads(source: str, user_id: str, limit: int = UPLOADS_DEFAULT, page: int = 1) -> list[dict]:
+    return (await uploads_page(source, user_id, limit, page))[0]
+
+
+# ── Finding DJs (not their mixes) ──
+# Only the two sites with a user search of their own are asked here: plain HTTP, no yt-dlp
+# process. SoundCloud and YouTube have none we can call without a key (measured 2026-11-29:
+# yt-dlp has no people search, soundcloud.com/search/people is a 404 to it); their DJs come
+# from the uploaders of the mix results the client already holds (static/js/mixdjs.js).
+
+DJ_SEARCH_SOURCES = ("mixcloud", "hearthis")
+DJ_RESULTS = 10
+
+
+def make_dj(source: str, user_id: str, name: str, image: str, url: str, followers, uploads) -> dict:
+    return {"source": source, "source_label": mixes.SOURCE_LABEL[source], "user_id": user_id,
+            "name": nfc(str(name or "").strip()) or user_id, "image": image or "", "url": url,
+            "followers": _int(followers), "uploads": _int(uploads)}
+
+
+def parse_mixcloud_user(node: dict) -> dict | None:
+    user = str(node.get("username") or "")
+    if not valid_user_id("mixcloud", user) or _int(_dict(node.get("uploads")).get("totalCount")) <= 0:
+        return None
+    return make_dj("mixcloud", user, node.get("displayName") or user, _mc_picture(node.get("picture")),
+                   f"https://www.mixcloud.com/{quote(user, safe='')}/",
+                   _dict(node.get("followers")).get("totalCount"), _dict(node.get("uploads")).get("totalCount"))
+
+
+def parse_mixcloud_users(data: dict) -> list[dict]:
+    sq = _dict(_dict(_dict(_dict(data).get("viewer")).get("search")).get("searchQuery"))
+    edges = _dict(sq.get("users")).get("edges")
+    return _parse_all(lambda e: parse_mixcloud_user(_dict(e.get("node"))), edges)
+
+
+async def search_djs_mixcloud(q: str) -> list[dict]:
+    query = ("query($term: String!) { viewer { search { searchQuery(term: $term) {"
+             f" users(first: {DJ_RESULTS}) {{ edges {{ node {{ username displayName picture {{ urlRoot }}"
+             " followers { totalCount } uploads { totalCount } } } } } } } }")
+    return parse_mixcloud_users(await mixcloud_graphql(query, {"term": q}))
+
+
+def parse_hearthis_user(u: dict) -> dict | None:
+    permalink = str(u.get("permalink") or "")
+    counts = _dict(u.get("counts"))
+    tracks = counts.get("tracks", u.get("track_count"))
+    if not valid_user_id("hearthis", permalink) or _int(tracks) <= 0:
+        return None
+    return make_dj("hearthis", permalink, u.get("username") or permalink,
+                   str(u.get("avatar_url") or u.get("thumb_url") or ""),
+                   str(u.get("permalink_url") or f"https://hearthis.at/{permalink}/"),
+                   u.get("followers_count"), tracks)
+
+
+def parse_hearthis_users(data) -> list[dict]:
+    # "No results" is an object {"success": false}, not an empty list.
+    return _parse_all(parse_hearthis_user, data)
+
+
+async def search_djs_hearthis(q: str) -> list[dict]:
+    data = await get_json(f"{HEARTHIS_API}/search", {"t": q, "type": "user", "count": DJ_RESULTS})
+    return parse_hearthis_users(data)
+
+
+DJ_SEARCHERS = {"mixcloud": search_djs_mixcloud, "hearthis": search_djs_hearthis}
+
+
+async def search_djs(q: str, sources: list[str]) -> dict:
+    """{"djs": [...], "errors": {source: reason}}: each site on its own; the cache is the mix
+    search's (10 min per (site, query))."""
+    wanted = [s for s in DJ_SEARCH_SOURCES if s in sources]
+
+    async def one(source: str) -> list[dict]:
+        key = f"{source}:djs"
+        cached = _cache_get(key, q)
+        if cached is not None:
+            return cached
+        items = await DJ_SEARCHERS[source](q)
+        _cache_put(key, q, items)
+        return items
+
+    results = await asyncio.gather(*(one(s) for s in wanted), return_exceptions=True)
+    per_source, errors = {}, {}
+    for s, r in zip(wanted, results):
+        if isinstance(r, Exception):
+            errors[s] = _err_text(r)
+        else:
+            per_source[s] = r
+    return {"query": q, "djs": interleave(per_source, order=DJ_SEARCH_SOURCES), "errors": errors}

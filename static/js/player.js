@@ -4,7 +4,7 @@ import { store } from './store.js';
 import { $, $$, fmtTime, showToast, setArt} from './utils.js';
 import { apiJson, mixPlayUrl, freshStreamToken, freshStreamTokenWithin, MIX_TOKEN_MAX_AGE_MS } from './api.js';
 import { mixLog, watchMixSrc, watchMixEvents } from './mixlog.js';
-import { isMixStreamSrc, isPrematureMixEnd, mixKnownDuration, mixStatus, awaitFinished, keepMixAlive, planMixSeek, toastSeekBeyondBuilt, explainMixFailure, resumeWhenBuilt, streamTokenExpired, streamTokenExp, tokenExpired, withStreamToken } from './mixstream.js';
+import { isMixStreamSrc, isPrematureMixEnd, mixKnownDuration, mixStatus, awaitFinished, keepMixAlive, planMixSeek, toastSeekBeyondBuilt, explainMixFailure, resumeWhenBuilt, streamTokenExpired, streamTokenExp, tokenExpired, withStreamToken, finishedMixSrc, isHlsSrc } from './mixstream.js';
 import { openModal } from './downloads.js';
 import { renderQueue, shuffleNext, shufflePrev, peekShuffleNext, adoptShuffleIndex, resetShuffleOrder, serializeShuffleOrder, restoreShuffleOrder, autoplayStart, markAutoplayStart, appendAutoplayRows, capAutoplayTail } from './queue.js';
 import { syncFullPlayer, syncMuteUI } from './fullplayer.js';
@@ -304,7 +304,7 @@ function _mixPos() {
 }
 function _reloadFinishedAndSeek(to, play, opts) {
   let next = String(audio.src || '');
-  try { const u = new URL(next, location.href); if (!(opts && opts.keepProgressive)) u.searchParams.delete('progressive'); next = u.href; } catch {}
+  try { const u = new URL(next, location.href); next = (opts && opts.keepProgressive) ? u.href : finishedMixSrc(u.href); } catch {}
   if (opts && opts.token) next = withStreamToken(next, opts.token);
   const wasPlaying = play === undefined ? !audio.paused : !!play;   // after a media error `paused` says nothing
   const onMeta = () => {
@@ -587,8 +587,16 @@ function _stallWatchdog() {
     if (exp > 0 && exp * 1000 <= now && audio._tokTried !== audio.src) { _progressAt = now; _refreshAudioToken(true); return; }
   }
   if (stalledMs < 6000) return;
-  if (stalledMs < 12000) { audio.play().catch(() => {}); return; }
-  if (stalledMs < 20000) {
+  // An HLS mix whose copy the server dropped (410 / 404) fires no `error` in WebKit, only this stall (measured in
+  // WKWebView): act on it sooner than on a hung connection — but only once the mix has played: before the first
+  // frame the server is still learning the format and cutting the first segment (up to ~4 s), so it gets the
+  // DJ engine's longer rope.
+  const hls = isHlsSrc(audio.src);
+  const neverStarted = hls && t < 0.05 && audio.readyState < 2;
+  const rearmAt = neverStarted ? 20000 : (hls ? 6000 : 12000);
+  const giveUpAt = neverStarted ? 45000 : 20000;
+  if (stalledMs < rearmAt) { audio.play().catch(() => {}); return; }
+  if (stalledMs < giveUpAt) {
     // One re-arm per stall — re-issuing every 2s would restart the request forever
     // and guarantee it never finishes.
     if (_rearmedAt || String(audio.src).startsWith('blob:')) { audio.play().catch(() => {}); return; }

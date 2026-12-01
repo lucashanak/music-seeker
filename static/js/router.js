@@ -20,8 +20,14 @@ export function registerPageLoader(page, loader) {
 // work from this one list, so neither can quietly fall behind the other.
 const LAYER_IDS = [
   '#playlistDetail', '#showDetail', '#podcastEpisodes', '#tagDetailView',
-  '#artistDetail', '#albumDetail', '#libraryDetail', '#likedSongsDetail',
+  '#artistDetail', '#albumDetail', '#libraryDetail', '#likedSongsDetail', '#pageMixDj',
 ];
+
+// The DJ page (mixes.js) is loaded lazily with the mixes code; it can only be on screen once that
+// is loaded, so the import below resolves from cache.
+function closeMixDjLayer(fromPopstate) {
+  import('./mixes.js').then(m => m.closeMixDj(fromPopstate));
+}
 
 // ── Switch Page ──
 export function switchPage(page, fromPopstate) {
@@ -39,6 +45,9 @@ export function switchPage(page, fromPopstate) {
     return;
   }
   if (page === store.currentPage) {
+    // A DJ's page took this page's place on screen: the nav button of the page it was opened
+    // from means "back to that page".
+    if (onScreen('#pageMixDj')) { closeMixDjLayer(); return; }
     // Opening a playlist from search reveals #playlistDetail *inside* Library and
     // sets currentPage='library', so a later "Library" nav click used to hit this
     // early return and do nothing — the button looked dead. Dismiss that overlay
@@ -181,6 +190,7 @@ function handlePopstate(e) {
   const epDialog = document.querySelector('.modal-overlay:not(#downloadModal)');
   if (epDialog) { epDialog.remove(); return; }
   // Sub-page navigation
+  if (onScreen('#pageMixDj')) { closeMixDjLayer(true); return; }
   if (onScreen('#playlistDetail') && closePlaylistDetail) { closePlaylistDetail(true); return; }
   if (onScreen('#showDetail') && closeShowDetail) { closeShowDetail(true); return; }
   if (onScreen('#podcastEpisodes') && closePodcastShow) { closePodcastShow(true); return; }
@@ -238,6 +248,8 @@ function handleKeydown(e) {
       closeFullPlayer();
       return;
     }
+    // The DJ page is a layer under the modal and the downloads panel, over its page.
+    if (!store.modalItem && !store.panelOpen && onScreen('#pageMixDj')) { closeMixDjLayer(); return; }
     closeModal();
     closePanel();
   }

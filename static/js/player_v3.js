@@ -5,7 +5,7 @@ import { store } from './store.js';
 import { $, $$, fmtTime, showToast, setArt} from './utils.js';
 import { apiJson, refreshStreamToken, streamToken, freshStreamToken, mixPlayUrl, MIX_TOKEN_MAX_AGE_MS, freshStreamTokenWithin } from './api.js';
 import { mixLog, watchMixSrc, watchMixEvents } from './mixlog.js';
-import { isMixStreamSrc, isPrematureMixEnd, mixKnownDuration, mixStatus, awaitFinished, keepMixAlive, planMixSeek, toastSeekBeyondBuilt, explainMixFailure, resumeWhenBuilt, streamTokenExpired, streamTokenExp, tokenExpired, withStreamToken } from './mixstream.js';
+import { isMixStreamSrc, isPrematureMixEnd, mixKnownDuration, mixStatus, awaitFinished, keepMixAlive, planMixSeek, toastSeekBeyondBuilt, explainMixFailure, resumeWhenBuilt, streamTokenExpired, streamTokenExp, tokenExpired, withStreamToken, finishedMixSrc, isHlsSrc } from './mixstream.js';
 import { openModal } from './downloads.js';
 import { renderQueue, shuffleNext, shufflePrev, peekShuffleNext, playOrder, resetShuffleOrder, serializeShuffleOrder, restoreShuffleOrder, autoplayStart, markAutoplayStart, appendAutoplayRows, capAutoplayTail, adoptShuffleIndex, moveInPlayOrder, noteShuffleJump, undoShuffleJump } from './queue.js';
 import { syncFullPlayer } from './fullplayer.js';
@@ -529,7 +529,7 @@ function _waitIncomingMix(deck, myLoad, resolveIn) {
       if (!mine()) return;
       if (me.userPaused) { park(); return; }
       let src = deck.src;
-      try { const u = new URL(src); u.searchParams.delete('progressive'); src = u.href; } catch {}
+      src = finishedMixSrc(src);
       src = withStreamToken(src, tok);
       _setDeckSrc(deck, src);          // the finished file: a new load, clears the wait's flag
       deck.play().catch(() => {});
@@ -627,8 +627,7 @@ function _rearmDeck(deck) {
       if (tok && u.searchParams.has('token')) u.searchParams.set('token', tok);
       // The finished, seekable file — a progressive body cannot be seeked back to
       // where the deck stopped, so the song would restart from 0.
-      u.searchParams.delete('progressive');
-      src = u.href;
+      src = finishedMixSrc(u.href);
     } catch {}
     _rearmedSrc = src;
     const onMeta = () => {
@@ -714,7 +713,11 @@ function _stallWatchdog() {
   // Skipping at 15 s dropped songs that were seconds from starting, and set the next
   // one off on the same road. It gets a longer rope; a stall mid-track does not.
   const neverStarted = t < 0.05 && deck.readyState < 2;
-  const rearmAt = neverStarted ? 20000 : 12000;
+  // An HLS mix whose playlist or segment is refused (the server dropped its copy: 410 / 404) fires NO
+  // `error` in WebKit — measured in WKWebView: `waiting`, the clock frozen, paused=false, for ever. This
+  // stall is the only sign, so it is acted on sooner than a hung connection (the recovery asks the server
+  // and reloads the finished file at the same position).
+  const rearmAt = neverStarted ? 20000 : (isHlsSrc(deck.src) ? 6000 : 12000);
   const giveUpAt = neverStarted ? 45000 : 20000;
   if (stalledMs < rearmAt) { deck.play().catch(() => {}); return; }
   if (stalledMs < giveUpAt) {
@@ -1606,7 +1609,7 @@ export function seekLocal(to) {
 /** Load the finished (non-progressive) file of the stream on `d` and seek in it. */
 function _reloadFinishedAndSeek(d, to, play, opts) {
   let src = d.src;
-  try { const u = new URL(src); if (!(opts && opts.keepProgressive)) u.searchParams.delete('progressive'); src = u.href; } catch {}
+  try { const u = new URL(src); src = (opts && opts.keepProgressive) ? u.href : finishedMixSrc(u.href); } catch {}
   if (opts && opts.token) src = withStreamToken(src, opts.token);
   const learned = d._msLearned ? { src, dur: d._msLearned.dur } : null;
   const wasPlaying = play === undefined ? !d.paused : !!play;   // after a media error `paused` says nothing

@@ -18,7 +18,7 @@ const NOISE = new Set(['src', 'emptied', 'abort', 'stalled']);
 const MAX_NOISE_PER_MIN = 14;
 let _times = [];   // [timestamp, isNoise]
 
-const srcKind = (src) => (!src ? 'none' : !isMixStreamSrc(src) ? 'other' : /progressive=1/.test(src) ? 'prog' : 'plain');
+const srcKind = (src) => (!src ? 'none' : !isMixStreamSrc(src) ? 'other' : /[?&]hls=1(&|$)/.test(src) ? 'hls' : /progressive=1/.test(src) ? 'prog' : 'plain');
 const num = (v) => (typeof v === 'number' && isFinite(v) ? Math.round(v * 10) / 10 : (v === Infinity ? 'inf' : null));
 
 /** The names of the functions that led here (no files, no URLs). */

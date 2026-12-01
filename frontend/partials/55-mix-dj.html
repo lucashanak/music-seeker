@@ -1,0 +1,37 @@
+
+<!-- ── A DJ's page: reached from a DJ in the mix search, the uploader name on any mix row, or a
+     followed DJ. A layer of its own (history entry {layer:'mixDj'}, Back and Escape close it)
+     that takes the place of the page it was opened from. Filled by static/js/mixes.js. ── -->
+<main id="pageMixDj" style="display:none">
+  <button type="button" id="mixDjBack" class="tag-back-btn" style="margin-bottom:18px;">&larr; Back</button>
+  <div class="mix-dj-hero">
+    <div id="mixDjAvatar" class="mix-dj-avatar"></div>
+    <div class="mix-dj-hero-info">
+      <h2 id="mixDjName"></h2>
+      <p id="mixDjMeta" class="mix-meta"></p>
+    </div>
+    <div class="mix-dj-hero-actions">
+      <a id="mixDjSite" class="import-btn" target="_blank" rel="noopener noreferrer" style="display:none"></a>
+      <button type="button" id="mixDjFollow" class="import-btn import-btn-primary">+ Follow DJ</button>
+    </div>
+  </div>
+  <div class="mix-selects mix-dj-filters">
+    <label>Quality
+      <select id="mixDjMinKbps">
+        <option value="0">Any</option>
+        <option value="128">&ge; 128 kbps</option>
+        <option value="160">&ge; 160 kbps</option>
+        <option value="192">&ge; 192 kbps</option>
+      </select>
+    </label>
+    <label>Length
+      <select id="mixDjMinMinutes">
+        <option value="0">Any</option>
+        <option value="20">&ge; 20 min</option>
+        <option value="45">&ge; 45 min</option>
+      </select>
+    </label>
+  </div>
+  <div id="mixDjStatus" class="mix-status"></div>
+  <div id="mixDjResults" class="mix-list"></div>
+</main>

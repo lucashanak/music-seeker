@@ -25,6 +25,9 @@ def create_app() -> FastAPI:
     logging.getLogger("musicseeker.dlna").setLevel(logging.INFO)
     # Streaming a mix from its site: what was started, learned, finished, failed, cancelled, evicted.
     logging.getLogger("musicseeker.mixstream").setLevel(logging.INFO)
+    # uvicorn's access log prints every request target, and a stream URL carries its token there.
+    from app.logredact import install as _redact_access_log
+    _redact_access_log()
 
     app = FastAPI(title="MusicSeeker", version=APP_VERSION)
 
