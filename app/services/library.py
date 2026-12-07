@@ -637,6 +637,58 @@ def _check_owner(pl: dict, owner: str | None, username: str = "") -> None:
         raise TransferForbidden(pl.get("id", ""))
 
 
+def _song_key(name: str | None, artist: str | None) -> tuple[str, str]:
+    """Title + artist as one spelling: NFC, trimmed, case-folded. Exact on purpose —
+    the fuzzy `_matches` drops parentheses, so every clip of one set ("Set (17:45–22:45)",
+    "Set (30:00–33:00)") and a track and its remix would count as the same song."""
+    f = lambda s: unicodedata.normalize("NFC", s or "").strip().casefold()
+    return (f(name), f(artist))
+
+
+async def add_songs_once(playlist_id: str, songs: list[dict], within: bool = True) -> dict | None:
+    """Add to a NAMED playlist only what is not in it yet.
+
+    `songs` are `{"id", "name", "artist"}`; an entry without an id (a track still to be
+    downloaded) is only checked, never added. A song counts as present when the playlist
+    holds its id or a row with the same title + artist (`_song_key`) — the same song can
+    sit in the library twice (two users' folders), and the request's spelling can differ
+    from the tags while `find_song_id` still lands on the same row. With `within`, the
+    second copy of a song in the same request counts as present too.
+
+    The per-device temp queues (`__upnext_`, `__radio_`) mirror the queue row for row,
+    so they take everything. Read and write happen under the playlist's lock: two adds
+    of the same song at once give one row.
+
+    Returns None when the playlist cannot be read, else
+    `{"ok", "added": [ids], "present": [indices into songs]}`."""
+    async with playlist_lock(playlist_id):
+        pl = await get_playlist(playlist_id)
+        if pl is None:
+            return None
+        present: list[int] = []
+        to_add: list[str] = []
+        if is_temp_playlist_name(pl.get("name", "")):
+            to_add = [s["id"] for s in songs if s.get("id")]
+        else:
+            ids = {str(t.get("id")) for t in pl.get("tracks", []) if t.get("id")}
+            keys = {_song_key(t.get("name"), t.get("artist")) for t in pl.get("tracks", [])}
+            for i, s in enumerate(songs):
+                sid = str(s["id"]) if s.get("id") else ""
+                key = _song_key(s.get("name"), s.get("artist"))
+                if (sid and sid in ids) or (key[0] and key in keys):
+                    present.append(i)
+                    continue
+                if sid:
+                    to_add.append(sid)
+                if within:
+                    if sid:
+                        ids.add(sid)
+                    if key[0]:
+                        keys.add(key)
+        ok = await update_playlist(playlist_id, song_ids_to_add=to_add) if to_add else True
+        return {"ok": ok, "added": to_add if ok else [], "present": present}
+
+
 _pl_locks: dict[str, "asyncio.Lock"] = {}
 # Which task holds each playlist's lock: a locked write may call another locked
 # write on the same playlist (asyncio.Lock is not re-entrant). Keyed by the

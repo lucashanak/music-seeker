@@ -2,6 +2,7 @@
 
 import { store } from './store.js';
 import { $, $$, esc, escAttr, showToast, historyBack, showPlaylistPicker, showInputModal, showPlaylistFormModal, showConfirmModal, setArt} from './utils.js';
+import { batchAddMessage } from './pladdmsg.js';
 import { apiJson, libraryWritesInFlight } from './api.js';
 import { renderSongList } from './search.js';
 import { renderCollRows, collSkeleton } from './collrow.js';
@@ -819,13 +820,15 @@ function _buildMultiSelectMenu(playlistId, playlistName) {
             // legitimate destination for "add to other playlist".
             const picked = await showPlaylistPicker(others);
             if (!picked || !picked.length) return;
+            const results = [];
             for (const pl of picked) {
-              await apiJson(`/api/library/playlist/${pl.id}/add-and-download-batch`, {
+              const res = await apiJson(`/api/library/playlist/${pl.id}/add-and-download-batch`, {
                 method: 'POST',
                 body: { tracks: selectedItems.map(t => ({ name: t.name, artist: t.artist || '', album: t.album || '' })) },
               });
+              results.push({ name: pl.name, existing: (res && res.existing) || 0 });
             }
-            showToast(`Added ${count} tracks to ${picked.map(p => p.name).join(', ')}`);
+            showToast(batchAddMessage(results, count));
           } catch (e) { showToast(e.message || 'Failed'); }
         },
       },
@@ -1417,13 +1420,15 @@ export function init() {
       const picked = await showPlaylistPicker(others);
       if (!picked || !picked.length) return;
       const songIds = [..._selectSet].map(i => currentLibPlaylistTracks[i]?.id).filter(Boolean);
+      const results = [];
       for (const pl of picked) {
-        await apiJson(`/api/library/playlist/${pl.id}/tracks`, {
+        const res = await apiJson(`/api/library/playlist/${pl.id}/tracks`, {
           method: 'PUT',
           body: { song_ids: songIds },
         });
+        results.push({ name: pl.name, existing: (res && res.existing) || 0 });
       }
-      showToast(`Copied ${songIds.length} tracks to ${picked.map(p => p.name).join(', ')}`);
+      showToast(batchAddMessage(results, songIds.length, 'Copied'));
     } catch (e) {
       showToast('Failed to copy');
     }

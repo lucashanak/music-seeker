@@ -1,6 +1,7 @@
 // Přejímka 2026-12-07: skladba přidaná do PRÁVĚ HRANÉHO playlistu se v něm hned
 // ukáže — jako jeho poslední řádek nad oddělovačem „Autoplay“ (tam, kam ji dal
-// Navidrome), ne pod ním.
+// Navidrome), ne pod ním (A–C). Skladba, která už v playlistu je, se nepřidá
+// podruhé a toast to řekne (D jedna skladba, E dávka).
 //
 //   node tests/e2e/audit/playlist_add.mjs            # proti produkci
 //   node tests/e2e/audit/playlist_add.mjs --tree     # stránka ze stromu (backend z produkce)
@@ -91,6 +92,8 @@ const pickMulti = async (page, name) => {
   await page.click('.pl-pick-add');
 };
 
+const toast = (page) => page.evaluate(() => document.querySelector('#toastMsg')?.textContent || '');
+
 const serverNames = async (page, id) => ((await api(page, `/api/library/playlist/${id}`)).body.tracks || []).map(t => t.name).join(', ');
 
 for (const engine of engines) {
@@ -150,6 +153,28 @@ for (const engine of engines) {
     await pickSingle(page, pl.name);
     await page.waitForTimeout(1500);
     check(`[${engine}] C: a queue that is not the playlist any more is not rewritten`, (await drawn(page)) === before, await drawn(page));
+
+    // D — a track the playlist ALREADY holds (the playlist row playing now), added again
+    // with the player's button: nothing is added, the toast says so, the queue keeps its rows.
+    pl = await makePlaylist(page, F.slice(0, 2)); made.push(pl.id);
+    await setup(page, pl, [F[2], F[3]], 1);
+    const dBefore = await drawn(page);
+    await page.click('#playerAddToPlaylist');
+    await pickSingle(page, pl.name);
+    await page.waitForTimeout(1500);
+    check(`[${engine}] D: a track already in the playlist is not added again`, (await serverNames(page, pl.id)) === `${n[0]}, ${n[1]}`, await serverNames(page, pl.id));
+    check(`[${engine}] D: the toast says it is already there`, (await toast(page)) === `Already in ${pl.name}`, await toast(page));
+    check(`[${engine}] D: the queue gets no extra row`, (await drawn(page)) === dBefore, await drawn(page));
+
+    // E — several tracks (album / selection path), one of them already in the playlist.
+    pl = await makePlaylist(page, F.slice(0, 2)); made.push(pl.id);
+    const ep = page.evaluate((tr) => window.__m.contextmenu.addTracksToNavidromePlaylist(tr),
+      [F[0], F[2]].map(t => ({ name: t.name, artist: t.artist, album: t.album || '' })));
+    await pickMulti(page, pl.name);
+    await ep;
+    await page.waitForTimeout(800);
+    check(`[${engine}] E: only the new track is added`, (await serverNames(page, pl.id)) === `${n[0]}, ${n[1]}, ${n[2]}`, await serverNames(page, pl.id));
+    check(`[${engine}] E: the toast counts the one already there`, (await toast(page)) === `Added 1 track to ${pl.name} (1 already there)`, await toast(page));
 
     check(`[${engine}] no page errors`, errors.length === 0, errors.slice(0, 2).join(' | '));
   } catch (e) {

@@ -497,7 +497,9 @@ function _playlistEnd() {
   return a >= 0 ? a : store.playerQueue.length;
 }
 
-/** Put `item` where the server just put it: as the playlist's last row. */
+/** Put `item` where the server just put it: as the playlist's last row. Only after a
+ *  real add — a track the playlist already held answers `status: "exists"`, the server
+ *  wrote nothing, and a row here would be one the playlist does not have. */
 export function placeAddedInPlaylist(item) {
   if (!item) return;
   const q = store.playerQueue;

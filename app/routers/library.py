@@ -29,6 +29,10 @@ class BatchAddRequest(BaseModel):
     # the queue/Up Next mirror so that merely queueing a track doesn't pull it
     # into the library — missing tracks just stream on demand (like Play All).
     download: bool = True
+    # False for the queue mirrors (player addToQueue into the playing playlist):
+    # they keep the playlist row for row with the queue, and the queue's ✕ removes
+    # by that position — a skipped duplicate would make it remove the original row.
+    dedupe: bool = True
 
 
 class TransferRequest(BaseModel):
@@ -238,25 +242,25 @@ async def create_playlist(req: CreatePlaylistRequest, user: dict = Depends(bind_
 @router.put("/playlist/{playlist_id}/tracks")
 async def add_tracks_to_playlist(playlist_id: str, req: AddTracksByIdRequest, user: dict = Depends(bind_navidrome_creds)):
     await _own_playlist(playlist_id, user)
-    ok = await library.update_playlist(playlist_id, song_ids_to_add=req.song_ids)
-    if not ok:
+    # Only against the rows already there: "Duplicate playlist" copies a list that may
+    # hold the same song twice into a new, empty playlist and keeps it as it was.
+    res = await library.add_songs_once(playlist_id, [{"id": sid} for sid in req.song_ids], within=False)
+    if res is None or not res["ok"]:
         raise HTTPException(500, "Failed to add tracks")
-    return {"status": "ok"}
+    return {"status": "ok", "added": len(res["added"]), "existing": len(res["present"])}
 
 
 @router.post("/playlist/{playlist_id}/add-by-name")
 async def add_track_by_name(playlist_id: str, req: AddTrackByNameRequest, user: dict = Depends(bind_navidrome_creds)):
-    pl = await _own_playlist(playlist_id, user)
+    await _own_playlist(playlist_id, user)
     song_id = await library.find_song_id(req.name, req.artist, req.album)
     if not song_id:
         raise HTTPException(404, "Track not found in Navidrome library")
-    # Dedup: skip the add if the track is already in the playlist (the copy read
-    # by the ownership check).
-    if any(t.get("id") == song_id for t in pl.get("tracks", [])):
-        return {"status": "ok", "song_id": song_id, "skipped": True}
-    ok = await library.update_playlist(playlist_id, song_ids_to_add=[song_id])
-    if not ok:
+    res = await library.add_songs_once(playlist_id, [{"id": song_id, "name": req.name, "artist": req.artist}])
+    if res is None or not res["ok"]:
         raise HTTPException(500, "Failed to add track")
+    if res["present"]:
+        return {"status": "ok", "song_id": song_id, "skipped": True}
     return {"status": "ok", "song_id": song_id}
 
 
@@ -382,13 +386,20 @@ async def remove_track_by_name(playlist_id: str, req: AddTrackByNameRequest, use
 
 @router.post("/playlist/{playlist_id}/add-and-download")
 async def add_and_download(playlist_id: str, req: AddTrackByNameRequest, user: dict = Depends(bind_navidrome_creds)):
-    """Add track to playlist. If not in Navidrome, download first then add."""
+    """Add track to playlist. If not in Navidrome, download first then add.
+    A track the playlist already holds answers `{"status": "exists"}` and changes nothing."""
     await _own_playlist(playlist_id, user)
     # Try to find in Navidrome first
     song_id = await library.find_song_id(req.name, req.artist, req.album)
+    # Checked even without a song id: a row with the same title + artist means the
+    # track is there, and downloading it again would only add a second copy later.
+    res = await library.add_songs_once(playlist_id, [{"id": song_id, "name": req.name, "artist": req.artist}])
+    if res is None:
+        raise HTTPException(404, "Playlist not found")
+    if res["present"]:
+        return {"status": "exists"}
     if song_id:
-        ok = await library.update_playlist(playlist_id, song_ids_to_add=[song_id])
-        if not ok:
+        if not res["ok"]:
             raise HTTPException(500, "Failed to add track to playlist")
         return {"status": "added"}
 
@@ -420,7 +431,7 @@ async def add_and_download_batch(playlist_id: str, req: BatchAddRequest, user: d
     await _own_playlist(playlist_id, user)
     tracks = req.tracks or []
     if not tracks:
-        return {"added": 0, "queued": 0, "missing": []}
+        return {"added": 0, "queued": 0, "missing": [], "existing": 0}
 
     sem = asyncio.Semaphore(6)
 
@@ -430,14 +441,24 @@ async def add_and_download_batch(playlist_id: str, req: BatchAddRequest, user: d
             return (t, sid)
 
     pairs = await asyncio.gather(*[_resolve(t) for t in tracks])
-    song_ids = [sid for _, sid in pairs if sid]
-    missing = [t for t, sid in pairs if not sid]
-
-    added = 0
-    if song_ids:
-        ok = await library.update_playlist(playlist_id, song_ids_to_add=song_ids)
-        if ok:
-            added = len(song_ids)
+    existing = 0
+    if req.dedupe:
+        res = await library.add_songs_once(playlist_id, [
+            {"id": sid, "name": t.get("name", ""), "artist": t.get("artist", "")} for t, sid in pairs])
+        if res is None:
+            raise HTTPException(404, "Playlist not found")
+        present = set(res["present"])
+        existing = len(present)
+        added = len(res["added"])
+        missing = [t for i, (t, sid) in enumerate(pairs) if not sid and i not in present]
+    else:
+        song_ids = [sid for _, sid in pairs if sid]
+        missing = [t for t, sid in pairs if not sid]
+        added = 0
+        if song_ids:
+            ok = await library.update_playlist(playlist_id, song_ids_to_add=song_ids)
+            if ok:
+                added = len(song_ids)
 
     queued = 0
     if missing and req.download:
@@ -457,7 +478,7 @@ async def add_and_download_batch(playlist_id: str, req: BatchAddRequest, user: d
             asyncio.create_task(downloader.run_download(job))
             queued += 1
 
-    return {"added": added, "queued": queued, "missing": missing}
+    return {"added": added, "queued": queued, "missing": missing, "existing": existing}
 
 
 @router.post("/track/delete")

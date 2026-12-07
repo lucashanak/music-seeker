@@ -1561,7 +1561,7 @@ test('cast radio: adopted radio rows are mirrored into the Radio playlist exactl
   await flush();
   assert.equal(log.mirror.length, 1, 'one request for the whole batch');
   assert.equal(log.mirror[0].path, '/api/library/playlist/pl-radio/add-and-download-batch');
-  assert.deepEqual(log.mirror[0].body, { tracks: [{ name: 'radio-a', artist: 'Station', album: 'LP' }, { name: 'radio-b', artist: 'Station', album: '' }], download: false });
+  assert.deepEqual(log.mirror[0].body, { tracks: [{ name: 'radio-a', artist: 'Station', album: 'LP' }, { name: 'radio-b', artist: 'Station', album: '' }], download: false, dedupe: false });
   // Adopting one of those rows adds nothing more.
   store.castDevice = { id: 'uuid:fake', name: 'Fake' };
   hooks.adoptTrack(3, rows[0], null);

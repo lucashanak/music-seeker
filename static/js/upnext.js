@@ -215,7 +215,7 @@ export function mirrorAdd(tracks) {
   apiJson(`/api/library/playlist/${id}/add-and-download-batch`, {
     method: 'POST',
     // Queue mirror only — DJ/radio fills must not pull tracks into the library.
-    body: { tracks: tracks.map(t => ({ name: t.name || '', artist: t.artist || '', album: t.album || '' })), download: false },
+    body: { tracks: tracks.map(t => ({ name: t.name || '', artist: t.artist || '', album: t.album || '' })), download: false, dedupe: false },
   }).catch(() => {});
 }
 

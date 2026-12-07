@@ -2,6 +2,7 @@
 
 import { store } from './store.js';
 import { $, $$, esc, showToast, showPlaylistPicker } from './utils.js';
+import { singleAddMessage } from './pladdmsg.js';
 import { apiJson } from './api.js';
 import { attachContextMenu, wasLongPress } from './contextmenu.js';
 import { getPlayerModule } from './player_active.js';
@@ -649,15 +650,18 @@ function _attachRecsHandlers(el) {
         const picked = await showPlaylistPicker(playlists);
         if (!picked || !picked.length) return;
         const qm = await import('./queue.js');
+        const results = [];
         for (const pl of picked) {
           const place = await qm.snapshotPlayingPlaylist(pl.id);
-          await apiJson(`/api/library/playlist/${pl.id}/add-and-download`, {
+          const res = await apiJson(`/api/library/playlist/${pl.id}/add-and-download`, {
             method: 'POST',
             body: { name: track.name, artist: track.artist, album: track.album || '' },
           });
-          if (place) place({ ...track });
+          const exists = !!(res && res.status === 'exists');
+          if (place && !exists) place({ ...track });
+          results.push({ name: pl.name, exists });
         }
-        showToast(`Added to ${picked.map(p => p.name).join(', ')}`);
+        showToast(singleAddMessage(results));
       } catch (e) {
         showToast(e.message || 'Failed to add to playlist');
       }

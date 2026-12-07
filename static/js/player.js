@@ -381,7 +381,9 @@ export function addToQueue(items, playNow = false) {
     apiJson(`/api/library/playlist/${store.playlistMode.id}/add-and-download-batch`, {
       method: 'POST',
       // Queue mirror only — never download missing tracks just for queueing.
-      body: { tracks: items.map(it => ({ name: it.name || '', artist: it.artist || '', album: it.album || '' })), download: false },
+      // dedupe:false — the playlist follows the queue row for row; the queue's ✕
+      // removes by that position, so a skipped duplicate would cost the original row.
+      body: { tracks: items.map(it => ({ name: it.name || '', artist: it.artist || '', album: it.album || '' })), download: false, dedupe: false },
     }).then(data => {
       if (data.added) showToast(`${data.added} added → ${store.playlistMode.name}`);
     }).catch(() => {});
@@ -1364,10 +1366,12 @@ export function init() {
       const cleanArtist = _decodeEntities(item.artist || '');
       // Before the add — afterwards the server's list already holds the track.
       const place = store.remoteTarget ? null : await snapshotPlayingPlaylist(picked.id);
-      await apiJson(`/api/library/playlist/${picked.id}/add-and-download`, {
+      const res = await apiJson(`/api/library/playlist/${picked.id}/add-and-download`, {
         method: 'POST',
         body: { name: cleanName, artist: cleanArtist, album: item.album || '' },
       });
+      // Already in it: the server added nothing, so the queue must not show a new row.
+      if (res && res.status === 'exists') { showToast(`Already in ${picked.name}`); return; }
       showToast(`Added to ${picked.name}`);
       // The playlist this queue plays: the track shows up as its last row at once,
       // above the Autoplay divider. A queue row goes by identity (an autoplay row

@@ -831,8 +831,14 @@ async def _add_track_to_existing_playlist(job: Job):
         track = tracks[0]
         sid = await library.find_song_id(track.get("name", ""), track.get("artist", ""))
         if sid:
-            ok = await library.update_playlist(job.playlist_id, song_ids_to_add=[sid])
-            log.info(f"Added track to playlist {job.playlist_id}: {ok}")
+            # Not a second copy: the same track may have been added (or downloaded
+            # by a second click) while this one was downloading.
+            res = await library.add_songs_once(job.playlist_id, [
+                {"id": sid, "name": track.get("name", ""), "artist": track.get("artist", "")}])
+            if res and res["present"]:
+                log.info(f"Track already in playlist {job.playlist_id}, not added again")
+            else:
+                log.info(f"Added track to playlist {job.playlist_id}: {bool(res and res['ok'])}")
         else:
             log.warning(f"Track not found in Navidrome after download: {track}")
     except Exception as e:
