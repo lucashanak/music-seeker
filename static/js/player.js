@@ -1219,6 +1219,7 @@ export function init() {
     }
   });
   audio.addEventListener('timeupdate', () => {
+    if (store.castDevice) return;   // the receiver's position is painted by cast.js
     const dur = _getDuration();
     if (!dur) return;
     const pct = (audio.currentTime / dur) * 100;

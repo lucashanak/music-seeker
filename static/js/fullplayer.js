@@ -423,7 +423,7 @@ export function openFullPlayer() {
   syncSourceLabel();
   // Update progress if already playing (locally — under remote control remote.js
   // paints the target's position and play/pause icon).
-  const _a = store.remoteTarget ? null : audio();
+  const _a = store.remoteTarget || store.castDevice ? null : audio();
   if (_a && _a.duration) {
     const pct = (_a.currentTime / _a.duration) * 100;
     $('#fpProgressFill').style.width = pct + '%';

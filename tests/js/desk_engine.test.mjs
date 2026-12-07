@@ -514,6 +514,22 @@ test('deskLend is refused while a recommendation plays outside the queue', async
   assert.equal(P.deskLend(), null);
 });
 
+test('while casting, a local deck\'s timeupdate does not paint the time (the receiver owns it)', async () => {
+  const active = await fresh();
+  const d = el(active);
+  const label = document.getElementById('playerTimeCurrent');
+  d.currentTime = 10; d.dispatchEvent(new Event('timeupdate'));
+  assert.equal(label.textContent, '0:10');
+  store.castDevice = { id: 'dlna-1', name: 'Onkyo' };
+  try {
+    label.textContent = '34:12';                       // what cast.js painted from the receiver
+    d.currentTime = 20; d.dispatchEvent(new Event('timeupdate'));
+    assert.equal(label.textContent, '34:12');
+  } finally { store.castDevice = null; }
+  d.currentTime = 30; d.dispatchEvent(new Event('timeupdate'));
+  assert.equal(label.textContent, '0:30');
+});
+
 test('the stall watchdog revokes an existing loan once casting starts', async () => {
   await fresh();
   const key = await lendAndLoad(2);

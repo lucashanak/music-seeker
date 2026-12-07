@@ -3249,17 +3249,22 @@ export function init() {
       _guardAudible(deck);
       const dur = _getDuration();
       if (!dur) return;
-      const pct = (deck.currentTime / dur) * 100;
-      $('#playerProgressFill').style.width = pct + '%';
-      $('#playerTimeCurrent').textContent = fmtTime(deck.currentTime);
-      $('#playerTimeTotal').textContent = fmtTime(dur);
-      document.getElementById('playerBar').style.setProperty('--player-progress', pct + '%');
-      const fpFill = $('#fpProgressFill');
-      if (fpFill) fpFill.style.width = pct + '%';
-      const fpCur = $('#fpTimeCurrent');
-      if (fpCur) fpCur.textContent = fmtTime(deck.currentTime);
-      const fpTot = $('#fpTimeTotal');
-      if (fpTot) fpTot.textContent = fmtTime(dur);
+      // While casting, the bar and the times belong to the receiver (cast.js paints them from
+      // its status). A local deck that still fires timeupdate — paused at the hand-over
+      // position — painted its own time over it: the display flipped between the two.
+      if (!store.castDevice) {
+        const pct = (deck.currentTime / dur) * 100;
+        $('#playerProgressFill').style.width = pct + '%';
+        $('#playerTimeCurrent').textContent = fmtTime(deck.currentTime);
+        $('#playerTimeTotal').textContent = fmtTime(dur);
+        document.getElementById('playerBar').style.setProperty('--player-progress', pct + '%');
+        const fpFill = $('#fpProgressFill');
+        if (fpFill) fpFill.style.width = pct + '%';
+        const fpCur = $('#fpTimeCurrent');
+        if (fpCur) fpCur.textContent = fmtTime(deck.currentTime);
+        const fpTot = $('#fpTimeTotal');
+        if (fpTot) fpTot.textContent = fmtTime(dur);
+      }
       // Update prefetch status indicator (~2/sec)
       if (!window._pfLastUpdate || Date.now() - window._pfLastUpdate > 500) {
         window._pfLastUpdate = Date.now();
