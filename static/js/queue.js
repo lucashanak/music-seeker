@@ -436,6 +436,98 @@ export function capAutoplayTail(max) {
   return over;
 }
 
+// ── A track added to the playlist this queue plays ─────────────────────────
+// Navidrome appends it at the END of the playlist. In the queue that end is the
+// row above the "Autoplay" divider, not the bottom of the panel — so a pick from
+// the autoplay tail that the user liked enough to add stayed under the divider,
+// and the queue no longer said what the playlist holds. (The ✕ and "Remove from
+// playlist" send queue positions to the server, so the two must agree row for row.)
+//
+// Take the snapshot BEFORE the add: it says whether the queue's playlist part IS
+// that playlist, song for song. `playlistMode` alone does not — Liked Songs, a
+// card's play and Shuffle All leave it set while playing something else, and a
+// row slipped into such a queue would be a track the user never queued.
+// Resolves to a function to call once the server took the add, or to null.
+export async function snapshotPlayingPlaylist(playlistId) {
+  const mode = store.playlistMode;
+  if (store.remoteTarget || !mode || String(mode.id) !== String(playlistId)) return null;
+  const q = store.playerQueue;
+  if (!Array.isArray(q)) return null;
+  const end = _playlistEnd();
+  let tracks;
+  try {
+    const { apiJson } = await import('./api.js');
+    const pl = await apiJson(`/api/library/playlist/${encodeURIComponent(playlistId)}`);
+    tracks = (pl && pl.tracks) || [];
+  } catch { return null; }
+  if (store.playerQueue !== q || _playlistEnd() !== end) return null;
+  // Row for row, in order. A row placed here earlier may still be on its way in
+  // (a track nobody owns is downloaded first) — it is skipped while the server
+  // does not list it yet, and once it does it is matched by title and artist:
+  // its id in the queue is the provider's, not the one Navidrome gave the file.
+  let j = 0;
+  for (let i = 0; i < end; i++) {
+    const row = q[i];
+    if (j < tracks.length && _sameSong(row, tracks[j])) { j++; continue; }
+    if (row && _placed.has(row)) continue;
+    return null;
+  }
+  if (j !== tracks.length) return null;
+  return (item) => {
+    // The queue may have been replaced while the add was on its way.
+    if (store.playerQueue !== q || _playlistEnd() !== end) return false;
+    if (!store.playlistMode || String(store.playlistMode.id) !== String(playlistId)) return false;
+    placeAddedInPlaylist(item);
+    return true;
+  };
+}
+
+// Rows this page put into the playlist part itself (see placeAddedInPlaylist).
+const _placed = new WeakSet();
+
+const _songKey = (t) => `${String(t.name || '').normalize('NFC').trim().toLowerCase()}|${String(t.artist || '').normalize('NFC').trim().toLowerCase()}`;
+function _sameSong(row, t) {
+  if (!row || !t) return false;
+  if (row.id && t.id && String(row.id) === String(t.id)) return true;
+  return _songKey(row) === _songKey(t);
+}
+
+function _playlistEnd() {
+  const a = autoplayStart();
+  return a >= 0 ? a : store.playerQueue.length;
+}
+
+/** Put `item` where the server just put it: as the playlist's last row. */
+export function placeAddedInPlaylist(item) {
+  if (!item) return;
+  const q = store.playerQueue;
+  const end = _playlistEnd();
+  const r = q.indexOf(item);
+  if (r >= end && end < q.length && store.playerIndex < end) {
+    // An autoplay row still to come while the playlist is still playing: it MOVES
+    // up. It now plays as the playlist's last track, and once, not twice.
+    q.splice(r, 1);
+    q.splice(end, 0, item);
+    _placed.add(item);
+  } else {
+    // Anything else gets a row of its own. Above all the track playing right now:
+    // moving it up would put the autoplay tracks already heard after it, and they
+    // would play again. Its playlist row lands behind the playing one instead, so
+    // nothing in what plays next changes.
+    const row = { ...item };
+    q.splice(end, 0, row);
+    _placed.add(row);
+    if (store.playerIndex >= end) store.playerIndex++;
+    // Under shuffle, position means nothing: a copy of a track already in the
+    // running order would be dealt in and come round a second time.
+    if (store.shuffleEnabled && r >= 0) _shufPlayed.push(row);
+  }
+  if (end + 1 < q.length) setAutoplayStartIndex(end + 1);
+  else _autoFirst = null;
+  renderQueue();
+  if (saveQueueDebounced) saveQueueDebounced();
+}
+
 export function setPlayerRefs(refs) {
   loadAndPlay = refs.loadAndPlay;
   hidePlayerBar = refs.hidePlayerBar;

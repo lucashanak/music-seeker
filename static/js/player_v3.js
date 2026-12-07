@@ -7,7 +7,7 @@ import { apiJson, refreshStreamToken, streamToken, freshStreamToken, mixPlayUrl,
 import { mixLog, watchMixSrc, watchMixEvents } from './mixlog.js';
 import { isMixStreamSrc, isPrematureMixEnd, mixKnownDuration, mixStatus, awaitFinished, keepMixAlive, planMixSeek, toastSeekBeyondBuilt, explainMixFailure, resumeWhenBuilt, streamTokenExpired, streamTokenExp, tokenExpired, withStreamToken, finishedMixSrc, isHlsSrc } from './mixstream.js';
 import { openModal } from './downloads.js';
-import { renderQueue, shuffleNext, shufflePrev, peekShuffleNext, playOrder, resetShuffleOrder, serializeShuffleOrder, restoreShuffleOrder, autoplayStart, markAutoplayStart, appendAutoplayRows, capAutoplayTail, adoptShuffleIndex, moveInPlayOrder, noteShuffleJump, undoShuffleJump } from './queue.js';
+import { renderQueue, shuffleNext, shufflePrev, peekShuffleNext, playOrder, resetShuffleOrder, serializeShuffleOrder, restoreShuffleOrder, autoplayStart, markAutoplayStart, appendAutoplayRows, capAutoplayTail, adoptShuffleIndex, moveInPlayOrder, noteShuffleJump, undoShuffleJump, snapshotPlayingPlaylist } from './queue.js';
 import { syncFullPlayer } from './fullplayer.js';
 import { getCachedUrl, waitForCache, getStatus as getPrefetchStatus, prefetchTrack, cleanup as prefetchCleanup, pausePrefetch, abortStale, keyFor as prefetchKey, resumePrefetch, streamQuality, setUpcomingProvider } from './prefetch.js';
 import { fetchDjData, scheduleDjTransitionV3, resetDeckAfterTransitionV3, scheduleDjTransition, resetDeckAfterTransition, findCrossfadeStartBeat, findCrossfadeStartDownbeat, pickSmartNext, markPlayed, resetSmartQueuePlayed, CrossfadeBeatSyncV3, IS_WEBKIT, webkitCrossfadeDuration, resolveTransitionStyle, dropCutLead, clearPendingSeek, fadeBeatsFor } from './djmix.js';
@@ -3482,22 +3482,17 @@ export function init() {
       if (!picked) return;
       const cleanName = _decodeEntities(item.name || '');
       const cleanArtist = _decodeEntities(item.artist || '');
+      // Before the add — afterwards the server's list already holds the track.
+      const place = store.remoteTarget ? null : await snapshotPlayingPlaylist(picked.id);
       await apiJson(`/api/library/playlist/${picked.id}/add-and-download`, {
         method: 'POST',
         body: { name: cleanName, artist: cleanArtist, album: item.album || '' },
       });
       showToast(`Added to ${picked.name}`);
-      // If adding to the currently playing playlist, append to local queue too
-      if (!store.remoteTarget && store.playlistMode && store.playlistMode.id === picked.id) {
-        const key = (cleanName + '|' + cleanArtist).toLowerCase();
-        const exists = store.playerQueue.some(t =>
-          (_decodeEntities(t.name || '').toLowerCase() + '|' + _decodeEntities(t.artist || '').toLowerCase()) === key);
-        if (!exists) {
-          store.playerQueue.push({ ...item, name: cleanName, artist: cleanArtist });
-          renderQueue();
-          saveQueueDebounced();
-        }
-      }
+      // The playlist this queue plays: the track shows up as its last row at once,
+      // above the Autoplay divider. A queue row goes by identity (an autoplay row
+      // moves up); a track from outside the queue gets a row of its own.
+      if (place) place(store.playerQueue.includes(item) ? item : { ...item, name: cleanName, artist: cleanArtist });
     } catch (e) { showToast('Failed: ' + (e.message || '')); }
   }
   $('#playerAddToPlaylist').addEventListener('click', _addToPlaylist);

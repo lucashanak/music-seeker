@@ -648,11 +648,14 @@ function _attachRecsHandlers(el) {
         // so a user with zero playlists can still create one right here.
         const picked = await showPlaylistPicker(playlists);
         if (!picked || !picked.length) return;
+        const qm = await import('./queue.js');
         for (const pl of picked) {
+          const place = await qm.snapshotPlayingPlaylist(pl.id);
           await apiJson(`/api/library/playlist/${pl.id}/add-and-download`, {
             method: 'POST',
             body: { name: track.name, artist: track.artist, album: track.album || '' },
           });
+          if (place) place({ ...track });
         }
         showToast(`Added to ${picked.map(p => p.name).join(', ')}`);
       } catch (e) {

@@ -613,11 +613,16 @@ export async function _addToNavidromePlaylist(item) {
     const playlists = data.playlists || [];
     const picked = await showPlaylistPicker(playlists);
     if (!picked || !picked.length) return;
+    const qm = await import('./queue.js');
     for (const pl of picked) {
+      // The playlist the queue plays gets the track as its last row right away
+      // (queue.js snapshotPlayingPlaylist) — checked before the add, null otherwise.
+      const place = await qm.snapshotPlayingPlaylist(pl.id);
       await apiJson(`/api/library/playlist/${pl.id}/add-and-download`, {
         method: 'POST',
         body: { name: item.name, artist: item.artist || '', album: item.album || '' },
       });
+      if (place) place(item);
     }
     showToast(`Added to ${picked.map(p => p.name).join(', ')}`);
   } catch (e) {

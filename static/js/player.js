@@ -6,7 +6,7 @@ import { apiJson, mixPlayUrl, freshStreamToken, freshStreamTokenWithin, MIX_TOKE
 import { mixLog, watchMixSrc, watchMixEvents } from './mixlog.js';
 import { isMixStreamSrc, isPrematureMixEnd, mixKnownDuration, mixStatus, awaitFinished, keepMixAlive, planMixSeek, toastSeekBeyondBuilt, explainMixFailure, resumeWhenBuilt, streamTokenExpired, streamTokenExp, tokenExpired, withStreamToken, finishedMixSrc, isHlsSrc } from './mixstream.js';
 import { openModal } from './downloads.js';
-import { renderQueue, shuffleNext, shufflePrev, peekShuffleNext, adoptShuffleIndex, resetShuffleOrder, serializeShuffleOrder, restoreShuffleOrder, autoplayStart, markAutoplayStart, appendAutoplayRows, capAutoplayTail } from './queue.js';
+import { renderQueue, shuffleNext, shufflePrev, peekShuffleNext, adoptShuffleIndex, resetShuffleOrder, serializeShuffleOrder, restoreShuffleOrder, autoplayStart, markAutoplayStart, appendAutoplayRows, capAutoplayTail, snapshotPlayingPlaylist } from './queue.js';
 import { syncFullPlayer, syncMuteUI } from './fullplayer.js';
 import { getCachedUrl, waitForCache, prefetchUpcoming, cleanup as prefetchCleanup, pausePrefetch, resumePrefetch, streamQuality } from './prefetch.js';
 import * as cast from './cast.js';
@@ -1361,21 +1361,17 @@ export function init() {
       if (!picked) return;
       const cleanName = _decodeEntities(item.name || '');
       const cleanArtist = _decodeEntities(item.artist || '');
+      // Before the add — afterwards the server's list already holds the track.
+      const place = store.remoteTarget ? null : await snapshotPlayingPlaylist(picked.id);
       await apiJson(`/api/library/playlist/${picked.id}/add-and-download`, {
         method: 'POST',
         body: { name: cleanName, artist: cleanArtist, album: item.album || '' },
       });
       showToast(`Added to ${picked.name}`);
-      if (!store.remoteTarget && store.playlistMode && store.playlistMode.id === picked.id) {
-        const key = (cleanName + '|' + cleanArtist).toLowerCase();
-        const exists = store.playerQueue.some(t =>
-          (_decodeEntities(t.name || '').toLowerCase() + '|' + _decodeEntities(t.artist || '').toLowerCase()) === key);
-        if (!exists) {
-          store.playerQueue.push({ ...item, name: cleanName, artist: cleanArtist });
-          renderQueue();
-          saveQueueDebounced();
-        }
-      }
+      // The playlist this queue plays: the track shows up as its last row at once,
+      // above the Autoplay divider. A queue row goes by identity (an autoplay row
+      // moves up); a track from outside the queue gets a row of its own.
+      if (place) place(store.playerQueue.includes(item) ? item : { ...item, name: cleanName, artist: cleanArtist });
     } catch (e) { showToast('Failed: ' + (e.message || '')); }
   }
   $('#playerAddToPlaylist').addEventListener('click', _addToPlaylist);
