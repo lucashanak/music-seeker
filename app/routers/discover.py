@@ -1,8 +1,12 @@
+import logging
+
 from fastapi import APIRouter, HTTPException, Query, Depends
 
 from app.models import ResolveRequest
-from app.services import auth, lastfm, library, search_providers, settings as app_settings, radio
+from app.services import auth, library, musicmeta, search_providers, settings as app_settings, radio
 from app.dependencies import bind_navidrome_creds
+
+logger = logging.getLogger("musicseeker")
 
 # Router-level so it cannot be forgotten on a new endpoint: every handler here
 # can reach Navidrome (directly or through a service), and without the binding
@@ -16,9 +20,13 @@ async def discover_tags(
     limit: int = Query(50, ge=1, le=200),
     user: dict = Depends(auth.get_current_user),
 ):
-    if not lastfm.LASTFM_API_KEY:
-        raise HTTPException(503, "Last.fm API key not configured")
-    tags = await lastfm.get_top_tags(limit)
+    # No key needed: the facade answers from the user's own tag/scene caches
+    # when Last.fm does not. A failing source is an empty cloud, never a 500.
+    try:
+        tags = await musicmeta.get_top_tags(limit)
+    except Exception as e:
+        logger.warning("Discover tag cloud failed: %s", type(e).__name__)
+        tags = []
     return {"tags": tags}
 
 
@@ -32,27 +40,33 @@ async def discover_tag(
     depth: str = Query("", pattern="^(deep|popular|)$"),
     user: dict = Depends(auth.get_current_user),
 ):
-    if not lastfm.LASTFM_API_KEY:
-        raise HTTPException(503, "Last.fm API key not configured")
-
     # depth=deep: skip past the most-popular page to surface lesser-known tracks.
-    # Last.fm tag.getTopTracks is relevance-ordered; paging deeper is the reliable
-    # way to reach deeper cuts (per-track listener counts are not consistently returned).
+    # Both sources are ordered by popularity within the tag (Last.fm by relevance,
+    # mined playlists by how many of them carry the track), so paging deeper is
+    # the reliable way to reach deeper cuts.
+    if len(tag_name.strip()) > musicmeta.TAG_MAX_LEN:
+        raise HTTPException(400, "Tag too long")
     fetch_page = page
     if depth == "deep" and type == "track":
         fetch_page = page + 2
 
-    if type == "track":
-        results = await lastfm.get_tag_tracks(tag_name, limit, fetch_page)
-        # If any listener counts came through, refine ordering within the page.
-        if depth == "deep" and any(r.get("listeners") for r in results):
-            results.sort(key=lambda r: r.get("listeners") or 0)
-        elif depth == "popular" and any(r.get("listeners") for r in results):
-            results.sort(key=lambda r: r.get("listeners") or 0, reverse=True)
-    elif type == "album":
-        results = await lastfm.get_tag_albums(tag_name, limit, page)
-    else:
-        results = await lastfm.get_tag_artists(tag_name, limit, page)
+    try:
+        if type == "track":
+            results = await musicmeta.get_tag_tracks(tag_name, limit, fetch_page)
+            # If any listener counts came through, refine ordering within the page.
+            if depth == "deep" and any(r.get("listeners") for r in results):
+                results.sort(key=lambda r: r.get("listeners") or 0)
+            elif depth == "popular" and any(r.get("listeners") for r in results):
+                results.sort(key=lambda r: r.get("listeners") or 0, reverse=True)
+        elif type == "album":
+            results = await musicmeta.get_tag_albums(tag_name, limit, page)
+        else:
+            results = await musicmeta.get_tag_artists(tag_name, limit, page)
+    except Exception as e:
+        # A provider failure (Deezer quota, network) is an empty page with 200;
+        # the client shows its empty state.
+        logger.warning("Discover tag %r failed: %s", tag_name, e.__class__.__name__)  # `type` is a parameter here
+        results = []
 
     # novelty filter: keep only new (not in library) or only owned tracks.
     # Degrades to no-filter if the library is unavailable / check fails.
@@ -67,8 +81,12 @@ async def discover_tag(
         except Exception:
             pass
 
-    # Last.fm gives tracks and artists only its placeholder star (GitHub #9).
-    await search_providers.fill_missing_art(results)
+    # Last.fm gives tracks and artists only its placeholder star (GitHub #9),
+    # mined rows carry no artist picture.
+    try:
+        await search_providers.fill_missing_art(results)
+    except Exception:
+        pass
 
     return {"results": results, "tag": tag_name, "type": type}
 

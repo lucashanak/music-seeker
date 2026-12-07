@@ -7,9 +7,11 @@ import { openModal } from './downloads.js';
 import { renderResults, checkLibrary, addCardKebabs, cardPlayBtn, cardDlBtn, cardRadioBtn, cardFavBtn, cardSubHtml } from './search.js';
 import { wasLongPress } from './contextmenu.js';
 
-// Curated quick-access genre chips for zouk-family discovery.
-// Limited to Last.fm tags that actually return tracks (verified via API):
-// dropped 'brazilian zouk' (0 results) and 'soulzouk' (0); added 'zouk love' (rich).
+// Curated quick-access genre chips for zouk-family discovery. A tag page is
+// served by the backend's musicmeta facade (Last.fm while it answers, mined
+// Deezer playlists for the tag otherwise), so a chip is any scene term — the
+// list was originally picked by what Last.fm had tracks for. Mirrored by
+// DISCOVER_PRESETS in app/services/musicmeta.py (known scene terms).
 const ZOUK_PRESETS = ['zouk', 'zouk love', 'kizomba', 'cabo love', 'tarraxinha', 'lambada', 'ghetto zouk'];
 
 // ── Load Tags ──
@@ -32,6 +34,10 @@ export async function loadTags() {
   $('#tagFilter').value = '';
   try {
     const data = await apiJson('/api/discover/tags?limit=60');
+    if (!data.tags || !data.tags.length) {
+      cloud.innerHTML = '<div class="empty-state"><p>No tags yet</p></div>';
+      return;
+    }
     cloud.innerHTML = data.tags.map(t =>
       `<button class="tag-chip" data-tag="${esc(t.name)}">${esc(t.name)}<span class="tag-count">${t.count.toLocaleString()}</span></button>`
     ).join('');

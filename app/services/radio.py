@@ -8,11 +8,12 @@ import random
 
 from app.services import bpm as bpm_service
 from app.services import cooccur
-from app.services import lastfm
+from app.services import musicmeta
 from app.services import library
 from app.services import search_providers
 from app.services import spotify
 from app.services import tagvec
+from app.services import ytradio
 from app.services import settings as app_settings
 
 logger = logging.getLogger(__name__)
@@ -56,6 +57,20 @@ COOCCUR_LIMIT = 400
 # lets one artist take 12% of a 50-track page; 4 takes most of the gain while
 # keeping the output varied, which the recall metric cannot see.
 DIVERSIFY_MAX_PER_ARTIST = 4
+# Share of a playlist-recommendation page that tracks found ONLY by YouTube Music
+# may take. Its radio carries a rank-based match, which no other live arm has, so
+# uncapped it filled 15 of 20 places on MyZouk (2026-12-07) and pushed out the
+# playlist co-occurrence arm — the one that measured best for this scene.
+# Track radio ("More like this") is not capped: there one seed's radio is the point.
+def _share_from_env(raw: str | None, default: float = 0.4) -> float:
+    try:
+        v = float(raw) if raw is not None else default
+    except ValueError:
+        return default
+    return min(1.0, max(0.0, v)) if math.isfinite(v) else default
+
+
+YT_ONLY_SHARE = _share_from_env(os.environ.get("RECO_YT_SHARE"))
 # How many distinct candidate artists a mood request may fetch Last.fm tags for
 # on the request path (bounded by _lastfm_sem=5 → ~5 batches). The chip must
 # feel like a filter, not like starting a radio.
@@ -75,15 +90,25 @@ def _dedup(tracks: list[dict]) -> list[dict]:
 
 
 async def _resolve_lastfm_tracks(tracks: list[dict], provider: str, fallback: str) -> list[dict]:
-    """Resolve Last.fm tracks via Deezer search to get cover art and IDs."""
+    """Resolve Last.fm tracks via Deezer search to get cover art and IDs.
+
+    Rows that already carry an id (Deezer top tracks) or art (mined playlist
+    rows, as the co-occurrence arm returns them) are passed through: a search
+    per row would only spend the shared Deezer budget on what is already known.
+    """
     sem = asyncio.Semaphore(5)
 
     async def resolve_one(t: dict) -> dict | None:
+        if t.get("id") or t.get("image"):
+            return t
         async with sem:
             try:
                 result = await search_providers.resolve(
                     t["name"], t["artist"], "track", provider=provider, fallback=fallback
                 )
+                # A YT Music row stays one source (and capped) after a lookup.
+                if result and t.get("via") and not result.get("via"):
+                    result = {**result, "via": t["via"]}
                 return result
             except Exception:
                 return None
@@ -92,23 +117,30 @@ async def _resolve_lastfm_tracks(tracks: list[dict], provider: str, fallback: st
     return [r for r in results if r]
 
 
+@ytradio.with_budget
 async def get_radio_tracks(
     source: str,
     track_name: str = "",
     artist_name: str = "",
     artist_id: str = "",
     limit: int = 25,
+    allow_network: bool = True,
 ) -> list[dict]:
     """Get radio tracks based on source preference.
 
-    source: 'deezer', 'lastfm', or 'combined'
+    source: 'deezer', 'lastfm', or 'combined' ('lastfm' = the musicmeta facade:
+    Last.fm when it answers, free sources otherwise).
+    allow_network=False keeps the facade's similar-artist fallback on cached
+    Deezer answers (misses are filled in the background) — the recommendation
+    path passes it so it adds no Deezer calls per seed.
     """
     if source == "deezer":
         return await _get_deezer_radio(artist_id, artist_name, limit)
     elif source == "lastfm":
-        return await _get_lastfm_radio(track_name, artist_name, limit)
+        return await _get_lastfm_radio(track_name, artist_name, limit, allow_network)
     else:  # combined
-        return await _get_combined_radio(track_name, artist_name, artist_id, limit)
+        return await _get_combined_radio(track_name, artist_name, artist_id, limit,
+                                         allow_network)
 
 
 async def _get_deezer_radio(artist_id: str, artist_name: str, limit: int) -> list[dict]:
@@ -128,20 +160,27 @@ async def _get_deezer_radio(artist_id: str, artist_name: str, limit: int) -> lis
         return []
 
 
-async def _get_lastfm_radio(track_name: str, artist_name: str, limit: int) -> list[dict]:
-    """Get radio from Last.fm similar tracks."""
+async def _get_lastfm_radio(track_name: str, artist_name: str, limit: int,
+                            allow_network: bool = True) -> list[dict]:
+    """Get radio from similar tracks (musicmeta facade)."""
     if not track_name or not artist_name:
         return []
-    if not lastfm.LASTFM_API_KEY:
+    if not musicmeta.available():
         return []
     try:
-        similar = await lastfm.get_similar_tracks(track_name, artist_name, limit)
+        similar = await musicmeta.get_similar_tracks(track_name, artist_name, limit)
         if not similar:
             # Fallback: get top tracks from similar artists
-            sim_artists = await lastfm.get_similar_artists(artist_name, 5)
-            for sa in sim_artists:
-                top = await lastfm.get_artist_top_tracks(sa["name"], 5)
-                similar.extend(top)
+            sim_artists = await musicmeta.get_similar_artists(
+                artist_name, 5, allow_network=allow_network)
+            tops = await asyncio.gather(*[
+                musicmeta.get_artist_top_tracks(sa["name"], 5, artist_id=sa.get("id") or "",
+                                                allow_network=allow_network)
+                for sa in sim_artists
+            ], return_exceptions=True)
+            for top in tops:
+                if isinstance(top, list):
+                    similar.extend(top)
             similar = similar[:limit]
         # Resolve through configured search provider for cover art
         provider = app_settings._settings.get("search_provider", "deezer")
@@ -153,40 +192,36 @@ async def _get_lastfm_radio(track_name: str, artist_name: str, limit: int) -> li
         return []
 
 
+async def _get_ytmusic_radio(track_name: str, artist_name: str, limit: int) -> list[dict]:
+    """YouTube Music radio of the seed track — through ytradio's guards (cache,
+    the request's budget, never during a YouTube cool-down)."""
+    if not track_name or not artist_name:
+        return []
+    return (await ytradio.radio_for(track_name, artist_name))[:limit]
+
+
 async def _get_combined_radio(
-    track_name: str, artist_name: str, artist_id: str, limit: int
+    track_name: str, artist_name: str, artist_id: str, limit: int,
+    allow_network: bool = True,
 ) -> list[dict]:
-    """Combined radio: mix Deezer + Last.fm results."""
+    """Combined radio: mix Deezer + similar-track (musicmeta) + YouTube Music."""
     tasks = []
     tasks.append(_get_deezer_radio(artist_id, artist_name, limit))
-    if track_name and artist_name and lastfm.LASTFM_API_KEY:
-        tasks.append(_get_lastfm_radio(track_name, artist_name, limit))
+    if track_name and artist_name and musicmeta.available():
+        tasks.append(_get_lastfm_radio(track_name, artist_name, limit, allow_network))
+    if track_name and artist_name:
+        tasks.append(_get_ytmusic_radio(track_name, artist_name, limit))
 
     results = await asyncio.gather(*tasks, return_exceptions=True)
 
-    all_tracks = []
-    for r in results:
-        if isinstance(r, list):
-            all_tracks.extend(r)
-
-    deduped = _dedup(all_tracks)
-
     # Interleave: alternate between sources for variety
-    if len(results) == 2 and isinstance(results[0], list) and isinstance(results[1], list):
-        deezer_tracks = results[0]
-        lastfm_tracks = results[1]
-        interleaved = []
-        i, j = 0, 0
-        while i < len(deezer_tracks) or j < len(lastfm_tracks):
-            if i < len(deezer_tracks):
-                interleaved.append(deezer_tracks[i])
-                i += 1
-            if j < len(lastfm_tracks):
-                interleaved.append(lastfm_tracks[j])
-                j += 1
-        deduped = _dedup(interleaved)
-
-    return deduped[:limit]
+    lists = [r for r in results if isinstance(r, list)]
+    interleaved = []
+    for i in range(max((len(r) for r in lists), default=0)):
+        for r in lists:
+            if i < len(r):
+                interleaved.append(r[i])
+    return _dedup(interleaved)[:limit]
 
 
 def _norm_artist(a: str) -> str:
@@ -313,24 +348,64 @@ def _spread_artists(tracks: list[dict]) -> list[dict]:
     return out
 
 
-def _diversify(scored: list[tuple[float, dict]], limit: int) -> list[dict]:
+def _diversify(scored: list[tuple[float, dict]], limit: int,
+               share_ids: set[int] | None = None, share: float = 1.0) -> list[dict]:
     """Cap tracks per artist, then spread them so they do not sit adjacent.
 
     The cap alone left up to DIVERSIFY_MAX_PER_ARTIST tracks by one artist at the
     top of the page — in production, 4 of the top 6 recommendations were the same
     artist — because it drops overflow without reordering.
+
+    `share_ids` (track object ids) may take at most int(limit * share) places
+    while anything else is left to pick; past that they only fill what
+    remains, so the page is never shorter for the cap. They are also spread
+    through the page (never more than `share` of any prefix while other rows
+    last): Autoplay plays it in order, and the capped rows are the top-scored.
     """
+    share_cap = int(limit * share)
     per_artist: dict[str, int] = {}
     picked: list[dict] = []
+    deferred: list[dict] = []
+    in_share = 0
     for _s, t in scored:
+        a = _norm_artist(t.get("artist") or "")
+        if per_artist.get(a, 0) >= DIVERSIFY_MAX_PER_ARTIST:
+            continue
+        if share_ids and id(t) in share_ids:
+            if in_share >= share_cap:
+                deferred.append(t)
+                continue
+            in_share += 1
+        per_artist[a] = per_artist.get(a, 0) + 1
+        picked.append(t)
+        if len(picked) >= limit:
+            break
+    for t in deferred:
+        if len(picked) >= limit:
+            break
         a = _norm_artist(t.get("artist") or "")
         if per_artist.get(a, 0) >= DIVERSIFY_MAX_PER_ARTIST:
             continue
         per_artist[a] = per_artist.get(a, 0) + 1
         picked.append(t)
-        if len(picked) >= limit:
-            break
+    if share_ids:
+        picked = _interleave_share(picked, share_ids, share)
     return _spread_artists(picked)
+
+
+def _interleave_share(picked: list[dict], share_ids: set[int], share: float) -> list[dict]:
+    """Keep score order within each group; place a `share_ids` row only when
+    it keeps that group at most `share` of the page so far."""
+    capped = [t for t in picked if id(t) in share_ids]
+    other = [t for t in picked if id(t) not in share_ids]
+    out: list[dict] = []
+    ci = oi = 0
+    while ci < len(capped) or oi < len(other):
+        if ci < len(capped) and (oi >= len(other) or ci + 1 <= (len(out) + 1) * share + 1e-9):
+            out.append(capped[ci]); ci += 1
+        else:
+            out.append(other[oi]); oi += 1
+    return out
 
 # Profile cache: playlist_hash -> (timestamp, profile)
 _profile_cache: dict[str, tuple[float, dict]] = {}
@@ -393,12 +468,13 @@ async def _build_profile_uncached(tracks: list[dict], key: str, now: float) -> d
         artist_weights[a] /= total
     top_artists = sorted(artist_weights.items(), key=lambda kv: -kv[1])[:8]
 
-    # Tag aggregation via Last.fm (top 5 artists; cheap-ish with cache)
+    # Tag aggregation via the musicmeta facade (top 5 artists): Last.fm while it
+    # answers, otherwise cached scene + MusicBrainz tags — never a network wait.
     tags: dict[str, float] = {}
-    if lastfm.LASTFM_API_KEY:
+    if musicmeta.available():
         async def _artist_tags(name: str, weight: float):
             async with _lastfm_sem:
-                ts = await lastfm.get_artist_top_tags(name, limit=8)
+                ts = await musicmeta.get_artist_top_tags(name, limit=8)
                 for ti, tag in enumerate(ts):
                     tname = tag["name"].lower().strip()
                     if not tname or tname in ("seen live", "favorites", "favourite"):
@@ -934,6 +1010,7 @@ def _vibe_seed_weight(track: dict, vibe: str | None,
     return 1.0 + aligned * (1.0 - _VIBE_SEED_DAMP)
 
 
+@ytradio.with_budget
 async def get_track_radio(
     seed: dict,
     source: str = "combined",
@@ -967,10 +1044,10 @@ async def get_track_radio(
 
     # ── Recall (parallel) ──────────────────────────────────────────
     async def _arm_similar() -> list[dict]:
-        if not lastfm.LASTFM_API_KEY:
+        if not musicmeta.available():
             return []
         try:
-            sim = await lastfm.get_similar_tracks(seed_name, seed_artist, 50)
+            sim = await musicmeta.get_similar_tracks(seed_name, seed_artist, 50)
             return await _resolve_lastfm_tracks(sim, provider, fallback)
         except Exception as e:
             logger.warning("Track radio: similar-tracks arm failed: %s", e)
@@ -979,12 +1056,12 @@ async def get_track_radio(
     seed_tags: set[str] = set()
 
     async def _arm_seed_tags() -> list[dict]:
-        if not lastfm.LASTFM_API_KEY:
+        if not musicmeta.available():
             return []
         try:
-            raw_tags = await lastfm.get_track_top_tags(seed_name, seed_artist, 6)
+            raw_tags = await musicmeta.get_track_top_tags(seed_name, seed_artist, 6)
             if not raw_tags:
-                raw_tags = await lastfm.get_artist_top_tags(seed_artist, 6)
+                raw_tags = await musicmeta.get_artist_top_tags(seed_artist, 6)
             tag_names = [t["name"] for t in raw_tags if t.get("name")][:3]
             for t in raw_tags:
                 tn = (t.get("name") or "").lower().strip()
@@ -992,8 +1069,10 @@ async def get_track_radio(
                     seed_tags.add(tn)
             if not tag_names:
                 return []
+            # Cache-only: a tag not mined yet is mined in the background.
             sub = await asyncio.gather(*[
-                lastfm.get_tag_tracks(tn, limit=15, page=1) for tn in tag_names
+                musicmeta.get_tag_tracks(tn, limit=15, page=1, allow_network=False)
+                for tn in tag_names
             ], return_exceptions=True)
             collected: list[dict] = []
             for r in sub:
@@ -1035,10 +1114,19 @@ async def get_track_radio(
             logger.warning("Track radio: cooccur arm failed: %s", e)
             return []
 
-    arm_sources = ["similar", "tag", "deezer", "navidrome", "cooccur"]
+    async def _arm_ytmusic() -> list[dict]:
+        # The seed's YouTube Music radio (ytradio guards the cost; [] when
+        # parked, cooling down or not cached and not waitable).
+        try:
+            return await ytradio.radio_for(seed_name, seed_artist)
+        except Exception as e:
+            logger.warning("Track radio: ytmusic arm failed: %s", e)
+            return []
+
+    arm_sources = ["similar", "tag", "deezer", "navidrome", "cooccur", "ytmusic"]
     results = await asyncio.gather(
         _arm_similar(), _arm_seed_tags(), _arm_deezer(), _arm_navidrome(),
-        _arm_cooccur(),
+        _arm_cooccur(), _arm_ytmusic(),
         return_exceptions=True,
     )
 
@@ -1058,7 +1146,8 @@ async def get_track_radio(
             if entry is None:
                 entry = {"track": t, "sources": set(), "match": 0.0, "co_count": 0}
                 candidates[k] = entry
-            entry["sources"].add(src)
+            # A YouTube Music row is one source however many arms carried it.
+            entry["sources"].add(t.get("via") or src)
             m = float(t.get("match") or 0)
             if m > entry["match"]:
                 entry["match"] = m
@@ -1112,7 +1201,7 @@ async def get_track_radio(
     # (which scores against artist-level CALM_TAGS/ENERGY_TAGS), but not for
     # plain similarity — so with no vibe requested the calls are skipped.
     artist_tags: dict[str, set[str]] = {}
-    if lastfm.LASTFM_API_KEY and (vibe or not TAGVEC_ENABLED):
+    if musicmeta.available() and (vibe or not TAGVEC_ENABLED):
         distinct_artists: set[str] = set()
         for key, entry in candidates.items():
             if key in exclude_keys or not entry["sources"]:
@@ -1124,7 +1213,7 @@ async def get_track_radio(
         async def _fetch_artist_tags(an: str):
             try:
                 async with _lastfm_sem:
-                    cand_tags = await lastfm.get_artist_top_tags(an, limit=6)
+                    cand_tags = await musicmeta.get_artist_top_tags(an, limit=6)
                 artist_tags[an] = {ct["name"].lower().strip() for ct in cand_tags}
             except Exception:
                 artist_tags[an] = set()
@@ -1187,6 +1276,7 @@ async def get_track_radio(
     return _diversify(scored, limit)
 
 
+@ytradio.with_budget
 async def get_playlist_recommendations(
     tracks: list[dict],
     source: str = "combined",
@@ -1219,7 +1309,8 @@ async def get_playlist_recommendations(
        per-track similar, Navidrome similar (library-grounded)
     4. Score+rerank by tag overlap, multi-source agreement, library bonus,
        optional tempo coherence, feedback
-    5. Diversify (max 2 per artist)
+    5. Diversify (max DIVERSIFY_MAX_PER_ARTIST per artist; rows only YT Music
+       found take at most YT_ONLY_SHARE of the page and are spread through it)
     """
     if not tracks:
         return []
@@ -1282,6 +1373,7 @@ async def get_playlist_recommendations(
             _norm_artist(seed.get("artist") or ""),
             seed.get("id", ""),
             limit=10,
+            allow_network=False,
         ))
         source_map.append("seed_radio")
 
@@ -1290,22 +1382,27 @@ async def get_playlist_recommendations(
         tasks.append(_get_deezer_radio("", name, 10))
         source_map.append("artist_radio")
 
-    # C) per-tag top tracks (centroid)
-    if lastfm.LASTFM_API_KEY:
+    # C) per-tag top tracks (centroid). Cache-only: an unmined tag is mined in
+    # the background and contributes from the next request on.
+    if musicmeta.available():
         for tname, _score in profile["top_tags"][:3]:
             async def _tag_resolve(tn=tname):
-                raw = await lastfm.get_tag_tracks(tn, limit=15, page=1)
+                raw = await musicmeta.get_tag_tracks(tn, limit=15, page=1,
+                                                     allow_network=False)
                 return await _resolve_lastfm_tracks(raw, provider, fallback)
             tasks.append(_tag_resolve())
             source_map.append("tag")
 
-    # D) similar-artists chain for top artist
-    if lastfm.LASTFM_API_KEY and profile["top_artists"]:
+    # D) similar-artists chain for top artist. Cache-only Deezer answers (related
+    # artists, their top tracks); misses are filled in the background.
+    if musicmeta.available() and profile["top_artists"]:
         top_name = profile["top_artists"][0][0]
         async def _sim_artists_chain(name=top_name):
-            sim = await lastfm.get_similar_artists(name, 6)
+            sim = await musicmeta.get_similar_artists(name, 6, allow_network=False)
             sub = await asyncio.gather(*[
-                lastfm.get_artist_top_tracks(s["name"], 3) for s in sim[:6]
+                musicmeta.get_artist_top_tracks(s["name"], 3, artist_id=s.get("id") or "",
+                                                allow_network=False)
+                for s in sim[:6]
             ], return_exceptions=True)
             collected = []
             for r in sub:
@@ -1314,6 +1411,22 @@ async def get_playlist_recommendations(
             return await _resolve_lastfm_tracks(collected, provider, fallback)
         tasks.append(_sim_artists_chain())
         source_map.append("similar_artists")
+
+    # E) YouTube Music radio of the same seeds. Its cost is guarded in ytradio:
+    # cache first, at most 3 calls and ~3 s of waiting per request (one seed may
+    # be waited for, the rest fill in the background), never while YouTube is
+    # cooling down playback, and its own breaker.
+    async def _yt_seeds(ss=seeds[:3]):
+        sub = await asyncio.gather(*[
+            ytradio.radio_for(s.get("name", ""), s.get("artist", "")) for s in ss
+        ], return_exceptions=True)
+        collected: list[dict] = []
+        for r in sub:
+            if isinstance(r, list):
+                collected.extend(r)
+        return collected
+    tasks.append(_yt_seeds())
+    source_map.append("ytmusic")
 
     # F) Navidrome similar songs per seed (library-grounded recall; degrades to [])
     if library.NAVIDROME_PASSWORD:
@@ -1360,7 +1473,8 @@ async def get_playlist_recommendations(
             if entry is None:
                 entry = {"track": t, "sources": set(), "match": 0.0, "co_count": 0}
                 candidates[k] = entry
-            entry["sources"].add(src)
+            # A YouTube Music row is one source however many arms carried it.
+            entry["sources"].add(t.get("via") or src)
             m = float(t.get("match") or 0)
             if m > entry["match"]:
                 entry["match"] = m
@@ -1390,7 +1504,7 @@ async def get_playlist_recommendations(
     # since _vibe_score scores against the artist-level CALM_TAGS/ENERGY_TAGS.
     artist_tags: dict[str, set[str]] = {}
     legacy_overlap = bool(top_tag_names) and not TAGVEC_ENABLED
-    if lastfm.LASTFM_API_KEY and (vibe or legacy_overlap):
+    if musicmeta.available() and (vibe or legacy_overlap):
         # A mood is a filter chip on a list the user is READING, so its fan-out
         # is budgeted: fetching every candidate artist synchronously is the
         # pattern _prefetch_candidate_vectors documents at ~30s worst case.
@@ -1426,7 +1540,7 @@ async def get_playlist_recommendations(
         async def _fetch_artist_tags(an: str):
             try:
                 async with _lastfm_sem:
-                    cand_tags = await lastfm.get_artist_top_tags(an, limit=6)
+                    cand_tags = await musicmeta.get_artist_top_tags(an, limit=6)
                 artist_tags[an] = {ct["name"].lower().strip() for ct in cand_tags}
             except Exception:
                 artist_tags[an] = set()
@@ -1460,7 +1574,7 @@ async def get_playlist_recommendations(
         if TAGVEC_ENABLED:
             if profile_vec:
                 score += TAGVEC_WEIGHT * tagvec.cosine(profile_vec, tagvec.vector(key))
-        elif top_tag_names and lastfm.LASTFM_API_KEY and len(entry["sources"]) >= 1:
+        elif top_tag_names and musicmeta.available() and len(entry["sources"]) >= 1:
             cand_tag_set = artist_tags.get(artist_n, set())
             overlap = len(cand_tag_set & top_tag_names)
             score += overlap * 1.5
@@ -1492,4 +1606,5 @@ async def get_playlist_recommendations(
 
     scored.sort(key=lambda x: -x[0])
 
-    return _diversify(scored, limit)
+    yt_only = {id(v["track"]) for v in candidates.values() if v["sources"] == {"ytmusic"}}
+    return _diversify(scored, limit, share_ids=yt_only, share=YT_ONLY_SHARE)

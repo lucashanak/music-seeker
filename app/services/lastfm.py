@@ -146,19 +146,25 @@ async def get_artist_top_tracks(artist: str, limit: int = 10) -> list[dict]:
     ]
 
 
-async def get_artist_top_tags(artist: str, limit: int = 10) -> list[dict]:
+async def get_artist_top_tags(artist: str, limit: int = 10, strict: bool = False) -> list[dict]:
+    # strict: raise instead of answering [] — musicmeta must tell "Last.fm has
+    # no tags" from "Last.fm refused us" (error 33 since 2026-12-01).
     try:
         data = await _get("artist.getTopTags", {"artist": artist})
     except Exception:
+        if strict:
+            raise
         return []
     tags = data.get("toptags", {}).get("tag", [])
     return [{"name": t.get("name", ""), "count": int(t.get("count", 0))} for t in tags[:limit] if t.get("name")]
 
 
-async def get_track_top_tags(track: str, artist: str, limit: int = 10) -> list[dict]:
+async def get_track_top_tags(track: str, artist: str, limit: int = 10, strict: bool = False) -> list[dict]:
     try:
         data = await _get("track.getTopTags", {"track": track, "artist": artist})
     except Exception:
+        if strict:
+            raise
         return []
     tags = data.get("toptags", {}).get("tag", [])
     return [{"name": t.get("name", ""), "count": int(t.get("count", 0))} for t in tags[:limit] if t.get("name")]

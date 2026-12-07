@@ -185,6 +185,10 @@ async def deezer_artist_top(artist_id: str, limit: int = 100) -> list[dict]:
         resp = await client.get(f"{DEEZER_BASE}/artist/{artist_id}/top", params={"limit": limit})
         resp.raise_for_status()
         data = resp.json()
+    # A quota error comes back as HTTP 200 with an "error" body: raising keeps
+    # it out of the caches, which would otherwise hold "no tracks" for hours.
+    if "error" in data:
+        raise RuntimeError(f"Deezer error: {data['error'].get('message', '')}")
     return [_deezer_track(item) for item in data.get("data", [])]
 
 
@@ -200,7 +204,7 @@ async def deezer_artist_albums_ranked(artist_id: str, artist: dict | None = None
     and the rest of the catalogue falls in behind them by fans. The top tracks
     are already cached, so this costs one request.
     """
-    top = await _deezer_artist_top_cached(artist_id)
+    top = await _artist_top_or_empty(artist_id)
     async with httpx.AsyncClient(timeout=10) as client:
         await _deezer_limit()
         resp = await client.get(f"{DEEZER_BASE}/artist/{artist_id}/albums", params={"limit": 100})
@@ -322,7 +326,7 @@ async def deezer_get_artist_albums(artist_id: str) -> dict:
             url = data.get("next")
             params = {}  # next URL includes all params
     albums = [_deezer_album(item, artist) for item in raw]
-    albums = _rank_albums(albums, await _deezer_artist_top_cached(str(artist_id)))
+    albums = _rank_albums(albums, await _artist_top_or_empty(str(artist_id)))
     return {
         "name": artist.get("name", ""),
         "image": artist.get("picture_big", ""),
@@ -447,6 +451,8 @@ async def deezer_related_artists(artist_id: str) -> list[dict]:
         resp = await client.get(f"{DEEZER_BASE}/artist/{artist_id}/related")
         resp.raise_for_status()
         data = resp.json()
+    if "error" in data:  # quota (HTTP 200): never cached as "no related artists"
+        raise RuntimeError(f"Deezer error: {data['error'].get('message', '')}")
     return [
         {
             "id": str(item["id"]),
@@ -1043,6 +1049,18 @@ async def _deezer_artist_top_cached(artist_id: str) -> list[dict]:
     return tracks
 
 
+async def _artist_top_or_empty(artist_id: str) -> list[dict]:
+    """Top tracks for the artist page and album ranking: a Deezer failure
+    (quota error body included) is an empty list, as these pages always had.
+    `_deezer_artist_top_cached` itself raises, so a failure is never CACHED as
+    "no top tracks" (the recommendation paths rely on that)."""
+    try:
+        return await _deezer_artist_top_cached(artist_id)
+    except Exception as e:
+        logger.warning("Deezer artist top failed for %s: %s", artist_id, type(e).__name__)
+        return []
+
+
 async def _deezer_artist_albums_cached(artist_id: str, artist: dict | None = None) -> list[dict]:
     cached, found = _cache_get(_artist_albums_cache, artist_id, _ARTIST_CACHE_TTL)
     if found:
@@ -1107,7 +1125,7 @@ async def _deezer_popular_first(query: str, search_type: str, limit: int, offset
     if not _artist_owns_enough(artist, plain[:_ARTIST_DOMINANCE_SAMPLE]):
         return None
 
-    head = (await _deezer_artist_top_cached(artist["id"]) if search_type == "track"
+    head = (await _artist_top_or_empty(artist["id"]) if search_type == "track"
             else await _deezer_artist_albums_cached(artist["id"], artist))
     if not head:
         return None
@@ -1323,7 +1341,7 @@ async def get_artist_top(artist_id: str, provider: str = "deezer", limit: int = 
     """
     if _canonical_provider(provider) != "deezer":
         return []
-    return (await _deezer_artist_top_cached(str(artist_id)))[:limit]
+    return (await _artist_top_or_empty(str(artist_id)))[:limit]
 
 
 async def get_album_tracks(album_id: str, provider: str = "deezer") -> list[dict]:

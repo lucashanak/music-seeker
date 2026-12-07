@@ -31,7 +31,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from app.services import lastfm
+from app.services import musicmeta
 
 logger = logging.getLogger(__name__)
 
@@ -125,10 +125,14 @@ for _concept, _members in _CONCEPTS.items():
     for _m in _members:
         _TAG_CONCEPTS[_m] = _TAG_CONCEPTS.get(_m, ()) + (_concept,)
 
-# Concurrency against Last.fm, mirroring radio.py's `_lastfm_sem`.
+# Concurrency against the tag sources (Last.fm when it answers), mirroring
+# radio.py's `_lastfm_sem`.
 _sem = asyncio.Semaphore(5)
 
-# key -> {"t": [[tag, count], ...], "src": "track"|"artist"|"none", "ts": float}
+# key -> {"t": [[tag, count], ...], "src": ..., "ts": float, "v": 2}
+# src: "track" / "artist" (Last.fm), "none" (sources answered, no tags), or the
+# free sources that contributed joined by "+" ("scene", "mb", "deezer", e.g.
+# "mb+scene"). "v": 2 marks entries written since Last.fm went Pro-only.
 _cache: dict[str, dict] = {}
 _loaded = False
 _dirty = 0
@@ -137,6 +141,11 @@ _dirty = 0
 # every insert: `_idf_at` records the cache size it was last built for.
 _idf: dict[str, float] = {}
 _idf_at = -1
+
+# Bumped by every write to _cache. Readers that derive something from the
+# whole cache (musicmeta's known-term set) key their memo on it: an in-place
+# refill keeps len(_cache) the same, so the size cannot serve.
+_gen = 0
 
 # Per-key in-flight locks so two concurrent requests wanting the same uncached
 # track make one Last.fm call, not two.
@@ -152,11 +161,38 @@ def _ensure_data_dir() -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 
+# 2026-12-01 00:00 UTC. From then on Last.fm answered every lookup with 403
+# "Pro Required", the old code read that as "no tags" and cached "none" for
+# good. Those entries are dropped on load so the free sources refill them.
+_LASTFM_OUTAGE_SINCE = 1796083200.0
+
+
+def _drop_outage_nones() -> int:
+    """Remove "none" entries written by the old code during the Last.fm outage.
+
+    Idempotent: entries written by this code carry "v" and are kept, as is
+    every entry that has tags or predates the outage.
+    """
+    global _dirty, _gen
+    stale = [k for k, e in _cache.items()
+             if isinstance(e, dict) and e.get("src") in (None, "none") and "v" not in e
+             and not e.get("t") and (e.get("ts") or 0) >= _LASTFM_OUTAGE_SINCE]
+    for k in stale:
+        _cache.pop(k, None)
+    if stale:
+        _dirty += len(stale)
+        _gen += 1
+        logger.warning("tagvec: dropped %d 'no tags' entries cached during the "
+                       "Last.fm outage (since 2026-12-01)", len(stale))
+    return len(stale)
+
+
 def _load() -> None:
-    global _cache, _loaded
+    global _cache, _loaded, _gen
     if _loaded:
         return
     _loaded = True
+    _gen += 1
     try:
         if CACHE_FILE.exists():
             data = json.loads(CACHE_FILE.read_text())
@@ -164,9 +200,11 @@ def _load() -> None:
                 _cache = data
     except Exception as e:
         # A corrupt cache must not take reco down: it is derived data and
-        # refills itself from Last.fm.
+        # refills itself from the tag sources.
         logger.warning("tagvec: cache load failed, starting empty (%s)", e)
         _cache = {}
+    if _drop_outage_nones():
+        flush()
 
 
 def flush() -> None:
@@ -214,37 +252,41 @@ def _clean_tags(raw: list[dict]) -> list[list]:
 
 
 async def _fetch_one(key: str, name: str, artist: str) -> None:
-    """Fill one cache entry: track tags, falling back to artist tags."""
-    global _dirty
+    """Fill one cache entry: track tags, falling back to artist tags.
+
+    The facade decides the source (Last.fm track/artist tags while Last.fm
+    answers; scene + MusicBrainz + Deezer genre otherwise). Only a COMPLETE
+    lookup is cached: a failed source, or one still being filled in the
+    background, leaves the key empty so a later request asks again.
+    """
+    global _dirty, _gen
     lock = _locks.setdefault(key, asyncio.Lock())
     try:
         async with lock:
-            if key in _cache:
+            retry = _retry_eligible(_cache.get(key))
+            if key in _cache and not retry and not _expired(_cache[key]):
                 return
-            tags: list[list] = []
-            src = "none"
             try:
                 # Ask for more tags than we keep so dropping NOISE_TAGS thins the
-                # vector instead of starving it.
+                # vector instead of starving it. A retried Last.fm "none" asks
+                # only the free sources: Last.fm already said it has nothing.
                 async with _sem:
-                    tags = _clean_tags(await lastfm.get_track_top_tags(
-                        name, artist, limit=_TAGS_PER_TRACK + 5))
-                if tags:
-                    src = "track"
-                elif artist:
-                    async with _sem:
-                        tags = _clean_tags(await lastfm.get_artist_top_tags(
-                            artist, limit=_TAGS_PER_TRACK + 5))
-                    if tags:
-                        src = "artist"
+                    res = await musicmeta.lookup_track_tags(
+                        name, artist, limit=_TAGS_PER_TRACK + 5, free_only=retry)
             except Exception as e:
-                logger.debug("tagvec: fetch failed for %s - %s (%s)", artist, name, e)
+                logger.debug("tagvec: fetch failed for %s - %s (%s)", artist, name,
+                             type(e).__name__)
                 return
-            # A "none" result is cached too: an untagged track is a fact about
-            # Last.fm's data, and re-asking on every request is the exact cost
-            # this cache exists to avoid.
-            _cache[key] = {"t": tags, "src": src, "ts": time.time()}
+            if not res.get("complete"):
+                return
+            tags = _clean_tags(res.get("tags") or [])
+            src = (res.get("src") or "none") if tags else "none"
+            # A "none" result is cached too: the sources answered and had
+            # nothing, and re-asking on every request is the exact cost this
+            # cache exists to avoid.
+            _cache[key] = {"t": tags, "src": src, "ts": time.time(), "v": 2}
             _dirty += 1
+            _gen += 1
     finally:
         # Unconditional, including the early-return paths: leaking one lock per
         # miss is how _profile_locks in radio.py grew unboundedly. Another
@@ -253,17 +295,38 @@ async def _fetch_one(key: str, name: str, artist: str) -> None:
         _locks.pop(key, None)
 
 
+def _retry_eligible(entry: dict | None) -> bool:
+    """A Last.fm-era "none" (no "v"): it means "Last.fm had nothing", not
+    "nothing exists". It is re-asked once with the free sources; the entry the
+    retry writes carries "v", so it is never retried again. While the free
+    lookup is incomplete (MusicBrainz still queued) the old entry stays and the
+    retry repeats — offline on the request path, the network part runs in
+    musicmeta's bounded background queue."""
+    return (bool(entry) and entry.get("src") in (None, "none") and "v" not in entry
+            and not entry.get("t"))
+
+
+# Entries from the free sources describe what was mined / tagged at the time:
+# a track that later shows up in mined playlists gains scene tags, so they are
+# refreshed after FREE_TTL. Last.fm-derived entries ("track"/"artist") stay.
+FREE_TTL = 30 * 24 * 3600
+
+
+def _expired(entry: dict | None) -> bool:
+    if not entry or "v" not in entry or entry.get("src") in ("track", "artist"):
+        return False
+    return time.time() - (entry.get("ts") or 0) >= FREE_TTL
+
+
 async def prefetch(items: list[tuple[tuple[str, str], str, str]]) -> dict:
     """Ensure every (norm_key, raw_name, raw_artist) has a cache entry.
 
-    Returns coverage stats for the requested set. No-ops without a Last.fm key,
-    in which case `vector()` returns empty vectors and every score term that
-    depends on them contributes zero — reco degrades to its other signals
-    rather than failing.
+    Returns coverage stats for the requested set. Needs no Last.fm key: the
+    facade falls back to free sources. Keys whose lookup is incomplete stay
+    uncached, `vector()` is empty for them and every score term that depends
+    on them contributes zero until a later request fills them.
     """
     _load()
-    if not lastfm.LASTFM_API_KEY:
-        return {"requested": len(items), "fetched": 0, "cached": 0, "no_key": True}
 
     todo = []
     seen: set[str] = set()
@@ -272,7 +335,8 @@ async def prefetch(items: list[tuple[tuple[str, str], str, str]]) -> dict:
         if key in seen:
             continue
         seen.add(key)
-        if key not in _cache and (name or artist):
+        if (key not in _cache or _retry_eligible(_cache[key]) or _expired(_cache[key])) \
+                and (name or artist):
             todo.append((key, name, artist))
 
     if todo:

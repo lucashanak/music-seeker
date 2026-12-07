@@ -27,10 +27,10 @@ import json
 import logging
 import os
 import re
-import tempfile
 import time
 from pathlib import Path
 
+from app.services import jsonstore
 from app.services import search_providers
 from app.services import settings as app_settings
 from app.services import tagvec
@@ -84,32 +84,27 @@ def _load_cache() -> dict:
 
 _cache: dict = _load_cache()
 _dirty = 0
+# Bumped on every change to _cache, so readers that index it (musicmeta) know
+# when to rebuild. _dirty cannot serve: flush resets it.
+_gen = 0
 
 
-def _flush() -> None:
+_saver = jsonstore.AtomicJsonFile(".cooccur.")
+
+
+async def flush_async() -> None:
     """Atomic write, same reasoning as tagvec/users.json: this file represents
-    hours of rate-limited mining, so a torn write must not destroy it."""
+    hours of rate-limited mining, so a torn write must not destroy it. The
+    cache is several MB: it is serialised and written in a thread (jsonstore),
+    never on the event loop."""
     global _dirty
     if not _dirty:
         return
+    n, _dirty = _dirty, 0
     try:
-        DATA_DIR.mkdir(parents=True, exist_ok=True)
-        payload = json.dumps(_cache, separators=(",", ":"))
-        fd, tmp = tempfile.mkstemp(dir=str(DATA_DIR), prefix=".cooccur.", suffix=".tmp")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                fh.write(payload)
-                fh.flush()
-                os.fsync(fh.fileno())
-            os.replace(tmp, CACHE_FILE)
-        except BaseException:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
-        _dirty = 0
+        await _saver.save(CACHE_FILE, _cache)
     except Exception as e:
+        _dirty += n
         logger.warning("cooccur: cache flush failed (%s)", e)
 
 
@@ -177,7 +172,7 @@ async def _search_playlists(query: str, per_query: int) -> list[dict]:
     entry = _cache.get(key)
     if _fresh(entry, QUERY_TTL):
         return entry["playlists"]
-    global _dirty
+    global _dirty, _gen
     try:
         res = await _deezer(search_providers.deezer_search, query, "playlist", per_query)
     except Exception as e:
@@ -191,6 +186,7 @@ async def _search_playlists(query: str, per_query: int) -> list[dict]:
     ]
     _cache[key] = {"ts": time.time(), "playlists": playlists}
     _dirty += 1
+    _gen += 1
     return playlists
 
 
@@ -199,7 +195,7 @@ async def _playlist_tracks(pid: str) -> list[dict]:
     entry = _cache.get(key)
     if _fresh(entry, PLAYLIST_TTL):
         return entry["tracks"]
-    global _dirty
+    global _dirty, _gen
     try:
         data = await _deezer(search_providers.deezer_get_playlist_tracks, pid)
     except Exception as e:
@@ -216,6 +212,7 @@ async def _playlist_tracks(pid: str) -> list[dict]:
     ]
     _cache[key] = {"ts": time.time(), "tracks": tracks}
     _dirty += 1
+    _gen += 1
     return tracks
 
 
@@ -299,7 +296,7 @@ async def mine(anchors: list[str], per_query: int = DEFAULT_PER_QUERY,
             key = (t["name"].strip().lower(), (t["artist"] or "").strip().lower())
             tracks.setdefault(key, t)
 
-    _flush()
+    await flush_async()
     logger.info("cooccur: %d queries -> %d playlists (%d mined) -> %d tracks",
                 len(queries), len(playlists), mined, len(counts))
 
