@@ -755,19 +755,44 @@ async def _run_lidarr(job: Job):
         job.handed_off = True
 
 
+def _scan_params() -> dict:
+    """Subsonic params of the SERVICE account, whoever the request belongs to.
+
+    Navidrome lets only an admin start a scan: asked as the per-request user it answers
+    HTTP 200 with error 50 "not authorized" and scans nothing. Nobody noticed while
+    Navidrome's own file watcher saw every new file — it shared a kernel with us. Since
+    the move to another host (2026-12-11) our writes raise no inotify event on
+    Navidrome's side of the NFS mount, so this request is the only prompt it gets
+    between its hourly scans."""
+    token = library._req_creds.set(None)
+    try:
+        return library._params()
+    finally:
+        library._req_creds.reset(token)
+
+
 async def _trigger_navidrome_scan():
     if not NAVIDROME_PASSWORD:
         return
+    import logging
+    log = logging.getLogger("musicseeker")
     try:
         async with httpx.AsyncClient() as client:
-            await client.get(
+            resp = await client.get(
                 f"{NAVIDROME_URL}/rest/startScan",
-                params=library._params(),
+                params=_scan_params(),
                 timeout=10,
             )
+        # Navidrome refuses with HTTP 200: the status is in the body.
+        try:
+            body = resp.json().get("subsonic-response", {})
+        except Exception:
+            body = {}
+        if resp.status_code != 200 or body.get("status") != "ok":
+            err = (body.get("error") or {}).get("message") or f"HTTP {resp.status_code}"
+            log.warning(f"Navidrome scan refused: {err}")
     except Exception as e:
-        import logging
-        logging.getLogger("musicseeker").warning(f"Navidrome scan trigger failed: {e}")
+        log.warning(f"Navidrome scan trigger failed: {e}")
 
 
 async def _create_navidrome_playlist(job: Job, needs_scan: bool = True):
