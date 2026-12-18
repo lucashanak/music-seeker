@@ -17,6 +17,7 @@ import { $, esc, escAttr, showToast, showInputModal, showConfirmModal, formatDur
 import { apiJson } from './api.js';
 import { showContextMenu } from './contextmenu.js';
 import { dropIndex } from './plmdrop.js';
+import { hydrateBpmByName, bpmBadgeFor, energyBadgeFor } from './bpm.js';
 
 const PANES_KEY = 'ms_plm_panes';
 const MODE_KEY = 'ms_plm_mode';
@@ -74,6 +75,7 @@ function _build() {
         <div class="plm-pane-head">
           <select class="plm-select" aria-label="Playlist ${i + 1}"></select>
           <button type="button" class="plm-play" title="Play this playlist" aria-label="Play this playlist">&#9654;</button>
+          <button type="button" class="plm-export" title="Share for Spotify…" aria-label="Share this playlist">&#8599;</button>
         </div>
         <div class="plm-pane-tools">
           <input type="search" class="plm-filter" placeholder="Filter" aria-label="Filter tracks">
@@ -94,6 +96,7 @@ function _build() {
     const pane = _paneEl(i);
     pane.querySelector('.plm-select').addEventListener('change', (e) => _onSelect(i, e.target));
     pane.querySelector('.plm-play').addEventListener('click', () => _play(i, 0));
+    pane.querySelector('.plm-export').addEventListener('click', () => _export(i));
     pane.querySelector('.plm-filter').addEventListener('input', (e) => {
       _panes[i].filter = e.target.value;
       _renderPane(i);
@@ -189,12 +192,39 @@ async function _fetchTracks(id) {
     if (_pending > 0) { _refetch.add(id); return; }
     _tracks.set(id, d.tracks || []);
     _serverIds.set(id, (d.tracks || []).map(t => t.id));
+    _loadTempo(id);
   } catch (e) {
     if (_loadGen.get(id) !== gen) return;
     _tracks.set(id, null);
     showToast('Could not load the playlist: ' + (e.message || ''), true);
   }
   _renderPanesShowing(id);
+}
+
+// Tempo and energy come from the BPM cache (no analysis is started), looked up
+// by title + artist in one cached-only request — a track moved into the other
+// pane keeps its own. Rows drawn meanwhile are redone with the fresh values.
+function _loadTempo(id) {
+  const tracks = _tracks.get(id);
+  if (!Array.isArray(tracks) || !tracks.length) return;
+  hydrateBpmByName(tracks).then(() => {
+    [0, 1].forEach(i => { if (String(_panes[i].id) === String(id)) _decorateTempo(i, true); });
+  });
+}
+
+function _decorateTempo(i, fresh = false) {
+  const pane = _paneEl(i);
+  const tracks = pane && _tracks.get(_panes[i].id);
+  if (!tracks) return;
+  pane.querySelectorAll('.plm-row').forEach(row => {
+    const meta = row.querySelector('.plm-meta');
+    if (!meta || (meta.childElementCount && !fresh)) return;
+    const t = tracks[+row.dataset.idx];
+    if (!t) return;
+    const eb = energyBadgeFor(t.name, t.artist);
+    const bb = bpmBadgeFor(t.name, t.artist);
+    meta.replaceChildren(...[eb, bb].filter(Boolean));
+  });
 }
 
 function _renderPanesShowing(id) {
@@ -247,6 +277,7 @@ function _renderPane(i) {
           <div class="plm-title">${esc(t.name || '')}</div>
           <div class="plm-artist">${esc(t.artist || '')}</div>
         </div>
+        <span class="plm-meta"></span>
         <span class="plm-dur">${t.duration_ms ? formatDuration(t.duration_ms) : ''}</span>
         <button type="button" class="plm-more" aria-label="More">&#8943;</button>
       </div>`);
@@ -259,6 +290,7 @@ function _renderPane(i) {
     const nr = at >= 0 ? list.querySelector(`.plm-row[data-idx="${at}"]`) : null;
     if (nr) { _drag.row = nr; _drag.fromIdx = at; nr.classList.add('plm-dragging'); }
   }
+  _decorateTempo(i);
   _markNowPlaying();
 }
 
@@ -287,6 +319,15 @@ async function _play(i, idx) {
   } catch (e) {
     showToast('Failed: ' + (e.message || ''), true);
   }
+}
+
+function _export(i) {
+  const id = _panes[i].id;
+  if (!id) return;
+  const tracks = _tracks.get(id);
+  import('./plexport.js').then(m => (Array.isArray(tracks) && _pending === 0
+    ? m.showPlaylistExport(_plName(id), tracks)
+    : m.exportPlaylistById(id, _plName(id))));
 }
 
 let _suppressClick = false;

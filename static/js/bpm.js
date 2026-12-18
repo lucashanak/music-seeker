@@ -199,6 +199,19 @@ export function energyBadgeFor(name, artist) {
   return _energyBadge(_cache[_key(name, artist)]);
 }
 
+/** The BPM badge of a track as an element, or null when its tempo is unknown
+ *  (used by the playlist manager, which draws its own rows). */
+export function bpmBadgeFor(name, artist) {
+  const bpm = getCachedBpm(name, artist);
+  if (bpm == null) return null;
+  const badge = document.createElement('span');
+  badge.className = 'bpm-badge';
+  badge.textContent = `${Math.round(bpm)} BPM`;
+  const e = getDjData(name, artist);
+  if (e && e.bpm && Math.abs(e.bpm - bpm) > 1) badge.title = `Feels like ${Math.round(bpm)} BPM · mixed at ${Math.round(e.bpm)}`;
+  return badge;
+}
+
 export function addBpmBadges(container) {
   const cards = $$(`.card`, typeof container === 'string' ? $(container) : container);
   for (const card of cards) {
@@ -217,11 +230,7 @@ export function addBpmBadges(container) {
         }
       }
       if (card.querySelector('.bpm-badge')) continue;
-      const badge = document.createElement('span');
-      badge.className = 'bpm-badge';
-      badge.textContent = `${Math.round(bpm)} BPM`;
-      const _e = getDjData(item.name, item.artist);
-      if (_e && _e.bpm && Math.abs(_e.bpm - bpm) > 1) badge.title = `Feels like ${Math.round(bpm)} BPM · mixed at ${Math.round(_e.bpm)}`;
+      const badge = bpmBadgeFor(item.name, item.artist);
       const meta = card.querySelector('.card-meta');
       if (meta) {
         meta.prepend(badge);

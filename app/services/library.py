@@ -365,6 +365,26 @@ async def get_cover_art(cover_id: str) -> bytes | None:
         return resp.content
 
 
+_ISRC_RE = re.compile(r"^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$")
+
+
+def _isrc(entry: dict) -> str:
+    """The first well-formed ISRC Navidrome holds for a song, or "".
+
+    OpenSubsonic answers a list; some taggers write store ids there
+    ("qobuz_4081373") and some keep the hyphens ("NL-1VU-19-01178"). Only a real
+    code helps another service find the same recording, so anything else is dropped.
+    """
+    raw = entry.get("isrc") or []
+    if not isinstance(raw, (list, tuple)):
+        raw = [raw]
+    for v in raw:
+        code = str(v or "").replace("-", "").strip().upper()
+        if _ISRC_RE.match(code):
+            return code
+    return ""
+
+
 async def get_playlist(playlist_id: str) -> dict | None:
     """Get a playlist with its tracks from Navidrome."""
     if not NAVIDROME_PASSWORD:
@@ -388,6 +408,7 @@ async def get_playlist(playlist_id: str) -> dict | None:
                 "duration_ms": e.get("duration", 0) * 1000,
                 "image": f"/api/library/cover/{e['coverArt']}" if e.get("coverArt") else "",
                 "type": "track",
+                "isrc": _isrc(e),
                 # Entries come from a Navidrome playlist, so they were in the library at the last
                 # scan (a deleted file stays listed until the next one). Informational only.
                 "owned": True,

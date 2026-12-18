@@ -158,14 +158,14 @@ export function dialogOpen(kind) {
   return dialogStack.some(d => d.kind === kind);
 }
 
-function pushDialog(entry) {
+export function pushDialog(entry) {
   dialogStack.push(entry);
   history.pushState({ layer: 'dialog' }, '');
 }
 
 // Returns false when the entry is already gone, which is what makes every close
 // path idempotent: a dialog that resolved once must not resolve again.
-function popDialog(entry, fromPopstate) {
+export function popDialog(entry, fromPopstate) {
   const i = dialogStack.lastIndexOf(entry);
   if (i === -1) return false;
   dialogStack.splice(i, 1);

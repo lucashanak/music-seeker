@@ -489,6 +489,11 @@
   flex: none; width: 40px; height: 40px; border: none; border-radius: 50%;
   background: var(--accent); color: #000; font-size: 15px; cursor: pointer;
 }
+.plm-export {
+  flex: none; width: 40px; height: 40px; border: 1px solid var(--border); border-radius: 50%;
+  background: none; color: var(--text-muted); font-size: 16px; cursor: pointer;
+}
+.plm-export:hover { color: var(--text); background: var(--bg-elevated); }
 .plm-pane-tools { display: flex; align-items: center; gap: 8px; padding: 0 10px 8px; }
 .plm-filter {
   flex: 1; min-width: 0; padding: 7px 10px; border: 1px solid var(--border); border-radius: var(--radius-xs);
@@ -517,6 +522,8 @@
 .plm-title, .plm-artist { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .plm-title { font-size: 14px; color: var(--text); }
 .plm-artist { font-size: 12px; color: var(--text-muted); }
+.plm-meta { flex: none; display: inline-flex; align-items: center; gap: 6px; }
+.plm-meta:empty { display: none; }
 .plm-dur { flex: none; font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .plm-more {
   flex: none; width: 32px; height: 36px; border: none; background: none; color: var(--text-muted);
@@ -549,9 +556,12 @@ body.plm-drag-active, body.plm-drag-active * { cursor: grabbing !important; }
   .plm-pane-head { padding: 8px 8px 6px; }
   .plm-pane-tools { padding: 0 8px 6px; }
   .plm-select { padding: 7px 8px; }
-  .plm-play { width: 36px; height: 36px; }
+  .plm-play, .plm-export { width: 36px; height: 36px; }
   .plm-filter { padding: 5px 8px; }
   .plm-num { display: none; }
+  /* On a phone the tempo and energy take the duration's place. */
+  .plm-row:has(.plm-meta:not(:empty)) .plm-dur { display: none; }
+  .plm-meta .bpm-badge { padding: 2px 5px; }
 }
 
 /* Liked Songs shows its songs' covers (GitHub #10): one, or a 2×2 grid of four.

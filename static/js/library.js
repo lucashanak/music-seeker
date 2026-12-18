@@ -1175,10 +1175,17 @@ function _libPlaylistMenu() {
       { label: 'Change cover…', icon: '&#128247;', onClick: _changeLibCover },
       { label: 'Duplicate…', icon: '&#128203;', onClick: _duplicateLibPlaylist },
       { label: 'Merge in…', icon: '&#8681;', onClick: _mergeIntoLibPlaylist },
+      { label: 'Share for Spotify…', icon: '&#8599;', onClick: _exportLibPlaylist },
       { divider: true },
       { label: 'Delete playlist', icon: '&#128465;', danger: true, onClick: _deleteOpenLibPlaylist },
     ],
   };
+}
+
+function _exportLibPlaylist() {
+  if (!currentLibPlaylistId) return;
+  const id = currentLibPlaylistId, name = currentLibPlaylistName;
+  import('./plexport.js').then(m => m.exportPlaylistById(id, name));
 }
 
 function _queueLibPlaylist() {
