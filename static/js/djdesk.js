@@ -1213,7 +1213,7 @@ const ARROWS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'];
 function _onKey(e) {
   if (!store.deskOpen) return;
   if (ARROWS.includes(e.key)) {
-    // The player's global arrows (next / previous track, master volume) must not fire
+    // The player's global arrows (seek, Shift = previous / next track, master volume) must not fire
     // under the desk. A slider or select keeps its own arrows (the global handler skips
     // those anyway), and so does the Auto / Manual radio group, which handles them on
     // its own element — a stop here, in the capture phase, would never let them reach it.

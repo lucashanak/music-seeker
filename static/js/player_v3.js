@@ -14,6 +14,7 @@ import { fetchDjData, scheduleDjTransitionV3, resetDeckAfterTransitionV3, schedu
 import { getDjData } from './bpm.js';
 import * as cast from './cast.js';
 import { ab as _ab, abPlay, abPause, abStop } from './androidbridge.js';
+import { createSeekNudger, arrowIntent, remoteKeyCommand, paintPosition } from './seekkeys.js';
 
 // ── Dual-deck Web Audio API crossfade engine with DJ mixing ──
 
@@ -311,6 +312,8 @@ function _absUrl(src) {
 }
 let _restorePos = 0;     // position_seconds of the queue state loaded last
 let _restoreSeek = null; // loadQueueState's pending "seek to the saved position"
+/** A restore is pending on the deck that is live now (not on a deck the desk mixed away from). */
+const _restoreLive = () => !!_restoreSeek && _restoreSeek.deck === _activeDeckEl();
 /** An engine load puts the rate back to 1: a deck the desk drove without key lock gets
  *  the lock back with it (see deskSetKeyLock). */
 function _resetPitchMode(deck) {
@@ -1592,14 +1595,24 @@ export function seekLocal(to) {
   if (isMixStreamSrc(d.src) && !_crossfading) {
     const src0 = d.src;
     planMixSeek(d, to).then((plan) => {
-      if (d !== _activeDeckEl() || d.src !== src0) return;       // the track changed meanwhile
+      if (d !== _activeDeckEl()) return;
+      if (d.src !== src0) {
+        // An earlier seek's reload of THIS mix is loading: it lands here instead (two arrow
+        // presses in a row each asked for a plan). Anything else: the track changed.
+        if (d.readyState === 0 && d._mixTarget && d._mixTarget.src === d.src && d.src === finishedMixSrc(src0)) d._mixTarget.pos = to;
+        return;
+      }
       if (plan === 'direct') { try { d.currentTime = to; } catch {} }
       else if (plan === 'reload') _reloadFinishedAndSeek(d, to);
       else toastSeekBeyondBuilt();
     });
     return;
   }
-  if (!(d.duration && isFinite(d.duration)) && String(d.src).includes('progressive=1') && !_crossfading) {
+  // Decided by the URL alone, never by `d.duration`: the element can know the length of a
+  // body that has no Range (Navidrome's MP3 transcode opens with an Info header carrying the
+  // frame count), and setting currentTime there restarted the track from 0 (measured
+  // 2026-12-11: a seek to 116.9 s read 45.0 s after 45 s).
+  if (String(d.src).includes('progressive=1') && !_crossfading) {
     _reloadFinishedAndSeek(d, to);
     return;
   }
@@ -1616,13 +1629,15 @@ function _reloadFinishedAndSeek(d, to, play, opts) {
   const onMeta = () => {
     d.removeEventListener('loadedmetadata', onMeta);
     if (d !== _activeDeckEl() || d.src !== src) return;
+    // An arrow key pressed while this loaded moved the target (_arrowSeek).
+    const at = d._mixTarget && d._mixTarget.src === d.src ? d._mixTarget.pos : to;
     d._mixTarget = null;
-    try { d.currentTime = to; } catch {}
+    try { d.currentTime = at; } catch {}
     if (wasPlaying) d.play().catch(() => {});
   };
   d.addEventListener('loadedmetadata', onMeta);
   _setDeckSrc(d, src);
-  d._mixTarget = to > 0 ? { src: d.src, pos: to } : null;   // an error before the metadata must not lose the position
+  d._mixTarget = { src: d.src, pos: to };   // an error before the metadata must not lose the position; a key press may move it
   if (learned) d._msLearned = learned;
   if (wasPlaying) d.play().catch(() => {});
 }
@@ -1635,7 +1650,7 @@ async function _refreshDeckToken(deck, play) {
   deck._tokRec = true;
   const gen = _loadGen, old = deck.src;
   deck._tokTried = old;               // the expiry refresh is allowed ONCE per source
-  const pos = _restoreSeek ? _restorePos : _mixPos(deck);
+  const pos = _restoreSeek && _restoreSeek.deck === deck ? _restorePos : _mixPos(deck);
   const still = () => gen === _loadGen && deck === _activeDeckEl() && deck.src === old;
   mixLog('token', deck, { pos: Math.round(pos) }, 'dj');
   try {
@@ -1669,6 +1684,37 @@ function _playDeck(deck) {
   if (streamTokenExpired(deck.src) && deck._tokTried !== deck.src) { _refreshDeckToken(deck, true); return; }
   deck.play().catch(() => {});
 }
+
+/** The arrow keys' seek (seekkeys.js). A deck that has not been played since the queue was
+ *  restored has nothing loaded: the press moves the position Play will start from. A
+ *  stream still being built and a streamed mix reload to seek, so they get one seek after
+ *  the last press; a cast goes to the receiver. During a mix the outgoing deck is let go
+ *  first, as a remote seek does. */
+const _arrowSeek = createSeekNudger({
+  position: () => store.castDevice ? cast.castPosition()
+    : _restoreLive() ? _restorePos : _mixPos(_activeDeckEl()),
+  clock: () => store.castDevice ? cast.castPosition()
+    : _restoreLive() ? _restorePos : (_activeDeckEl().currentTime || 0),
+  duration: () => cast.castSeekDuration(_getDuration),
+  cheap: () => {
+    if (store.castDevice) return false;
+    if (_restoreLive()) return true;
+    const d = _activeDeckEl(), src = String(d.src || '');
+    return !isMixStreamSrc(src) && !src.includes('progressive=1') && !(d.readyState === 0 && d._mixTarget);
+  },
+  seek: (t) => {
+    if (store.castDevice) { apiJson('/api/dlna/seek', { method: 'POST', body: { position_seconds: t } }).catch(() => {}); return; }
+    if (_restoreLive()) { _restorePos = t; return; }
+    if (_crossfading) _finalizeCrossfadeOnPause();
+    const d = _activeDeckEl();
+    // A reload for an earlier press is still loading: move its target, do not start another
+    // (a currentTime set now would be overwritten by that reload's own seek).
+    if (d.readyState === 0 && d._mixTarget && d._mixTarget.src === d.src) { d._mixTarget.pos = t; return; }
+    seekLocal(t);
+  },
+  paint: (t, dur) => paintPosition(t, dur, fmtTime),
+  track: () => `${store.playerIndex}|${(_currentRecItem || store.playerQueue[store.playerIndex] || {}).name || ''}`,
+});
 
 /** Fraction → seconds with the engine's own idea of the duration (learned lengths included). */
 export function seekToFraction(pct) {
@@ -2881,7 +2927,7 @@ function _primeDeck(item, pos) {
   deck.src = restoreSrc;
   deck.preload = 'none';
   _restorePos = pos > 0 ? pos : 0;
-  if (pos > 0) {
+  {   // also at 0: the arrow keys may move the start before Play (the closure reads _restorePos)
     // preload is 'none', so this waits for whatever loads on the deck FIRST. If
     // that is not the restored track — the user opened the app and picked another
     // song — the saved position belonged to a different file: the new song
@@ -2893,15 +2939,17 @@ function _primeDeck(item, pos) {
     _restoreSeek = () => {
       deck.removeEventListener('loadedmetadata', _restoreSeek);
       _restoreSeek = null;
-      if (deck.src !== want) return;
+      if (deck.src !== want || !(_restorePos > 0)) return;
       // A streamed mix whose build is not there any more (a deploy empties the cache):
       // the body cannot be sought yet — wait for the build, with visible state.
+      // _restorePos, not `pos`: the arrow keys may have moved it before Play.
       if (isMixStreamSrc(deck.src)) {
         const gen0 = _loadGen;     // another load (even of another mix) ends this wait for good
-        resumeWhenBuilt(deck, pos, (p) => _reloadFinishedAndSeek(deck, p, store.playerPlaying), () => deck === _activeDeckEl() && _loadGen === gen0);
+        resumeWhenBuilt(deck, _restorePos, (p) => _reloadFinishedAndSeek(deck, p, store.playerPlaying), () => deck === _activeDeckEl() && _loadGen === gen0);
       }
-      else deck.currentTime = pos;
+      else deck.currentTime = _restorePos;
     };
+    _restoreSeek.deck = deck;   // the desk can make the OTHER deck live without a _setDeckSrc
     deck.addEventListener('loadedmetadata', _restoreSeek);
   }
 }
@@ -3255,15 +3303,16 @@ export function init() {
       // its status). A local deck that still fires timeupdate — paused at the hand-over
       // position — painted its own time over it: the display flipped between the two.
       if (!store.castDevice) {
-        const pct = (deck.currentTime / dur) * 100;
+        const cur = _arrowSeek.display() ?? deck.currentTime;   // a held arrow key: where it will land
+        const pct = (cur / dur) * 100;
         $('#playerProgressFill').style.width = pct + '%';
-        $('#playerTimeCurrent').textContent = fmtTime(deck.currentTime);
+        $('#playerTimeCurrent').textContent = fmtTime(cur);
         $('#playerTimeTotal').textContent = fmtTime(dur);
         document.getElementById('playerBar').style.setProperty('--player-progress', pct + '%');
         const fpFill = $('#fpProgressFill');
         if (fpFill) fpFill.style.width = pct + '%';
         const fpCur = $('#fpTimeCurrent');
-        if (fpCur) fpCur.textContent = fmtTime(deck.currentTime);
+        if (fpCur) fpCur.textContent = fmtTime(cur);
         const fpTot = $('#fpTimeTotal');
         if (fpTot) fpTot.textContent = fmtTime(dur);
       }
@@ -3561,7 +3610,7 @@ export function init() {
     resumeLocal: _resumeLocalPlayback,
     flushQueue,
     onCastPlaying: updatePlayPauseIcon,
-    localPosition: () => (_currentRecItem ? 0 : (_restoreSeek ? _restorePos : _savePos())),
+    localPosition: () => (_currentRecItem ? 0 : (_restoreLive() ? _restorePos : _savePos())),
     primeLocal: (idx, pos) => { const it = _currentRecItem || store.playerQueue[idx]; if (it) _primeDeck(it, pos); },
   });
   cast.wireControls();
@@ -3603,8 +3652,7 @@ export function init() {
     if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
     // Under remote control every key drives the target (B21), whatever this device holds.
     if (store.remoteTarget) {
-      const cmd = { Space: { action: 'toggle' }, ArrowRight: { action: 'next' }, ArrowLeft: { action: 'prev' },
-        ArrowUp: { action: 'volume_step', value: 0.05 }, ArrowDown: { action: 'volume_step', value: -0.05 } }[e.code];
+      const cmd = remoteKeyCommand(e, !!(store.dialogStack && store.dialogStack.length));
       if (!cmd) return;
       e.preventDefault();
       document.dispatchEvent(new CustomEvent('remote:cmd', { detail: cmd }));
@@ -3635,13 +3683,21 @@ export function init() {
         }
         break;
       case 'ArrowRight':
+      case 'ArrowLeft': {
+        // ← / → seek, Shift + ← / → change the track (seekkeys.js).
+        const a = arrowIntent(e, !!(store.dialogStack && store.dialogStack.length));
+        if (!a) break;
         e.preventDefault();
-        nextTrack();
+        if (a.track === 'next') nextTrack();
+        else if (a.track === 'prev') prevTrack();
+        else {
+          // A mix in progress is settled FIRST: a desk crossfader below half hands the old
+          // deck back, and the target must be computed on the deck that stays.
+          if (_crossfading && !store.castDevice) _finalizeCrossfadeOnPause();
+          _arrowSeek.nudge(a.seek);
+        }
         break;
-      case 'ArrowLeft':
-        e.preventDefault();
-        prevTrack();
-        break;
+      }
       case 'ArrowUp':
         e.preventDefault();
         store.playerVolume = Math.min(1, store.playerVolume + 0.05);

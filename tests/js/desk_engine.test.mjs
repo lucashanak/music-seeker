@@ -2347,3 +2347,129 @@ test('swap-back leaves prefetch running (the crossfade-complete timer that resum
   await flush(2);
   assert.ok(streamFetches.includes('pf-after-swapback'), 'prefetch is not left paused');
 });
+
+// ── Arrow-key seek (seekkeys.js, 2026-12-21) ──
+// ← / → move the playhead 5 s, Shift + ← / → change the track. A press reaches the deck at
+// once when the source can be sought where it is; a stream still being built (progressive)
+// gets ONE reload after the last press, never one per key repeat.
+const key = (code, extra = {}) => document.dispatchEvent({ type: 'keydown', code, preventDefault() {}, ...extra });
+
+test('→ and ← seek the playing deck by 5 s, the bar showing it at once', async () => {
+  const a = await fresh();
+  a.src = a.src.replace(/[?&]progressive=1/, '');   // a source the element can seek itself
+  ready(a, 200); a.currentTime = 30; a.paused = false;
+  mock.timers.tick(1000);
+  key('ArrowRight');
+  assert.equal(a.currentTime, 35);
+  assert.equal(elById('playerTimeCurrent').textContent, '0:35');
+  mock.timers.tick(250);
+  key('ArrowLeft');
+  assert.equal(a.currentTime, 30);
+  assert.equal(store.playerIndex, 0, 'no track change');
+});
+
+test('Shift + → is the next track', async () => {
+  await fresh({ n: 4, idx: 1 });
+  key('ArrowRight', { shiftKey: true }); await flush();
+  assert.equal(store.playerIndex, 2);
+});
+
+test('Shift + ← is the previous track', async () => {
+  const a = await fresh({ n: 4, idx: 2 });
+  a.currentTime = 1;                                // within 3 s of the start: Previous steps back
+  key('ArrowLeft', { shiftKey: true }); await flush();
+  assert.equal(store.playerIndex, 1);
+});
+
+test('a held → on a stream still being built reloads once, and lands on the last press', async () => {
+  const a = await fresh();
+  store.playerQueue[0].duration_ms = 200000;          // the length is known while the element reloads
+  if (!String(a.src).includes('progressive=1')) a.src = a.src + '&progressive=1';
+  ready(a, 200); a.currentTime = 30; a.paused = false;
+  mock.timers.tick(1000);
+  const src0 = a.src, loads0 = a.loads;
+  key('ArrowRight');
+  assert.notEqual(a.src, src0, 'the first press reloads at once');
+  assert.ok(!a.src.includes('progressive=1'), 'the finished file');
+  const src1 = a.src;
+  for (let i = 1; i < 6; i++) { key('ArrowRight', { repeat: true }); mock.timers.tick(30); }
+  assert.equal(elById('playerTimeCurrent').textContent, '1:00', 'the bar shows where it will land');
+  a.dispatchEvent(new Event('timeupdate'));          // the reloading element reads 0
+  assert.equal(elById('playerTimeCurrent').textContent, '1:00', 'a timeupdate does not paint the old place over it');
+  mock.timers.tick(300); await flush();
+  assert.equal(a.src, src1, 'no second reload: the one in flight takes the new target');
+  a.dispatchEvent(new Event('timeupdate'));          // all presses sent, the reload still loading
+  assert.equal(elById('playerTimeCurrent').textContent, '1:00', 'the bar does not drop to 0:00 while it loads');
+  ready(a, 200); await flush();
+  assert.equal(a.currentTime, 60);
+  assert.equal(elById('playerTimeCurrent').textContent, '1:00');
+});
+
+test('the arrows never seek past the end, and a dialog on top keeps them', async () => {
+  const a = await fresh();
+  a.src = a.src.replace(/[?&]progressive=1/, '');
+  ready(a, 200); a.currentTime = 197; a.paused = false;
+  mock.timers.tick(1000);
+  key('ArrowRight');
+  assert.equal(a.currentTime, 199);
+  mock.timers.tick(250);
+  a.currentTime = 50;
+  store.dialogStack = [{}];
+  try { key('ArrowRight'); key('ArrowRight', { shiftKey: true }); await flush(); }
+  finally { store.dialogStack = []; }
+  assert.equal(a.currentTime, 50);
+  assert.equal(store.playerIndex, 0);
+});
+
+test('before the first Play after a restore, → moves where Play starts (also from 0)', async () => {
+  for (const saved of [0, 90]) {
+    await fresh({ n: 3 });
+    deckA.pause(); deckB.pause();
+    store.playerQueue[0].duration_ms = 200000;
+    castMod._internals.ctx().primeLocal(0, saved);   // what loadQueueState does after an app restart
+    const d = el(P.deskInfo().active);
+    mock.timers.tick(1000);
+    key('ArrowRight'); mock.timers.tick(250); key('ArrowRight');
+    assert.equal(castMod._internals.ctx().localPosition(), saved + 10, 'the saved position moved');
+    ready(d, 200); await flush();                     // Play: the metadata arrives
+    assert.equal(d.currentTime, saved + 10, `restored at ${saved}`);
+  }
+});
+
+test('a restore left behind by a desk crossfader mix does not swallow the arrows', async () => {
+  await fresh({ n: 4, idx: 0 });
+  deckA.pause(); deckB.pause();
+  castMod._internals.ctx().primeLocal(0, 0);
+  const k = await lendAndLoad(2);
+  el(k).currentTime = 30;
+  P.deskBeginMix(); P.deskMixLevel(1); P.deskEndMix(true); await flush();
+  const live = el(P.deskInfo().active);
+  assert.equal(live, el(k));
+  mock.timers.tick(1000);
+  live.currentTime = 30;
+  assert.equal(castMod._internals.ctx().localPosition(), 30, 'a cast would start where the live deck is');
+  key('ArrowRight');
+  assert.equal(live.currentTime, 35);
+});
+
+test('→ during a desk mix with the fader below half seeks the track that stays, from its own time', async () => {
+  const a = await fresh({ n: 4 });
+  a.src = a.src.replace(/[?&]progressive=1/, ''); ready(a, 200); a.paused = false;
+  a.currentTime = 170;
+  const oldKey = P.deskInfo().active;
+  const k = await lendAndLoad(2);
+  el(k).currentTime = 20;
+  P.deskBeginMix(); P.deskMixLevel(0.3);
+  mock.timers.tick(1000);
+  key('ArrowRight'); await flush();
+  assert.equal(P.deskInfo().active, oldKey, 'the old track is live again');
+  assert.equal(el(oldKey).currentTime, 175);
+});
+
+test('an arrow a widget already handled (preventDefault) does not seek', async () => {
+  const a = await fresh();
+  a.src = a.src.replace(/[?&]progressive=1/, ''); ready(a, 200); a.currentTime = 50; a.paused = false;
+  mock.timers.tick(1000);
+  key('ArrowRight', { defaultPrevented: true });
+  assert.equal(a.currentTime, 50);
+});

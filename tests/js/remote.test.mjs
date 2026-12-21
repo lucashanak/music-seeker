@@ -505,6 +505,27 @@ test('B6 controller: seek uses the duration the target reported', async () => {
   assert.equal(c[0].body.value, 1800);
 });
 
+test('B6 controller: an arrow key (seek_rel) on an unknown length sends nothing', async () => {
+  await startControlling(targetDev({ duration: 0, track: { name: 'Mix', artist: 'DJ', duration_ms: 0 } }));
+  elFor('#toastMsg').textContent = '';               // not a toast left over from another test
+  document.dispatchEvent(new CustomEvent('remote:cmd', { detail: { action: 'seek_rel', value: 5 } }));
+  await settle();
+  assert.equal(remoteCmds().length, 0);
+  assert.equal(elFor('#toastMsg').textContent, "Can't seek: track length unknown");
+});
+
+test('B6 controller: arrow presses become absolute seeks — the first at once, a burst once more at its end', async () => {
+  await startControlling(targetDev({ playing: false, position_seconds: 100, duration: 3600 }));
+  const rel = () => document.dispatchEvent(new CustomEvent('remote:cmd', { detail: { action: 'seek_rel', value: 5 } }));
+  rel(); await settle();
+  assert.deepEqual(remoteCmds().map(c => [c.body.action, c.body.value]), [['seek', 105]], 'the first press is not held back');
+  rel(); await tick(150); rel(); await tick(150); await settle();
+  assert.equal(remoteCmds().length, 1, 'the wait restarts with every press');
+  assert.equal(elFor('#playerTimeCurrent').textContent, '1:55', 'the bar shows the target');
+  await tick(120); await settle();
+  assert.deepEqual(remoteCmds().map(c => [c.body.action, c.body.value]), [['seek', 105], ['seek', 115]]);
+});
+
 test('B6 v3 target: seek on a progressive stream reloads the finished file (seekLocal)', async () => {
   const a = deck();
   a._src = 'http://test.local/api/player/stream?name=L1&artist=x&progressive=1';

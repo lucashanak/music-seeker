@@ -22,6 +22,7 @@ import { store, newTabId } from './store.js';
 import { $, $$, esc, fmtTime, showToast, setArt } from './utils.js';
 import { apiJson, refreshStreamToken } from './api.js';
 import { getPlayerModule } from './player_active.js';
+import { createSeekNudger } from './seekkeys.js';
 
 // Modules owned by other files are loaded lazily and called through optional
 // chaining, so an export that is missing (or renamed) degrades instead of throwing,
@@ -887,6 +888,30 @@ function _seekPctIntent(pct) {
   sendCommand('seek', sec);
 }
 
+// Arrow-key seek on the target (seekkeys.js): the bar moves on every press, the target
+// gets ONE seek after the last one — a held key must not queue thirty commands a second.
+const _relSeek = createSeekNudger({
+  position: () => {
+    const dev = _targetDev();
+    if (!dev) return 0;
+    return _remotePosition(dev, _remoteDuration(dev), _effectivePlaying(dev) && dev.online && !_isStale(dev));
+  },
+  duration: () => _remoteDuration(_targetDev()),
+  cheap: () => false,
+  seek: (t) => { if (_targetDev()) sendCommand('seek', t); },
+  paint: (t) => {
+    const dev = _targetDev();
+    if (!dev) return;
+    dev.position_seconds = t;          // optimistic, replaced by the next report
+    if (_offset !== null) dev.updated_at = _nowServer();
+    renderRemoteNowPlaying();
+  },
+  track: () => {
+    const dev = _targetDev();
+    return dev ? `${store.remoteTarget}|${dev.index}|${(dev.track && dev.track.name) || ''}` : null;
+  },
+});
+
 // Volume (B22): at most one command per 150 ms, the last value always sent, and the
 // slider is not repainted from reports while the finger is on it.
 let _volPending = null;
@@ -935,6 +960,9 @@ function _handleCmd(action, value) {
       _skipIntent(action); break;
     case 'seek_pct':
       _seekPctIntent(value); break;
+    case 'seek_rel':
+      if (!(_remoteDuration(dev) > 0) && Number(value) > 0) { showToast("Can't seek: track length unknown", true); break; }
+      _relSeek.nudge(Number(value) || 0); break;
     case 'seek': {
       const dur = _remoteDuration(dev);
       if (!(dur > 0)) { showToast("Can't seek: track length unknown", true); break; }

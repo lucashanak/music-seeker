@@ -11,6 +11,7 @@ import { syncFullPlayer, syncMuteUI } from './fullplayer.js';
 import { getCachedUrl, waitForCache, prefetchUpcoming, cleanup as prefetchCleanup, pausePrefetch, resumePrefetch, streamQuality } from './prefetch.js';
 import * as cast from './cast.js';
 import { ab as _ab, abPlay, abPause, abStop } from './androidbridge.js';
+import { createSeekNudger, arrowIntent, remoteKeyCommand, paintPosition } from './seekkeys.js';
 
 const audio = $('#audioElement');
 let _lastAbUpdate = 0;
@@ -97,7 +98,7 @@ function _remotePause() {
 function _remoteSeek(sec) {
   if (!(sec >= 0) || !isFinite(sec)) return;
   if (store.castDevice) { apiJson('/api/dlna/seek', { method: 'POST', body: { position_seconds: sec } }).catch(() => {}); return; }
-  try { audio.currentTime = sec; } catch {}
+  seekLocal(sec);   // a streamed mix is not sought by currentTime alone
 }
 function _remoteVolume(value) {
   const v = Math.max(0, Math.min(1, Number(value) || 0));
@@ -310,13 +311,15 @@ function _reloadFinishedAndSeek(to, play, opts) {
   const onMeta = () => {
     audio.removeEventListener('loadedmetadata', onMeta);
     if (audio.src !== next) return;
+    // An arrow key pressed while this loaded moved the target (_arrowSeek).
+    const at = audio._mixTarget && audio._mixTarget.src === audio.src ? audio._mixTarget.pos : to;
     audio._mixTarget = null;
-    try { audio.currentTime = to; } catch {}
+    try { audio.currentTime = at; } catch {}
     if (wasPlaying) audio.play().catch(() => {});
   };
   audio.addEventListener('loadedmetadata', onMeta);
   audio.src = next;
-  audio._mixTarget = to > 0 ? { src: audio.src, pos: to } : null;   // an error before the metadata must not lose the position
+  audio._mixTarget = { src: audio.src, pos: to };   // an error before the metadata must not lose the position; a key press may move it
   audio.load();
   if (wasPlaying) audio.play().catch(() => {});
 }
@@ -329,7 +332,12 @@ export function seekLocal(to) {
   const src = String(audio.src || '');
   if (isMixStreamSrc(src)) {
     planMixSeek(audio, to).then((plan) => {
-      if (audio.src !== src) return;                        // the track changed meanwhile
+      if (audio.src !== src) {
+        // An earlier seek's reload of THIS mix is loading: it lands here instead (two arrow
+        // presses in a row each asked for a plan). Anything else: the track changed.
+        if (audio.readyState === 0 && audio._mixTarget && audio._mixTarget.src === audio.src && audio.src === finishedMixSrc(src)) audio._mixTarget.pos = to;
+        return;
+      }
       if (plan === 'direct') { try { audio.currentTime = to; } catch {} }
       else if (plan === 'reload') _reloadFinishedAndSeek(to);
       else toastSeekBeyondBuilt();
@@ -338,6 +346,26 @@ export function seekLocal(to) {
   }
   try { audio.currentTime = to; } catch {}
 }
+
+/** The arrow keys' seek (seekkeys.js). A restored track not played yet: the press moves
+ *  the position Play starts from. A streamed mix may reload to seek, so it gets one seek
+ *  after the last press; a cast goes to the receiver. */
+const _primedPending = () => audio.readyState === 0 && !!_primed.src && audio.src === _primed.src;   // until its metadata
+const _arrowSeek = createSeekNudger({
+  position: () => store.castDevice ? cast.castPosition() : _primedPending() ? _primed.pos : _mixPos(),
+  clock: () => store.castDevice ? cast.castPosition() : _primedPending() ? _primed.pos : (audio.currentTime || 0),
+  duration: () => cast.castSeekDuration(_getDuration),
+  cheap: () => !store.castDevice && (_primedPending() || !isMixStreamSrc(String(audio.src || ''))),
+  seek: (t) => {
+    if (store.castDevice) { apiJson('/api/dlna/seek', { method: 'POST', body: { position_seconds: t } }).catch(() => {}); return; }
+    if (_primedPending()) { _primed.pos = t; return; }
+    // A reload for an earlier press is still loading: move its target, do not start another.
+    if (audio.readyState === 0 && audio._mixTarget && audio._mixTarget.src === audio.src) { audio._mixTarget.pos = t; return; }
+    seekLocal(t);
+  },
+  paint: (t, dur) => paintPosition(t, dur, fmtTime),
+  track: () => `${store.playerIndex}|${(_currentRecItem || store.playerQueue[store.playerIndex] || {}).name || ''}`,
+});
 
 /** Fraction → seconds with this engine's idea of the duration. */
 export function seekToFraction(pct) {
@@ -996,16 +1024,21 @@ function _primeAudio(item, pos) {
   audio.preload = 'none';
   _primed.src = audio.src;
   _primed.pos = pos > 0 ? pos : 0;
-  if (pos > 0) {
+  {   // also at 0: the arrow keys may move the start before Play
     const restoreSrc = audio.src;
     audio.addEventListener('loadedmetadata', () => {
+      // One shot, whatever loaded: a later load of the same URL is not a restore any more
+      // (the arrow keys would otherwise write a start position nobody reads).
+      const primedFor = _primed.src;
+      _primed.src = '';
       // Only seek if still the restored track — the user may have switched tracks
       // before this one-shot metadata load fired.
-      if (audio.src !== restoreSrc) return;
+      if (audio.src !== restoreSrc || primedFor !== restoreSrc || !(_primed.pos > 0)) return;
       // A streamed mix whose build is gone (a deploy empties the cache) cannot be sought
       // yet: wait for it, with visible state (mixstream.js).
-      if (isMixStreamSrc(restoreSrc)) { const gen0 = _loadGen; resumeWhenBuilt(audio, pos, (p) => _reloadFinishedAndSeek(p, store.playerPlaying), () => audio.src === restoreSrc && _loadGen === gen0); }
-      else audio.currentTime = pos;
+      // _primed.pos, not `pos`: the arrow keys may have moved it before Play.
+      if (isMixStreamSrc(restoreSrc)) { const gen0 = _loadGen; resumeWhenBuilt(audio, _primed.pos, (p) => _reloadFinishedAndSeek(p, store.playerPlaying), () => audio.src === restoreSrc && _loadGen === gen0); }
+      else audio.currentTime = _primed.pos;
     }, { once: true });
   }
 }
@@ -1224,9 +1257,10 @@ export function init() {
     if (store.castDevice) return;   // the receiver's position is painted by cast.js
     const dur = _getDuration();
     if (!dur) return;
-    const pct = (audio.currentTime / dur) * 100;
+    const cur = _arrowSeek.display() ?? audio.currentTime;   // a held arrow key: where it will land
+    const pct = (cur / dur) * 100;
     $('#playerProgressFill').style.width = pct + '%';
-    $('#playerTimeCurrent').textContent = fmtTime(audio.currentTime);
+    $('#playerTimeCurrent').textContent = fmtTime(cur);
     $('#playerTimeTotal').textContent = fmtTime(dur);
     // Sync mini bar top progress line
     document.getElementById('playerBar').style.setProperty('--player-progress', pct + '%');
@@ -1234,7 +1268,7 @@ export function init() {
     const fpFill = $('#fpProgressFill');
     if (fpFill) fpFill.style.width = pct + '%';
     const fpCur = $('#fpTimeCurrent');
-    if (fpCur) fpCur.textContent = fmtTime(audio.currentTime);
+    if (fpCur) fpCur.textContent = fmtTime(cur);
     const fpTot = $('#fpTimeTotal');
     if (fpTot) fpTot.textContent = fmtTime(dur);
     // Update Android notification progress (throttled to ~1/sec)
@@ -1497,8 +1531,7 @@ export function init() {
     if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
     // Under remote control every key drives the target (B21), whatever this device holds.
     if (store.remoteTarget) {
-      const cmd = { Space: { action: 'toggle' }, ArrowRight: { action: 'next' }, ArrowLeft: { action: 'prev' },
-        ArrowUp: { action: 'volume_step', value: 0.05 }, ArrowDown: { action: 'volume_step', value: -0.05 } }[e.code];
+      const cmd = remoteKeyCommand(e, !!(store.dialogStack && store.dialogStack.length));
       if (!cmd) return;
       e.preventDefault();
       document.dispatchEvent(new CustomEvent('remote:cmd', { detail: cmd }));
@@ -1515,13 +1548,16 @@ export function init() {
         }
         break;
       case 'ArrowRight':
+      case 'ArrowLeft': {
+        // ← / → seek, Shift + ← / → change the track (seekkeys.js).
+        const a = arrowIntent(e, !!(store.dialogStack && store.dialogStack.length));
+        if (!a) break;
         e.preventDefault();
-        nextTrack();
+        if (a.track === 'next') nextTrack();
+        else if (a.track === 'prev') prevTrack();
+        else _arrowSeek.nudge(a.seek);
         break;
-      case 'ArrowLeft':
-        e.preventDefault();
-        prevTrack();
-        break;
+      }
       case 'ArrowUp':
         e.preventDefault();
         store.playerVolume = Math.min(1, store.playerVolume + 0.05);
