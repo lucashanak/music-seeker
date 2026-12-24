@@ -437,6 +437,7 @@ jobs:
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />\
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />\
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\
+              <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />\
               <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />' "$MANIFEST"
           # Register AudioService + FileProvider inside <application>
           sed -i '/<\/application>/i \
@@ -455,6 +456,7 @@ jobs:
           package $PACKAGE
 
           import android.content.Intent
+          import android.content.pm.PackageManager
           import android.net.Uri
           import android.os.Build
           import android.os.Bundle
@@ -474,6 +476,7 @@ jobs:
 
           class MainActivity : TauriActivity() {
               companion object {
+                  const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
                   var webViewRef: WeakReference<WebView>? = null
                   fun evaluateJs(js: String) {
                       webViewRef?.get()?.post { webViewRef?.get()?.evaluateJavascript(js, null) }
@@ -600,12 +603,35 @@ jobs:
                       insets
                   }
 
-                  // Request notification permission (API 33+)
-                  if (Build.VERSION.SDK_INT >= 33) {
-                      requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
+                  // ONE request for everything: Android shows one permission request at a
+                  // time, a second requestPermissions() while the first is up is dropped.
+                  //
+                  // Local network (API 37+): the app is built with targetSdk 37, and from
+                  // there Android 17 blocks every connection to a LAN address until the user
+                  // allows "nearby devices". At home the server's name resolves to a LAN
+                  // address, so without this the WebView shows
+                  // net::ERR_LOCAL_NETWORK_PERMISSION_MISSING instead of the app (1.12.19).
+                  // The name is a string on purpose: the constant exists only from
+                  // compileSdk 37, and the template decides the compileSdk, not this file.
+                  val wanted = ArrayList<String>()
+                  if (Build.VERSION.SDK_INT >= 33) wanted.add(android.Manifest.permission.POST_NOTIFICATIONS)
+                  if (Build.VERSION.SDK_INT >= 37 &&
+                      checkSelfPermission(LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED) {
+                      wanted.add(LOCAL_NETWORK)
                   }
+                  if (wanted.isNotEmpty()) requestPermissions(wanted.toTypedArray(), 1)
 
                   injectBridge()
+              }
+
+              // The first page load runs while the permission dialog is still up and fails;
+              // once local network access is granted, load the page again.
+              override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+                  super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+                  val i = permissions.indexOf(LOCAL_NETWORK)
+                  if (i < 0 || i >= grantResults.size || grantResults[i] != PackageManager.PERMISSION_GRANTED) return
+                  val wv = findWebView(window.decorView) ?: return
+                  wv.post { try { wv.reload() } catch (e: Exception) {} }
               }
 
               // True while the web player is actually playing audio.
