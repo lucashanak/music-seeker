@@ -444,6 +444,7 @@ async def _resolve_navidrome(name: str, artist: str) -> dict | None:
 # start playback: a lookup that takes longer than this has already failed as far
 # as the listener is concerned, whatever it eventually returns.
 YT_SEARCH_TIMEOUT = 15      # the one flat search request
+YTM_TIMEOUT = 6             # the exact-match lookup on YouTube Music
 YT_EXTRACT_TIMEOUT = 20     # a single candidate's audio URL
 YT_RESOLVE_DEADLINE = 45    # everything, end to end
 
@@ -478,6 +479,28 @@ async def _ytdlp_url(target: str, timeout: float) -> str | None:
     return None
 
 
+def _plain(title) -> str:
+    return " ".join(re.findall(r"\w+", ytpick._fold(title or "").replace("'", "").replace("’", "")))
+
+
+async def _ytmusic_match(name: str, artist: str) -> str | None:
+    """Watch URL of the song YouTube Music lists under exactly this title and artist."""
+    from app.services import ytradio
+    if not artist or not ytradio.usable():
+        return None
+    try:
+        found = await asyncio.wait_for(
+            asyncio.to_thread(ytradio._search_songs, f"{artist} {name}"), timeout=YTM_TIMEOUT)
+        # The same title to the letter first: a version ("… (Jazz Version)") is another
+        # recording, which the reco matcher (made for finding a seed) would let through.
+        same = [r for r in found or [] if _plain(r.get("title")) == _plain(name)]
+        video_id = ytradio._pick_seed(name, artist, same)
+    except Exception as e:
+        logger.warning("YouTube Music lookup failed: %s", repr(e)[:200])
+        return None
+    return f"https://www.youtube.com/watch?v={video_id}" if video_id else None
+
+
 async def _resolve_youtube(name: str, artist: str) -> dict | None:
     """Get a direct audio URL from YouTube via yt-dlp.
 
@@ -494,11 +517,20 @@ async def _resolve_youtube(name: str, artist: str) -> dict | None:
     query = f"{artist} {name}" if artist else name
     deadline = time.monotonic() + YT_RESOLVE_DEADLINE
     try:
+        # YouTube Music knows songs, not videos: an exact title + artist match there is the
+        # recording itself. The plain search below often has it nowhere in its first five.
+        exact = await _ytmusic_match(name, artist)
+        if exact:
+            url = await _ytdlp_url(exact, YT_EXTRACT_TIMEOUT)
+            if url:
+                return {"source": "youtube", "url": url}
+            if youtube_rate_limited():
+                return None
         candidates = await ytpick.search(
             query, limit=5, timeout=min(YT_SEARCH_TIMEOUT, YT_RESOLVE_DEADLINE),
             on_stderr=lambda err: _note_ytdlp_stderr(f"search {query[:60]}", err),
         )
-        for cand in ytpick.rank(candidates, query):
+        for cand in ytpick.rank(ytpick.drop_long(candidates, query), query):
             left = deadline - time.monotonic()
             if left <= 1 or youtube_rate_limited():
                 break           # refused: the other uploads would only be refused too
@@ -1086,6 +1118,11 @@ def ffmpeg_cut_short(stderr_text: str) -> tuple[float, float] | None:
     return None
 
 
+# A freshly extracted address can answer 403 for the first seconds and then work: measured
+# 2026-12-24, refused at +0 s and served in full at +4 s. Giving up at once was a 502.
+YT_403_WAITS = (4.0, 6.0)
+
+
 async def cache_youtube_stream(youtube_url: str, name: str, artist: str, bitrate: str = "192k") -> str | None:
     """Download YouTube audio to temp file via ffmpeg. Returns file path."""
     cache_dir = os.path.join(tempfile.gettempdir(), "ms-yt-cache")
@@ -1108,19 +1145,23 @@ async def cache_youtube_stream(youtube_url: str, name: str, artist: str, bitrate
                 return cache_path
             proc = None
             try:
-                _fresh_tmp(cache_path + ".tmp")
-                proc = await asyncio.create_subprocess_exec(
-                    "ffmpeg", "-reconnect", "1", "-reconnect_streamed", "1",
-                    "-i", youtube_url,
-                    "-f", "mp3", "-ab", bitrate, "-vn",
-                    "-y", cache_path + ".tmp",
-                    stdout=asyncio.subprocess.DEVNULL,
-                    stderr=asyncio.subprocess.PIPE,
-                )
-                # communicate(), not wait(): the log is read as it is written, so a
-                # chatty ffmpeg can never block on a full pipe.
-                _, err_b = await asyncio.wait_for(proc.communicate(), timeout=120)
-                err = (err_b or b"").decode("utf-8", "replace").replace("\r", "\n")
+                for wait in (*YT_403_WAITS, None):
+                    _fresh_tmp(cache_path + ".tmp")
+                    proc = await asyncio.create_subprocess_exec(
+                        "ffmpeg", "-reconnect", "1", "-reconnect_streamed", "1",
+                        "-i", youtube_url,
+                        "-f", "mp3", "-ab", bitrate, "-vn",
+                        "-y", cache_path + ".tmp",
+                        stdout=asyncio.subprocess.DEVNULL,
+                        stderr=asyncio.subprocess.PIPE,
+                    )
+                    # communicate(), not wait(): the log is read as it is written, so a
+                    # chatty ffmpeg can never block on a full pipe.
+                    _, err_b = await asyncio.wait_for(proc.communicate(), timeout=120)
+                    err = (err_b or b"").decode("utf-8", "replace").replace("\r", "\n")
+                    if proc.returncode == 0 or "403 Forbidden" not in err or wait is None:
+                        break
+                    await asyncio.sleep(wait)
                 cut = ffmpeg_cut_short(err) if proc.returncode == 0 else None
                 if proc.returncode == 0 and not cut and os.path.exists(cache_path + ".tmp"):
                     os.rename(cache_path + ".tmp", cache_path)

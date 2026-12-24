@@ -62,3 +62,24 @@ def test_word_boundaries_do_not_fire_on_substrings():
 def test_matching_ignores_case_and_diacritics():
     assert ytpick.is_unwanted("Song KARAOKE", "some song")
     assert ytpick.is_unwanted("Písen - Kóncert v Praze", "some song")
+
+
+def test_a_compilation_is_not_a_song_unless_asked_for():
+    cands = [{"title": "Candlelit Christmas", "duration": 3651.0}, {"title": "Away", "duration": 146.0},
+             {"title": "Unknown length", "duration": None}]
+    assert [c["title"] for c in ytpick.drop_long(cands, "Acoustic Christmas Away")] == ["Away", "Unknown length"]
+    assert len(ytpick.drop_long(cands, "Christmas mix")) == 3
+
+
+def test_search_reads_the_length(monkeypatch):
+    import asyncio
+
+    class Proc:
+        async def communicate(self):
+            return b"a1\tSong\t146.0\nb2\tLive now\tNA\n", b""
+
+    async def spawn(*a, **k):
+        return Proc()
+    monkeypatch.setattr(ytpick.asyncio, "create_subprocess_exec", spawn)
+    got = asyncio.run(ytpick.search("x"))
+    assert [(c["id"], c["title"], c["duration"]) for c in got] == [("a1", "Song", 146.0), ("b2", "Live now", None)]

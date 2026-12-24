@@ -31,6 +31,11 @@ _DEMOTE: dict[str, re.Pattern] = {
     "cover": re.compile(r"\bcover(ed)?\b|\bcovers\b"),
 }
 
+# A search for one song also brings hour-long compilations, often first. They are not the
+# song, and fetching one takes minutes — a cast receiver gave up on it (2026-12-24).
+LONG_SECONDS = 15 * 60
+_LONG_WANTED = re.compile(r"\b(mix|mixtape|set|session|sessions|megamix|hours?|full album|medley|podcast)\b|\blive (at|from|in)\b")
+
 _YT_WATCH = "https://www.youtube.com/watch?v="
 
 
@@ -52,6 +57,14 @@ def is_unwanted(title: str, query: str) -> bool:
     return any(p.search(folded) for p in _active_terms(query))
 
 
+def drop_long(candidates: list[dict], query: str) -> list[dict]:
+    """Without the uploads far too long to be one song — unless the query asks for a
+    mix. An unknown length is kept."""
+    if _LONG_WANTED.search(_fold(query)):
+        return candidates
+    return [c for c in candidates if not c.get("duration") or c["duration"] <= LONG_SECONDS]
+
+
 def rank(candidates: list[dict], query: str) -> list[dict]:
     """Preferred results first, demoted ones after, original order within each.
 
@@ -67,7 +80,7 @@ def rank(candidates: list[dict], query: str) -> list[dict]:
 
 
 async def search(query: str, limit: int = 5, timeout: float = 20, on_stderr=None) -> list[dict]:
-    """Top `limit` YouTube matches as `{"title", "id", "url"}`, in relevance order.
+    """Top `limit` YouTube matches as `{"title", "id", "url", "duration"}`, in relevance order.
 
     `--flat-playlist` makes this a single search request with no per-video
     extraction, so it costs about a second regardless of `limit` — cheap enough
@@ -82,7 +95,7 @@ async def search(query: str, limit: int = 5, timeout: float = 20, on_stderr=None
     try:
         proc = await asyncio.create_subprocess_exec(
             "yt-dlp", "--flat-playlist", "--no-warnings",
-            "--print", "%(id)s\t%(title)s", f"ytsearch{limit}:{query}",
+            "--print", "%(id)s\t%(title)s\t%(duration)s", f"ytsearch{limit}:{query}",
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
@@ -98,7 +111,13 @@ async def search(query: str, limit: int = 5, timeout: float = 20, on_stderr=None
         on_stderr((stderr or b"").decode(errors="replace"))
     out = []
     for line in (stdout or b"").decode(errors="replace").splitlines():
-        video_id, _, title = line.strip().partition("\t")
+        video_id, _, rest = line.strip().partition("\t")
+        title, _, length = rest.rpartition("\t")
+        try:
+            duration = float(length)
+        except ValueError:          # NA (a live stream), or no length printed at all
+            duration, title = None, (title or rest)
         if video_id and video_id != "NA":  # yt-dlp prints NA for a missing field
-            out.append({"id": video_id, "title": title, "url": _YT_WATCH + video_id})
+            out.append({"id": video_id, "title": title, "url": _YT_WATCH + video_id,
+                        "duration": duration})
     return out

@@ -159,3 +159,42 @@ def test_an_age_restricted_upload_is_not_a_rate_limit(monkeypatch):
     assert asyncio.run(player.resolve_stream("Song", "Artist")) is None
     assert not player.youtube_rate_limited()
     assert len(asked) == 5
+
+
+def test_the_exact_song_of_youtube_music_goes_first(monkeypatch):
+    from app.services import ytradio
+    asked = _fake_ytdlp(monkeypatch, b"ERROR: Video unavailable")
+    monkeypatch.setattr(ytradio, "usable", lambda: True)
+    monkeypatch.setattr(ytradio, "_search_songs", lambda q: [
+        {"videoId": "VERSION", "title": "Song (Jazz Version)", "artists": [{"name": "Artist"}], "resultType": "song"},
+        {"videoId": "OTHER", "title": "Something else", "artists": [{"name": "Artist"}], "resultType": "song"},
+        {"videoId": "EXACT", "title": "Song", "artists": [{"name": "Artist"}], "resultType": "song"}])
+    asyncio.run(player.resolve_stream("Song", "Artist"))
+    assert asked[0].endswith("EXACT")
+    assert len(asked) == 6              # then the plain search, as before
+
+
+@pytest.mark.parametrize("refusals,ok", [(1, True), (2, True), (3, False)])
+def test_a_fresh_address_that_answers_403_is_tried_again(monkeypatch, tmp_path, refusals, ok):
+    import tempfile
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
+    monkeypatch.setattr(player, "YT_403_WAITS", (0, 0))
+    runs = []
+
+    async def spawn(*args, **kw):
+        runs.append(args)
+        bad = len(runs) <= refusals
+        if not bad:
+            with open(args[-1], "wb") as f:
+                f.write(b"mp3")
+
+        class Proc:
+            returncode = 8 if bad else 0
+
+            async def communicate(self):
+                return b"", b"Server returned 403 Forbidden (access denied)" if bad else b""
+        return Proc()
+    monkeypatch.setattr(player.asyncio, "create_subprocess_exec", spawn)
+    got = asyncio.run(player.cache_youtube_stream("https://u", "Song", "Artist", "320k"))
+    assert bool(got) is ok
+    assert len(runs) == min(refusals + 1, 3)
