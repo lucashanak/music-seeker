@@ -2711,3 +2711,173 @@ def test_the_log_never_carries_a_token_however_it_is_encoded():
         out = dlna._safe(raw)
         assert "abc.DEF-123_x" not in out and "token" in out and "quality"[:1] in out
     assert dlna._safe("no secret here") == "no secret here"
+
+
+# ── a track we have no audio for (2026-12-24: YouTube refused us, the cast ended) ──
+
+def refuse_youtube(monkeypatch, owned=(), blocked=True):
+    monkeypatch.setattr(player, "youtube_refusing", lambda n, a: True)
+    monkeypatch.setattr(player, "youtube_rate_limited", lambda: blocked)
+    monkeypatch.setattr(player, "youtube_cache_path", lambda n, a, b="192k": None)
+
+    async def resolve(name, artist):
+        return {"source": "local", "path": "/x.flac"} if name in owned else None
+    monkeypatch.setattr(player, "resolve_stream", resolve)
+
+
+def test_tracks_youtube_refuses_are_passed_over_to_the_next_owned_one(env, monkeypatch):
+    save_queue([A, B, C, D], current=0)
+    refuse_youtube(monkeypatch, owned=("Alpha", "Delta"))
+
+    async def main():
+        await client_cast(A, 0, nxt=(1, B))
+        await play_to_end(env)
+    asyncio.run(main())
+    assert env.r.cast == ["Alpha", "Delta"]
+    assert dlna._sessions[SK]["track"]["queue_index"] == 3
+
+
+@pytest.mark.parametrize("repeat", ["off", "all"])
+def test_nothing_playable_left_ends_the_cast_and_says_why(env, monkeypatch, repeat):
+    save_queue([A, B, C], current=0)
+    refuse_youtube(monkeypatch)
+
+    async def main():
+        await client_cast(A, 0, repeat=repeat)
+        dlna._sessions[SK]["autoplay"] = [dict(D)]
+        await play_to_end(env)
+    asyncio.run(main())
+    assert env.r.cast == ["Alpha"]
+    assert "YouTube" in dlna.take_abandoned(SK)
+
+
+def test_unplayable_autoplay_picks_are_dropped(env, monkeypatch):
+    save_queue([A], current=0)
+    refuse_youtube(monkeypatch, owned=("Alpha", "Charlie"))
+
+    async def main():
+        await client_cast(A, 0)
+        dlna._sessions[SK]["autoplay"] = [dict(B), dict(C)]
+        await play_to_end(env)
+    asyncio.run(main())
+    assert env.r.cast == ["Alpha", "Charlie"]
+
+
+def test_a_track_refused_after_it_was_cast_is_skipped_without_a_resend(env, monkeypatch):
+    save_queue([A, B], current=0)
+    refuse_youtube(monkeypatch, owned=("Bravo",))
+
+    async def main():
+        await client_cast(A, 0)
+        t = 1000
+        while len(env.r.cast) < 2 and t < 1100:
+            t += 2
+            await tick(env, t, "STOPPED", 0)
+        return t
+    t = asyncio.run(main())
+    assert env.r.cast == ["Alpha", "Bravo"]
+    assert t <= 1020
+    assert dlna._sessions[SK]["dead_tracks"] == 0
+
+
+def test_a_client_cast_without_a_source_says_so(env, monkeypatch):
+    refuse_youtube(monkeypatch)
+
+    async def refuse(self, url, title, meta_data=None):
+        raise RuntimeError("SetAVTransportURI, status: 500, upnp error: 716 (Resource not found)")
+    monkeypatch.setattr(FakeDmr, "async_set_transport_uri", refuse)
+
+    async def main():
+        with pytest.raises(dlna.CastNoSource):
+            await dlna.cast_with_outcome(SK, UDN, "Alpha", "DJ One", "tok", username="lucas",
+                                         client_device="phone1", by="client")
+    asyncio.run(main())
+
+
+def test_shuffle_walks_every_row_before_it_gives_up(env, monkeypatch):
+    save_queue([A, B, C, D], current=0, shuffle_order={"played": [], "tail": [1, 2, 3]})
+    refuse_youtube(monkeypatch, owned=("Alpha", "Delta"))
+
+    async def main():
+        await client_cast(A, 0, shuffle=True)
+        await play_to_end(env)
+    asyncio.run(main())
+    assert env.r.cast == ["Alpha", "Delta"]
+    assert saved_queue()["shuffle_order"] == {"played": [0, 1, 2], "tail": []}
+
+
+def test_shuffle_with_only_refused_rows_left_does_not_replay(env, monkeypatch):
+    save_queue([A, B], current=0, shuffle_order={"played": [], "tail": [1]})
+    refuse_youtube(monkeypatch, owned=("Alpha",))
+
+    async def main():
+        await client_cast(A, 0, shuffle=True)
+        await play_to_end(env)
+    asyncio.run(main())
+    assert env.r.cast == ["Alpha"]
+
+
+def test_shuffle_repeat_all_finds_the_one_playable_row(env, monkeypatch):
+    save_queue([A, B, C, D], current=0, shuffle_order={"played": [1, 2, 3], "tail": []})
+    refuse_youtube(monkeypatch, owned=("Alpha", "Delta"))
+
+    async def main():
+        await client_cast(A, 0, shuffle=True, repeat="all")
+        await play_to_end(env)
+    asyncio.run(main())
+    assert env.r.cast[0] == "Alpha" and env.r.cast[1] in ("Alpha", "Delta")
+
+
+@pytest.mark.parametrize("shuffle", [False, True])
+def test_autoplay_follows_a_queue_that_ends_in_refused_rows(env, monkeypatch, shuffle):
+    save_queue([A, B], current=0, shuffle_order={"played": [], "tail": [1]} if shuffle else None)
+    refuse_youtube(monkeypatch, owned=("Alpha", "Charlie"))
+
+    async def main():
+        await client_cast(A, 0, shuffle=shuffle)
+        dlna._sessions[SK]["autoplay"] = [dict(A), dict(D), dict(C)]
+        await play_to_end(env)
+    asyncio.run(main())
+    assert env.r.cast == ["Alpha", "Charlie"]
+    assert [i["name"] for i in saved_queue()["queue"]] == ["Alpha", "Bravo", "Charlie"]
+
+
+def test_a_refused_hint_goes_back_to_the_rows_after_the_playing_one(env, monkeypatch):
+    save_queue([A, B, C, D], current=0)
+    refuse_youtube(monkeypatch, owned=("Alpha", "Bravo", "Charlie"))
+
+    async def main():
+        await client_cast(A, 0, nxt=(3, D))
+        await play_to_end(env)
+    asyncio.run(main())
+    assert env.r.cast == ["Alpha", "Bravo"]
+
+
+def test_a_client_cast_during_the_walk_keeps_its_track(env, monkeypatch):
+    save_queue([A, B, C, D], current=0)
+    refuse_youtube(monkeypatch, owned=("Alpha", "Charlie", "Delta"))
+    plain = player.resolve_stream
+
+    async def resolve(name, artist):
+        if name == "Bravo":
+            await client_cast(D, 3)
+        return await plain(name, artist)
+    monkeypatch.setattr(player, "resolve_stream", resolve)
+
+    async def main():
+        await client_cast(A, 0)
+        await play_to_end(env)
+    asyncio.run(main())
+    assert env.r.cast == ["Alpha", "Delta"]
+    assert dlna._sessions[SK]["track"]["name"] == "Delta"
+
+
+def test_a_track_nobody_has_ends_the_queue_normally_when_youtube_answers(env, monkeypatch):
+    save_queue([A, B], current=0)
+    refuse_youtube(monkeypatch, owned=("Alpha",), blocked=False)
+
+    async def main():
+        await client_cast(A, 0)
+        await play_to_end(env)
+    asyncio.run(main())
+    assert dlna._sessions[SK]["queue_ended"]

@@ -46,7 +46,8 @@ _yt_failed: dict[str, float] = {}
 _yt_blocked_until = 0.0
 
 # What YouTube says when it has had enough of us.
-_RATE_LIMITED = ("http error 429", "too many requests", "sign in to confirm")
+# ("Sign in to confirm your age" is about one video, not about us.)
+_RATE_LIMITED = ("http error 429", "too many requests", "not a bot")
 
 
 def youtube_rate_limited() -> bool:
@@ -71,7 +72,9 @@ def _note_ytdlp_stderr(what: str, err: str) -> None:
     if any(m in low for m in _RATE_LIMITED):
         note_youtube_rate_limit(err.strip().splitlines()[-1] if err.strip() else "")
     else:
-        logger.info("yt-dlp %s: %s", what, err.strip().splitlines()[-1][:200] if err.strip() else "")
+        # WARNING: INFO of this logger is not written out, and this line is the only
+        # trace of why a track did not play. Bounded by the failure memory (YT_FAIL_TTL).
+        logger.warning("yt-dlp %s: %s", what, err.strip().splitlines()[-1][:200] if err.strip() else "")
 
 
 def _yt_recently_failed(key: str) -> bool:
@@ -448,6 +451,9 @@ YT_RESOLVE_DEADLINE = 45    # everything, end to end
 async def _ytdlp_url(target: str, timeout: float) -> str | None:
     """Direct audio URL for one video (or search expression), or None.
 
+    With no URL, what yt-dlp said is noted: YouTube can answer the search and refuse
+    only the extraction (429 / "not a bot"), and that has to start the cool-down too.
+
     `-i` keeps yt-dlp going past entries it cannot extract. Skipping sets a
     non-zero exit status, so the exit code must NOT be the success test: what
     matters is whether a URL was printed.
@@ -459,7 +465,7 @@ async def _ytdlp_url(target: str, timeout: float) -> str | None:
         stderr=asyncio.subprocess.PIPE,
     )
     try:
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
     except asyncio.TimeoutError:
         proc.kill()
         await proc.wait()
@@ -468,6 +474,7 @@ async def _ytdlp_url(target: str, timeout: float) -> str | None:
         url = line.strip()
         if url.startswith("http"):
             return url
+    _note_ytdlp_stderr(f"extract {target[:80]}", (stderr or b"").decode(errors="replace"))
     return None
 
 
@@ -493,12 +500,12 @@ async def _resolve_youtube(name: str, artist: str) -> dict | None:
         )
         for cand in ytpick.rank(candidates, query):
             left = deadline - time.monotonic()
-            if left <= 1:
-                break
+            if left <= 1 or youtube_rate_limited():
+                break           # refused: the other uploads would only be refused too
             url = await _ytdlp_url(cand["url"], min(YT_EXTRACT_TIMEOUT, left))
             if url:
                 return {"source": "youtube", "url": url}
-        if not candidates:
+        if not candidates and not youtube_rate_limited():
             # The search itself failed (yt-dlp change, network hiccup). Fall back
             # to letting yt-dlp search and extract in one go — no title ranking,
             # but better than reporting the track unplayable.

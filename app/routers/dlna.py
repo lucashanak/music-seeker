@@ -2,7 +2,7 @@ from fastapi import APIRouter, HTTPException, Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from app.services import auth, dlna
+from app.services import auth, dlna, player
 from app.dependencies import _get_device_id
 
 router = APIRouter(prefix="/api/dlna", tags=["dlna"])
@@ -94,6 +94,12 @@ async def cast_to_device(req: CastRequest, request: Request, user: dict = Depend
         raise HTTPException(503, {
             "message": f"{e.device} did not answer — switch it on and check it is on the network",
             "cause": "device",
+        })
+    except dlna.CastNoSource:
+        raise HTTPException(502, {
+            "message": ("this track is not downloaded and YouTube is refusing requests — try again in a few minutes"
+                        if player.youtube_rate_limited() else "no audio found for this track"),
+            "cause": "source",
         })
     except dlna.CastRefused as e:
         raise HTTPException(409, {

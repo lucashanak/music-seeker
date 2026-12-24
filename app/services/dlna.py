@@ -105,6 +105,11 @@ class CastUnreachable(CastError):
     """The renderer never answered: powered down, asleep, or off the network."""
 
 
+class CastNoSource(CastError):
+    """The receiver is fine; there is no audio to give it: the track is not in the
+    library and YouTube refuses it right now."""
+
+
 class CastRefused(CastError):
     """The renderer answered and said no — Onkyo in standby returns HTTP 501 to every
     AVTransport action, and 701 (Transition not available) when it cannot open media."""
@@ -379,6 +384,8 @@ LIVE_GAP_MAX = 6.0            # a longer gap between samples is not "watched" ti
 STALL_RECAST_AFTER = 15.0     # cast, but no PLAYING for this long → send it once more
 STALL_SKIP_AFTER = 30.0       # … and for this long → skip the track
 DEAD_TRACKS_LIMIT = 2         # tracks in a row that never played → abandon the session
+WALK_TIMEOUT = 45.0           # looking for a row that can be played, at most this long
+SOURCE_FAILS_LIMIT = 6        # … when OUR side had no audio to send (YouTube refused it)
 AUTOPLAY_MAX_ITEMS = 20       # the client's autoplay continuation, at most this many tracks
 RADIO_BATCH = 25              # tracks asked of the radio service for one refill (as the page asks)
 RADIO_TIMEOUT = 20.0          # … and how long the follower waits for them (the page's own limit)
@@ -494,6 +501,8 @@ def _get_session(session_key: str) -> dict:
             "follower": None,
             "queue_ended": False,
             "dead_tracks": 0,
+            "source_fails": 0,
+            "no_source": 0,
             "sample": None,       # last renderer poll
             "poll_task": None,    # the poll in flight (single-flight)
             "poll_n": 0,
@@ -587,7 +596,16 @@ async def cast_with_outcome(session_key: str, device_id: str, name: str, artist:
                             album: str = "", image: str = "", duration_ms: int = 0, **kw) -> str:
     """Like cast_to_device, but says WHY it did not cast: "ok", "superseded" (a newer
     cast or a stop came in), or "failed"."""
-    return await _cast(session_key, device_id, name, artist, token, album, image, duration_ms, **kw)
+    outcome = await _cast(session_key, device_id, name, artist, token, album, image, duration_ms, **kw)
+    if outcome == "failed":
+        # Asked here, not in _cast: the lookup must not hold up the next cast.
+        session = _sessions.get(session_key)
+        gen = session["generation"] if session else None
+        if await _no_source({"name": name, "artist": artist}):
+            if session and session["generation"] != gen:
+                return "superseded"
+            raise CastNoSource()
+    return outcome
 
 
 async def cast_to_device(session_key: str, device_id: str, name: str, artist: str, token: str,
@@ -1426,6 +1444,7 @@ async def _follow_step(session_key: str, session: dict, s: dict) -> None:
         f["resume_pos"] = None    # playing again: an earlier stop's position is history
         f["wait"] = 0.0
         session["dead_tracks"] = 0
+        session["source_fails"] = 0
         if pos is not None:
             f["last_pos"], f["last_pos_at"], f["last_playing"] = pos, now, True
             f["max_pos"] = max(f["max_pos"], pos)
@@ -1469,12 +1488,20 @@ async def _follow_step(session_key: str, session: dict, s: dict) -> None:
         return
     if live:
         f["wait"] += gap
-    if f["wait"] >= STALL_SKIP_AFTER:
-        session["dead_tracks"] = session.get("dead_tracks", 0) + 1
-        if session["dead_tracks"] >= DEAD_TRACKS_LIMIT:
-            name = (session.get("device") or {}).get("name") or "The receiver"
-            await _abandon(session_key, session,
-                           f"{name} did not start {session['dead_tracks']} tracks in a row — casting ended")
+    gen = session["generation"]
+    # Sending a track again helps a receiver that missed it, not one we have no audio
+    # for: that one is skipped at the first check instead of after another 15 s.
+    no_source = (f["wait"] >= STALL_RECAST_AFTER and not f["recast"]
+                 and await _no_source(session.get("track") or {}))
+    if session["generation"] != gen or _sessions.get(session_key) is not session:
+        return
+    if f["wait"] >= STALL_SKIP_AFTER or no_source:
+        gen = session["generation"]
+        gave_up = await _count_dead(session, session.get("track") or {})
+        if session["generation"] != gen or _sessions.get(session_key) is not session:
+            return
+        if gave_up:
+            await _abandon(session_key, session, gave_up)
             return
         logger.info(f"DLNA: [{session_key}] dead track: {_where(session)} never started in "
                     f"{f['wait']:.0f} s, skipping it")
@@ -1562,7 +1589,7 @@ async def _server_cast(session_key: str, session: dict, item: dict, queue_index:
 async def _advance(session_key: str, session: dict, gen: int) -> None:
     """The current track is over (or dead): cast the next one, unless the client
     has cast something itself since `gen` — then the client wins."""
-    for _ in range(DEAD_TRACKS_LIMIT + 1):
+    for _ in range(DEAD_TRACKS_LIMIT + SOURCE_FAILS_LIMIT + 1):
         try:
             choice = await _choose_next(session)
         except _QueueNotReadable as e:
@@ -1589,7 +1616,9 @@ async def _advance(session_key: str, session: dict, gen: int) -> None:
                 radio = await _take_radio(session_key, session, gen)
                 if radio is not None:
                     choice, kind, via = radio[0], "radio", "radio"
-                elif session.get("autoplay") or lost_row:
+                elif await _drop_unplayable_picks(session) or lost_row:
+                    if session["generation"] != gen or _sessions.get(session_key) is not session:
+                        return
                     choice, via = await _take_autoplay(session), "autoplay"
             except _player.QueueUnreadable as e:
                 # A file mid-write: the next tick tries again (nothing is fetched twice).
@@ -1637,6 +1666,10 @@ async def _advance(session_key: str, session: dict, gen: int) -> None:
                                             session["client_device"], choice[0], choice[1],
                                             kind == "radio")
                 return
+        if choice is None and session.get("no_source") and _youtube_blocked():
+            # Not the end of the queue: there is more, none of it can be had right now.
+            await _abandon(session_key, session, YT_REFUSED_MESSAGE)
+            return
         if choice is None:
             session["queue_ended"] = True
             session["queue_ended_at"] = _now()
@@ -1672,11 +1705,12 @@ async def _advance(session_key: str, session: dict, gen: int) -> None:
                         f"(row {prev_track.get('queue_index', -1)}) → '{_safe(item.get('name', '?'))}' "
                         f"(row {idx}), via {'repeat one' if again else via}")
             return
-        session["dead_tracks"] = session.get("dead_tracks", 0) + 1
-        if session["dead_tracks"] >= DEAD_TRACKS_LIMIT:
-            name = (session.get("device") or {}).get("name") or "The receiver"
-            await _abandon(session_key, session,
-                           f"{name} did not start {session['dead_tracks']} tracks in a row — casting ended")
+        cast_gen = session["generation"]
+        gave_up = await _count_dead(session, item)
+        if session["generation"] != cast_gen or _sessions.get(session_key) is not session:
+            return
+        if gave_up:
+            await _abandon(session_key, session, gave_up)
             return
         # The failed one counts as played: the next choice moves past it.
         session["track"] = {**item, "queue_index": idx, "by": "server"}
@@ -1732,7 +1766,7 @@ async def _take_radio(session_key: str, session: dict, gen: int):
         found = await asyncio.wait_for(
             radio.get_radio_tracks(source, seed["name"], seed["artist"], "", RADIO_BATCH),
             timeout=RADIO_TIMEOUT)
-        rows = _clean_autoplay(found)
+        rows = await _playable(session, _clean_autoplay(found))
         for row in rows:
             row.setdefault("type", "track")
     except asyncio.TimeoutError:
@@ -1755,7 +1789,7 @@ async def _append_radio(session_key: str, session: dict, gen: int, track: dict, 
     restore_after = (session.get("autoplay_after") or {}) if not session.get("autoplay_seen") else None
     used, choice = await asyncio.to_thread(
         _append_autoplay, session["username"], session["client_device"], track, rows,
-        bool(session.get("shuffle")), restore_after, True)
+        bool(session.get("shuffle")), restore_after, True, session.get("passed"))
     session["radio_batch"] = None       # written (or nothing in it was new): done with it
     if choice is None:
         logger.info(f"DLNA: [{session_key}] radio refill after '{_safe(seed['name'])}': "
@@ -1777,7 +1811,7 @@ async def _take_autoplay(session: dict):
     took = await asyncio.to_thread(
         _append_autoplay, session["username"], session["client_device"],
         dict(session.get("track") or {}), [dict(i) for i in lst], bool(session.get("shuffle")),
-        restore_after)
+        restore_after, False, session.get("passed"))
     used, choice = took
     if session.get("autoplay") is lst:
         del lst[:used]
@@ -1790,7 +1824,7 @@ async def _take_autoplay(session: dict):
 
 def _append_autoplay(username: str, client_device: str, track: dict, items: list,
                      shuffle: bool, restore_after: dict | None = None,
-                     take_all: bool = False) -> tuple[int, tuple | str | None]:
+                     take_all: bool = False, passed: list | None = None) -> tuple[int, tuple | str | None]:
     """(how many list items were consumed, (index, row, order) of the appended one or
     None — or "again": a lost row was put back in the MIDDLE of the queue, so the queue
     is not over and the caller chooses anew). One read-modify-write under the queue
@@ -1805,6 +1839,8 @@ def _append_autoplay(username: str, client_device: str, track: dict, items: list
     put back right after the row it followed (`restore_after`; at the end when that row
     cannot be found, or is the last) — rows the user queued meanwhile stay AHEAD of it.
     `restore_after` None = do not restore (the page knows the row: it was removed).
+    Rows after it that were just stepped past (`passed`: [(index, row)], see
+    _choose_next) do not count: the queue is over although it has them.
     The queue is NOT trimmed here: only the page knows where its "Autoplay" tail starts
     (it caps the tail itself when it adopts the row). Only the device's OWN queue file
     is written (fallback=False): a device without one must not get the default
@@ -1836,13 +1872,16 @@ def _append_autoplay(username: str, client_device: str, track: dict, items: list
                 out["choice"] = "again"
                 return True
         shuffled = shuffle and n > 1
-        if cur is None or (not shuffled and cur != n - 1):
+        over = {i for i, it in (passed or []) if i < n and isinstance(queue[i], dict) and _same_track(queue[i], it)}
+        if cur is None or (not shuffled and any(i not in over for i in range(cur + 1, n))):
             return False
         played, tail = _sync_order(data.get("shuffle_order"), cur, n) if shuffled else ([], [])
         if restored:
             tail = []               # every other row was played before the row we lost
-        elif tail:
+        elif any(i not in over for i in tail):
             return False            # shuffle still has rows to play
+        else:
+            played, tail = played + tail, []
         for k, item in enumerate(items):
             out["used"] = k + 1
             if _same_track(item, track) or any(
@@ -1934,35 +1973,119 @@ class _QueueNotReadable(Exception):
     pass
 
 
-async def _choose_next(session: dict):
-    """_choose_next_any, passing over the rows a receiver cannot be given: a mix that is
-    streamed from its site (`mix_url`) has no address but the exact URL, and the cast
-    URL is built from title + artist — a title lookup that could land on another
-    recording. Such a row is stepped past as if it had been played; it is not a dead
-    track and does not count towards DEAD_TRACKS_LIMIT."""
-    track = session.get("track")
+def _youtube_blocked() -> bool:
+    from app.services import player
+    return player.youtube_rate_limited()
+
+
+YT_REFUSED_MESSAGE = ("YouTube is refusing requests right now, so tracks that are not downloaded "
+                     "cannot be played — casting ended, try again in a few minutes")
+
+
+async def _no_source(item: dict) -> bool:
+    """We have no audio for this track right now: YouTube refuses it (or refuses us
+    altogether) and it is neither in the library nor already fetched. Never asks YouTube:
+    resolve_stream skips that arm exactly while youtube_refusing() holds."""
+    from app.services import player
+    name, artist = item.get("name", ""), item.get("artist", "")
     try:
-        choice = await _choose_next_any(session)
-        hops = 0
-        while choice is not None and isinstance(choice[1], dict) and choice[1].get("mix_url") and hops < 200:
-            hops += 1
-            logger.info("DLNA: skipping %r — a mix streamed from its site cannot be cast",
-                        str(choice[1].get("name"))[:60])
-            session["track"] = {**choice[1], "queue_index": choice[0]}
-            session["hint_used"] = True        # a hint that named a mix is spent
-            choice = await _choose_next_any(session)
-        return choice
-    finally:
-        session["track"] = track
+        if not name or not player.youtube_refusing(name, artist):
+            return False
+        if player.youtube_cache_path(name, artist, "320k"):
+            return False
+        return not await asyncio.wait_for(player.resolve_stream(name, artist), timeout=CAST_MIME_TIMEOUT)
+    except Exception:
+        return False
 
 
-async def _choose_next_any(session: dict):
+async def _count_dead(session: dict, item: dict) -> str | None:
+    """Count a track that did not play; the message to end the session with once there
+    were too many in a row. A track WE had no audio for says nothing about the receiver,
+    so it does not use up the receiver's two tries."""
+    if await _no_source(item):
+        session["source_fails"] = session.get("source_fails", 0) + 1
+        if session["source_fails"] < SOURCE_FAILS_LIMIT:
+            return None
+        return YT_REFUSED_MESSAGE if _youtube_blocked() else (
+            f"No audio found for {session['source_fails']} tracks in a row — casting ended")
+    session["dead_tracks"] = session.get("dead_tracks", 0) + 1
+    if session["dead_tracks"] < DEAD_TRACKS_LIMIT:
+        return None
+    name = (session.get("device") or {}).get("name") or "The receiver"
+    return f"{name} did not start {session['dead_tracks']} tracks in a row — casting ended"
+
+
+async def _playable(session: dict, rows: list) -> list:
+    """`rows` without those we have no audio for right now. Costs nothing while YouTube
+    answers (_no_source looks a track up only when it is refused)."""
+    bad = await asyncio.gather(*(_no_source(r) for r in rows))
+    session["no_source"] = session.get("no_source", 0) + sum(bad)
+    return [r for r, b in zip(rows, bad) if not b]
+
+
+async def _drop_unplayable_picks(session: dict) -> bool:
+    """Take the picks we have no audio for off the autoplay list; whether any is left."""
+    lst = session.get("autoplay") or []
+    good = await _playable(session, lst)
+    if session.get("autoplay") is lst and len(good) != len(lst):
+        lst[:] = good           # (else the page sent a new list meanwhile)
+    return bool(session.get("autoplay"))
+
+
+async def _choose_next(session: dict):
+    """_choose_next_any, passing over the rows a receiver cannot be given: a track we have
+    no audio for right now (`_no_source`), and a mix that is streamed from its site
+    (`mix_url`), which has no address but the exact URL, while the cast URL is built from
+    title + artist — a title lookup that could land on another recording. Such a row is
+    stepped past as if it had been played; it does not count towards DEAD_TRACKS_LIMIT.
+
+    The walk keeps its own place (`at`, `order`): session["track"] stays the track that
+    really played, for the status and for a client cast that comes in meanwhile.
+    session["passed"] is what was stepped past, for the append at the queue's end."""
+    gen = session["generation"]
+    at, order = session.get("track") or {}, _UNSET
+    passed: dict = {}           # queue index → row
+    refused = 0
+    until = time.monotonic() + WALK_TIMEOUT
+    session["no_source"], session["passed"] = 0, []
+    choice = None
+    while time.monotonic() < until:
+        choice = await _choose_next_any(session, at, order)
+        if choice is None or not isinstance(choice[1], dict):
+            break
+        idx, item, new_order = choice
+        hinted = (session.get("last_choice") or {}).get("via") == "hint"
+        known = idx in passed
+        mix = bool(item.get("mix_url"))
+        if not known and not mix and not await _no_source(item):
+            break
+        if session["generation"] != gen:
+            return None         # a client cast or a stop came in: the caller checks too
+        choice = None
+        if not known:
+            passed[idx] = item
+            refused += not mix
+            logger.info("DLNA: skipping '%s' — %s", _safe(str(item.get("name"))[:60]),
+                        "a mix streamed from its site cannot be cast" if mix
+                        else "not downloaded, and YouTube has no audio for it right now")
+        elif (session.get("repeat") == "one"
+              or len(passed) >= (session.get("last_choice") or {}).get("n", 0)):
+            break               # all the way round, and nothing can be played
+        if not hinted:          # a hint may name any row: go on from the one that played
+            at, order = {**item, "queue_index": idx}, new_order or _UNSET
+    if session["generation"] == gen:
+        session["no_source"] = refused
+        session["passed"] = [(i, it) for i, it in passed.items() if i >= 0]
+    return choice
+
+
+async def _choose_next_any(session: dict, track: dict, order=_UNSET):
     """(queue index, item, shuffle order to save or None) of what plays next, or None
     at the end of the queue. The client's hint first — it knows Smart Queue's pick —
     then the queue saved on the server, read the way the client plays it. Raises
-    _QueueNotReadable when the device's queue file cannot be read right now."""
+    _QueueNotReadable when the device's queue file cannot be read right now.
+    `order`: the shuffle order to go on from instead of the saved one."""
     from app.services import player
-    track = session.get("track") or {}
     try:
         data = await asyncio.to_thread(player.load_queue, session["username"],
                                        session["client_device"], True)
@@ -1973,7 +2096,7 @@ async def _choose_next_any(session: dict):
     cur = _locate(queue, track, data.get("current_index"))
     shuffle = bool(session.get("shuffle")) and n > 1
     repeat = session.get("repeat", "off")
-    saved_order = data.get("shuffle_order") if shuffle else None
+    saved_order = (data.get("shuffle_order") if order is _UNSET else order) if shuffle else None
     # What this choice was made from — for the log line of the advance / the end.
     seen = session["last_choice"] = {"n": n, "cur": cur, "via": "queue",
                                      "radio": "yes" if data.get("radio_mode") else "no"}

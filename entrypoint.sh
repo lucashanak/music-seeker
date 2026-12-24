@@ -22,7 +22,7 @@ done
 # we keep the nightly baked into the image. Skip with YTDLP_NO_UPDATE=1.
 if [ "${YTDLP_NO_UPDATE:-0}" != "1" ]; then
   echo "Updating yt-dlp (nightly)..."
-  timeout 120 pip install -U --pre --quiet "yt-dlp[default]" \
+  timeout 120 pip install -U --pre --quiet "yt-dlp[default,deno]" \
     && echo "yt-dlp: $(yt-dlp --version 2>/dev/null)" \
     || echo "yt-dlp update skipped (using image version $(yt-dlp --version 2>/dev/null))"
 fi
