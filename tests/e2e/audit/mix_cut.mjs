@@ -79,6 +79,7 @@ try {
   await page.waitForTimeout(1200);
   await page.click('.nav-btn[data-page="library"]');
   await page.click('[data-lib-tab="mixes"]');
+  await page.click('#mixShow [data-mix-show="downloaded"]');
   await page.waitForSelector('.mix-lib-row [data-act="cut"]', { timeout: 20000 });
   // The section is filled by its own request, after the rows.
   await page.waitForFunction(() => /17:45/.test(document.querySelector('#mixClips')?.textContent || ''), null, { timeout: 15000 }).catch(() => {});

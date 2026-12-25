@@ -166,6 +166,14 @@ export function parseTime(text) {
   return parts.reduce((acc, n) => acc * 60 + n, 0);
 }
 
+/** Would closing the editor lose work? `saved` = the passage as last saved (or picked from the
+ *  clips list), null before that; `typedTitle` = a title typed since, '' when it is the default. */
+export function unsavedWork(sel, saved, typedTitle = '') {
+  if (typedTitle.trim()) return true;
+  if (!sel) return false;
+  return !saved || sel.start !== saved.start || sel.end !== saved.end;
+}
+
 /** `<mix title> (m:ss–m:ss)` — never equal to the mix's own title (the server refuses that). */
 export function defaultTitle(mixTitle, start, end) {
   return `${mixTitle || 'Clip'} (${fmt(start)}–${fmt(end)})`;
@@ -404,6 +412,9 @@ export async function openCutter(source, opener) {
 
   const audio = R.audio;
   let titleTouched = false;
+  let savedSel = null;               // see unsavedWork
+  let saving = false;
+  let badTime = '';                  // what was typed into a time field and is not a time
 
   // ── overlay contract ──
   const close = (fromPopstate) => {
@@ -421,7 +432,19 @@ export async function openCutter(source, opener) {
     }
     if (target) { try { target.focus(); } catch {} }
   };
-  const entry = { kind: 'mixcut', cancel: (fromPopstate) => close(fromPopstate) };
+  // ✕, Escape and Back: ask before a passage that is not a clip yet goes away.
+  let asking = false;
+  const leave = async (fromPopstate) => {
+    if (saving || !unsavedWork(sel, savedSel, titleTouched ? R.title.value : '')) { close(fromPopstate); return; }
+    if (asking) return;
+    asking = true;
+    // Back has taken the editor's own history entry: put it back under the question.
+    if (fromPopstate) history.pushState({ layer: 'dialog' }, '');
+    const ok = await showConfirmModal('Discard this clip?', 'It is not saved as a track yet.', { okLabel: 'Discard' });
+    asking = false;
+    if (ok) close();
+  };
+  const entry = { kind: 'mixcut', cancel: leave };
   const inst = { close };
   _open = inst;
   pushDialog(entry, root);
@@ -621,10 +644,11 @@ export async function openCutter(source, opener) {
     const len = sel ? sel.end - sel.start : 0;
     R.rLen.textContent = sel ? fmt(len, true) : '–';
     const prob = sel ? lengthProblem(len) : null;
-    R.hint.textContent = !sel ? 'Drag on the waveform to select a passage, or use Set start / Set end at the playhead.'
+    R.hint.textContent = badTime ? `“${badTime}” is not a time. Use m:ss, e.g. 17:45.`
+      : !sel ? 'Drag on the waveform to select a passage, or use Set start / Set end at the playhead.'
       : prob === 'short' ? `Too short — a clip must be at least ${MIN_CLIP} s.`
       : prob === 'long' ? `Too long — a clip can be at most ${MAX_CLIP / 60} min.` : '';
-    R.hint.classList.toggle('mixcut-hint--bad', !!prob);
+    R.hint.classList.toggle('mixcut-hint--bad', !!prob || !!badTime);
     R.save.disabled = !sel || !!prob || saving || R.playlist.disabled;
     if (sel && !titleTouched) R.title.value = defaultTitle(mix.title, sel.start, sel.end);
     R.spanLbl.textContent = `${Math.round(span)} s`;
@@ -676,7 +700,7 @@ export async function openCutter(source, opener) {
   }
 
   const on = (el, ev, fn, opts) => el.addEventListener(ev, fn, opts);
-  on(R.close, 'click', () => close());
+  on(R.close, 'click', () => leave());
   on(R.play, 'click', toggle);
   on(R.back10, 'click', () => seek(pos - 10));
   on(R.fwd10, 'click', () => seek(pos + 10));
@@ -687,8 +711,17 @@ export async function openCutter(source, opener) {
   on(R.loop, 'click', () => { loopOn = !loopOn; R.loop.classList.toggle('on', loopOn); R.loop.setAttribute('aria-pressed', String(loopOn)); });
   on(R.snap, 'click', () => { snapOn = !snapOn; R.snap.classList.toggle('on', snapOn); R.snap.setAttribute('aria-pressed', String(snapOn)); syncUi(); });
   // Typed times: exactly what was typed, no snapping — the user asked for that second.
+  const markTime = (input, bad) => {
+    badTime = bad;
+    for (const el of [R.rStart, R.rEnd]) {
+      const on = !!bad && el === input;
+      el.classList.toggle('mixcut-time--bad', on);
+      if (on) el.setAttribute('aria-invalid', 'true'); else el.removeAttribute('aria-invalid');
+    }
+  };
   const typed = (k, input) => {
     const t = parseTime(input.value);
+    if (t === null && input.value.trim()) markTime(input, input.value.trim());
     if (t === null || !(duration > 0)) { syncUi(); return; }
     if (!sel) sel = k === 'start' ? clampSelection(t, Math.min(duration, t + 30), duration)
       : clampSelection(Math.max(0, t - 30), t, duration);
@@ -697,6 +730,7 @@ export async function openCutter(source, opener) {
   };
   for (const [k, input] of [['start', R.rStart], ['end', R.rEnd]]) {
     on(input, 'change', () => typed(k, input));
+    on(input, 'input', () => { markTime(null, ''); syncUi(); });
     // Escape is let through: onKey blurs the field (dropping what was typed) instead of closing the editor.
     on(input, 'keydown', (e) => { if (e.key !== 'Escape') e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); typed(k, input); } });
   }
@@ -813,8 +847,8 @@ export async function openCutter(source, opener) {
     const t = e.target;
     if (e.key === 'Escape') {
       e.preventDefault();
-      if (t === R.rStart || t === R.rEnd) { t.blur(); syncUi(); return; }
-      close();
+      if (t === R.rStart || t === R.rEnd) { t.blur(); markTime(null, ''); syncUi(); return; }
+      leave();
       return;
     }
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return;
@@ -863,7 +897,7 @@ export async function openCutter(source, opener) {
       </div>`).join('');
     R.clips.querySelectorAll('.mixcut-clip').forEach((row) => {
       const c = mine[Number(row.dataset.i)];
-      const jump = () => { sel = clampSelection(c.start, c.end, duration); viewCenter = null; setActive('start'); seek(c.start); syncUi(); wantBeats(); };
+      const jump = () => { sel = clampSelection(c.start, c.end, duration); savedSel = { ...sel }; viewCenter = null; setActive('start'); seek(c.start); syncUi(); wantBeats(); };
       row.addEventListener('click', (e) => { if (!e.target.closest('button')) jump(); });
       row.addEventListener('keydown', (e) => { if ((e.key === 'Enter') && e.target === row) jump(); });
       row.querySelector('[data-a="play"]').addEventListener('click', () => { audio.pause(); playClips([c]).catch((x) => showToast('Play failed: ' + (x.message || 'error'), true)); });
@@ -905,20 +939,21 @@ export async function openCutter(source, opener) {
   }).catch(() => { if (!closed) plReady(); /* the clip can still be saved without one */ });
 
   // ── save ──
-  let saving = false;
   on(R.form, 'submit', async (e) => {
     e.preventDefault();
     if (saving || !sel || lengthProblem(sel.end - sel.start)) return;
     const title = R.title.value.trim();
+    const cut = { start: sel.start, end: sel.end };
     if (!title) { R.titleErr.textContent = 'Give the clip a title.'; return; }
     saving = true; R.save.disabled = true; R.save.textContent = 'Saving…'; R.titleErr.textContent = '';
     try {
       const r = await apiJson('/api/clips', {
         method: 'POST',
-        body: { ...refBody(mix.ref), start: sel.start, end: sel.end, title, artist: R.artist.value.trim(),
+        body: { ...refBody(mix.ref), ...cut, title, artist: R.artist.value.trim(),
                 playlist_id: R.playlist.value || '' },
       });
       showToast(saveMessage(r, title), !!(r && r.playlist && r.playlist.state === 'failed'));
+      savedSel = cut;
       titleTouched = false;           // the next passage gets a fresh default title
       await loadClips();
       refreshSection();

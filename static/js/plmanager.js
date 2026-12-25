@@ -13,7 +13,7 @@
 // Loaded lazily by library.js switchLibraryTab; the first load builds the page.
 
 import { store } from './store.js';
-import { $, esc, escAttr, showToast, showInputModal, showConfirmModal, formatDuration } from './utils.js';
+import { $, esc, escAttr, showToast, keyActivate, showInputModal, showConfirmModal, formatDuration } from './utils.js';
 import { apiJson } from './api.js';
 import { showContextMenu } from './contextmenu.js';
 import { dropIndex } from './plmdrop.js';
@@ -63,6 +63,7 @@ function _build() {
       <div>
         <h2 class="page-title" style="margin:0;">Playlist manager</h2>
         <p class="page-subtitle plm-sub">Drag a track by &#x2630; to reorder it, or into the other playlist. Click a track to play.</p>
+        <p class="plm-hint-phone">Drag &#x2630; to the other list:</p>
       </div>
       <div class="plm-mode" role="group" aria-label="Dropping into the other playlist">
         <button type="button" class="mix-chip" data-plm-mode="move">Move</button>
@@ -283,6 +284,8 @@ function _renderPane(i) {
       </div>`);
   });
   list.innerHTML = rows.join('') || `<div class="plm-note">${tracks.length ? 'No track matches the filter.' : 'Empty — drop tracks here.'}</div>`;
+  // The title is the keyboard's way to play a row: Enter clicks it, the list's own handler plays.
+  list.querySelectorAll('.plm-title').forEach(el => keyActivate(el));
   count.textContent = q ? `${rows.length} of ${tracks.length}` : `${tracks.length} track${tracks.length === 1 ? '' : 's'}`;
   if (_drag && _drag.started && String(_drag.fromId) === String(id)) {
     const at = tracks[_drag.fromIdx] && tracks[_drag.fromIdx].id === _drag.songId ? _drag.fromIdx

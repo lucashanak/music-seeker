@@ -11,7 +11,7 @@ import { apiJson } from './api.js';
 import { ab } from './androidbridge.js';
 import { playlistAsText, playlistAsCsv, exportFileName, exportStats } from './plexportfmt.js';
 
-const BTN = 'padding:10px 12px;border-radius:10px;cursor:pointer;font-size:13px;font-weight:600;';
+const BTN = 'padding:13px 12px;border-radius:10px;cursor:pointer;font-size:13px;font-weight:600;';
 const PRIMARY = BTN + 'border:none;background:var(--accent);color:#000;';
 const SECONDARY = BTN + 'border:1px solid var(--border);background:none;color:var(--text);';
 
