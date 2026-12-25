@@ -141,16 +141,32 @@ const START_TIMEOUT_MS = 20000;
 let _retryTimer = null;
 let _serverDown = false;
 
-function _showServerDown(down) {
-  _serverDown = down;
-  $('#loginForm').style.display = down ? 'none' : '';
-  $('#loginLead').style.display = down ? 'none' : '';
-  $('#loginDown').style.display = down ? '' : 'none';
-  if (!down) return;
+// Somebody with a saved session never gets the form: the answer may take START_TIMEOUT_MS,
+// and a login typed meanwhile would race the request already on its way.
+function _showConnecting() {
+  _serverDown = false;
+  $('#loginForm').style.display = 'none';
+  $('#loginDown').style.display = 'none';
+  $('#loginLead').style.display = '';
+  $('#loginLead').textContent = 'Connecting…';
+}
+
+function _showServerDown() {
+  _serverDown = true;
+  $('#loginForm').style.display = 'none';
+  $('#loginLead').style.display = 'none';
+  $('#loginDown').style.display = '';
   $('#loginScreen').style.display = '';
   $('#loginError').textContent = '';
   _offerServerSwitch();
   _retryTimer = setTimeout(initApp, START_RETRY_MS);
+}
+
+// Only for a retry the user asked for, and never `disabled`: that drops the keyboard focus.
+function _retryBusy(on) {
+  const btn = $('#loginRetry');
+  btn.setAttribute('aria-busy', String(on));
+  btn.textContent = on ? 'Trying…' : 'Try again now';
 }
 
 // ── App Init ──
@@ -159,22 +175,20 @@ export async function initApp() {
   if (_askingMe) return;
   _askingMe = true;
   clearTimeout(_retryTimer);
-  const retryBtn = $('#loginRetry');
-  retryBtn.disabled = true;
   let me;
   try {
     me = await apiJson('/api/auth/me',
       AbortSignal.timeout ? { signal: AbortSignal.timeout(START_TIMEOUT_MS) } : {});
   } catch (e) {
     // A 401 signs out through auth:logout (api.js), which reloads the page.
-    if (!sessionRefused(e, store.authToken)) _showServerDown(true);
+    if (!sessionRefused(e, store.authToken)) _showServerDown();
     return;
   } finally {
     _askingMe = false;
-    retryBtn.disabled = false;
+    _retryBusy(false);
   }
   if (_serverDown) {
-    _showServerDown(false);
+    _showConnecting();
     await checkVersion();   // the one at page load failed along with /me
   }
   // From here on nothing is retried: this part starts timers, SSE and the queue restore,
@@ -302,7 +316,7 @@ export function init() {
   if (accountLogout) accountLogout.addEventListener('click', () => logout());
 
   $('#loginForm').addEventListener('submit', (e) => { e.preventDefault(); doLogin(); });
-  $('#loginRetry').addEventListener('click', () => initApp());
+  $('#loginRetry').addEventListener('click', () => { _retryBusy(true); initApp(); });
   $('#loginForget').addEventListener('click', () => logout());
   $('#loginUser').addEventListener('keydown', e => {
     if (e.key === 'Enter') { e.preventDefault(); $('#loginPass').focus(); }
@@ -318,6 +332,7 @@ export function init() {
 
   // Auto-login if token exists
   if (store.authToken) {
+    _showConnecting();
     initApp();
   } else {
     $('#loginScreen').style.display = '';

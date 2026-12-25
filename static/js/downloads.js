@@ -349,11 +349,13 @@ export async function refreshJobs() {
   const html = _jobsGroup('In progress', active) + _jobsGroup('Finished', finished);
   if (html === _jobsHtml) return;
   _jobsHtml = html;
-  // A progress step rebuilds the list; keep the keyboard on the same job's button.
+  // A progress step rebuilds the list; keep the keyboard on the same button of the same job.
+  // When that button is gone the list itself takes the focus: Retry stands where Cancel
+  // stood, and a second Enter would restart what was just cancelled.
   const list = $('#jobsList');
-  const focusedJob = list.contains(document.activeElement) ? document.activeElement.dataset.jobId : null;
+  const had = list.contains(document.activeElement) ? document.activeElement : null;
   list.innerHTML = html;
-  if (focusedJob) $$('[data-job-id]', list).find(b => b.dataset.jobId === focusedJob)?.focus({ preventScroll: true });
+  if (had) ($$('[data-job-id]', list).find(b => b.dataset.jobId === had.dataset.jobId && b.className === had.className) || list).focus({ preventScroll: true });
   // Attach cancel/retry handlers
   $$('.job-cancel', $('#jobsList')).forEach(btn => {
     btn.addEventListener('click', () => cancelJob(btn.dataset.jobId));

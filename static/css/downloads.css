@@ -25,6 +25,7 @@
 .panel-close:hover { background: rgba(255,255,255,.05); color: var(--text); }
 
 .jobs-list { flex: 1; overflow-y: auto; padding: 16px; }
+.jobs-list:focus-visible { outline-offset: -2px; }  /* the panel clips anything outside */
 
 .job-item {
   padding: 16px; background: var(--bg-elevated); border-radius: 12px;
