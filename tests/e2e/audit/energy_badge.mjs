@@ -93,6 +93,8 @@ try {
     check(`${vp}: the summary shows the tempo min, max and median`, !!sum && !!wantTempo && !!sum.tempo && sum.tempo.min === wantTempo.min && sum.tempo.max === wantTempo.max && sum.tempo.median === wantTempo.median, JSON.stringify({ got: sum && sum.tempo, want: wantTempo }));
     const ctl = await page.evaluate(() => { const c = document.querySelector('.energy-sort'); const t = document.querySelector('#libraryTracks'); return { n: c ? c.querySelectorAll('.es-btn').length : 0, modes: c ? [...c.querySelectorAll('.es-btn')].map(b => b.dataset.mode).join() : '', before: !!c && c.nextElementSibling === t, activeDefault: c ? [...c.querySelectorAll('.es-btn.active')].map(b => b.dataset.mode).join() : '' }; });
     check(`${vp}: the order control sits before the track list, playlist order active`, ctl.n === 3 && ctl.modes === 'playlist,asc,desc' && ctl.before && ctl.activeDefault === 'playlist', JSON.stringify(ctl));
+    // On a phone the order control waits behind "Filter & order".
+    if (await page.locator('#libToolsBtn').isVisible().catch(() => false)) await page.click('#libToolsBtn');
     const base = await readList(page);
     check(`${vp}: the DOM and the screen start in playlist order`, same(base.dom, plTitles) && same(base.shown, plTitles), base.dom.join('|').slice(0, 160));
     for (const [mode, label, want] of [['asc', 'Calm first', wantAsc], ['desc', 'Energetic first', wantDesc]]) {

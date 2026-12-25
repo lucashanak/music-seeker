@@ -205,7 +205,7 @@ export function viewRange(cards, fromIdx, toIdx) {
   const out = [];
   for (let p = Math.min(a, b); p <= Math.max(a, b); p++) {
     const c = shown[p];
-    if (_mode === 'playlist' || c.style.display !== 'none') out.push(cards.indexOf(c));
+    if (c.style.display !== 'none') out.push(cards.indexOf(c));
   }
   return out;
 }

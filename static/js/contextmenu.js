@@ -35,7 +35,11 @@ export function wasLongPress(targetEl) {
   return _suppressTarget === targetEl || _suppressTarget.contains(targetEl) || targetEl.contains(_suppressTarget);
 }
 
-function _onScrollOrMove() { hideContextMenu(); }
+// Scrolling the page closes the menu; scrolling a menu taller than the screen must not.
+function _onScrollOrMove(e) {
+  if (_menuEl && e.target instanceof Node && _menuEl.contains(e.target)) return;
+  hideContextMenu();
+}
 
 // ── Public: show menu at coords with arbitrary actions ──
 let _menuOpener = null;
@@ -92,8 +96,8 @@ export function showContextMenu(x, y, actions, opts = {}) {
 
   // Position with viewport clamping
   const vw = window.innerWidth, vh = window.innerHeight;
-  const rect = menu.getBoundingClientRect();
-  const w = rect.width, h = rect.height;
+  // offset*, not getBoundingClientRect: the opening animation starts at scale(.96).
+  const w = menu.offsetWidth, h = menu.offsetHeight;
   let px = Math.min(x, vw - w - 8);
   let py = Math.min(y, vh - h - 8);
   if (px < 8) px = 8;
@@ -763,6 +767,7 @@ export function makeKebabButton(resolveInfo, opts = {}) {
   btn.className = 'kebab-btn' + (opts.className ? ' ' + opts.className : '');
   btn.type = 'button';
   btn.title = 'More';
+  btn.setAttribute('aria-label', opts.label || 'More actions');
   btn.setAttribute('data-ctx-skip', '');
   btn.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>';
   // Prevent the row/card click (play / open) from firing.

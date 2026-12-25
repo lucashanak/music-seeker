@@ -95,6 +95,15 @@ export function coverageSummary(containerId, includeLowConf = true) {
   return { total, known, noBpm: total - known };
 }
 
+/** The line beside the tempo filter. `shown` = rows left by an active filter, null = no filter. */
+export function coverageText(cov, shown = null) {
+  if (!cov.total) return '';
+  if (shown != null) {
+    return `Showing ${shown} of ${cov.total}` + (cov.noBpm ? ` \u00b7 ${cov.noBpm} without BPM hidden` : '');
+  }
+  return `BPM known for ${cov.known}/${cov.total}` + (cov.noBpm ? ` (${cov.noBpm} no BPM)` : '');
+}
+
 /** Get full cached DJ data (bpm, key, camelot, beat_grid). Returns object or null. */
 export function getDjData(name, artist) {
   return _cache[_key(name, artist)] || null;
@@ -245,6 +254,13 @@ export function addBpmBadges(container) {
   }
 }
 
+/** Take a container's filter bar and its "no tracks" line away: they speak of the previous list. */
+export function removeTempoFilter(tracksContainerId) {
+  const box = $(tracksContainerId);
+  if (!box || !box.parentNode) return;
+  box.parentNode.querySelectorAll(':scope > .bpm-filter, :scope > .bpm-empty').forEach(e => e.remove());
+}
+
 /**
  * Build BPM filter bar.
  * @param {string} tracksContainerId  selector for the track-card container.
@@ -254,6 +270,11 @@ export function addBpmBadges(container) {
  */
 export function createBpmFilter(tracksContainerId, opts = {}) {
   const allowAnalyze = opts.allowAnalyze !== false;
+  // Shown after the list when a filter leaves nothing in it. Beside the container, not
+  // inside: library.js names a row by its position there.
+  const empty = document.createElement('div');
+  empty.className = 'empty-state bpm-empty';
+  empty.innerHTML = '<p>No tracks in this tempo range</p>';
   const el = document.createElement('div');
   el.className = 'bpm-filter';
   el.innerHTML = `
@@ -283,13 +304,16 @@ export function createBpmFilter(tracksContainerId, opts = {}) {
 
   const _includeLowConf = () => !!el.querySelector('#bpmLowConf').checked;
 
+  // Whether a non-"All" bucket/range is active. Tracks without a usable BPM are then
+  // left out, of the list and of what the play buttons start.
+  const _filterActive = () => !(_activeMin <= 0 && _activeMax >= 999);
+
   const _updateCoverage = () => {
     const cov = coverageSummary(tracksContainerId, _includeLowConf());
     const badge = el.querySelector('#bpmCoverage');
     if (!badge) return;
-    if (!cov.total) { badge.textContent = ''; return; }
-    badge.textContent = `BPM known for ${cov.known}/${cov.total}` +
-      (cov.noBpm ? ` (${cov.noBpm} no BPM)` : '');
+    const shown = $$('.card', $(tracksContainerId)).filter(c => c.dataset.item && c.style.display !== 'none').length;
+    badge.textContent = coverageText(cov, _filterActive() ? shown : null);
   };
 
   const apply = (min, max) => {
@@ -297,14 +321,22 @@ export function createBpmFilter(tracksContainerId, opts = {}) {
     const container = $(tracksContainerId);
     if (!container) return;
     const inc = _includeLowConf();
+    const all = !_filterActive();
+    let rows = 0, shown = 0;
     $$('.card', container).forEach(card => {
       if (!card.dataset.item) return;
       try {
         const item = JSON.parse(card.dataset.item);
         const bpm = _effectiveBpm(item.name, item.artist, inc);
-        card.style.display = (bpm == null || (bpm >= min && bpm <= max)) ? '' : 'none';
+        const on = all || (bpm != null && bpm >= min && bpm <= max);
+        card.style.display = on ? '' : 'none';
+        rows++;
+        if (on) shown++;
       } catch {}
     });
+    if (rows && !shown) container.after(empty); else empty.remove();
+    _updateCoverage();
+    container.dispatchEvent(new CustomEvent('ms-tempo-filter'));   // library.js: the selection
   };
 
   el.querySelectorAll('.bpm-preset').forEach(btn => {
@@ -329,15 +361,14 @@ export function createBpmFilter(tracksContainerId, opts = {}) {
     });
     apply(parseInt(el.querySelector('#bpmMin').value) || 0,
           parseInt(el.querySelector('#bpmMax').value) || 999);
+    // Both ends cleared: that is "All" again.
+    if (!_filterActive()) el.querySelector('.bpm-preset').classList.add('active');
   };
   el.querySelector('#bpmMin').addEventListener('input', onRange);
   el.querySelector('#bpmMax').addEventListener('input', onRange);
 
-  // Re-apply current filter (low-conf membership may change) + refresh coverage.
-  el.querySelector('#bpmLowConf').addEventListener('change', () => {
-    apply(_activeMin, _activeMax);
-    _updateCoverage();
-  });
+  // Re-apply current filter (low-conf membership may change).
+  el.querySelector('#bpmLowConf').addEventListener('change', () => apply(_activeMin, _activeMax));
 
   // ── Collect the currently-visible (filtered) tracks from the DOM. ──
   const _visibleTracks = () => {
@@ -353,29 +384,20 @@ export function createBpmFilter(tracksContainerId, opts = {}) {
       .filter(Boolean);
   };
 
-  // Whether a non-"All" bucket/range is active (so unknown-BPM tracks are excluded).
-  const _filterActive = () => !(_activeMin <= 0 && _activeMax >= 999);
-
-  // Apply the unknown-BPM exclusion policy and surface an Analyze toast for any
-  // tracks that were dropped because they have no usable (per low-conf) BPM.
-  const _applyUnknownPolicy = (tracks) => {
-    if (!_filterActive()) return tracks;
-    const inc = _includeLowConf();
-    const kept = [], dropped = [];
-    for (const t of tracks) {
-      if (_effectiveBpm(t.name, t.artist, inc) == null) dropped.push(t); else kept.push(t);
-    }
-    if (dropped.length) {
-      const msg = `${dropped.length} tracks not analyzed`;
-      if (allowAnalyze) showToast(msg, false, { actionLabel: 'Analyze', duration: 5000, onAction: () => _analyzeContainer(tracksContainerId) });
-      else showToast('BPM only available for tracks in your library');
-    }
-    return kept;
+  // An Analyze toast for the tracks an active filter hides because they have no usable
+  // (per low-conf) BPM. Counted over all rows: the hidden ones are the point.
+  const _noteUnknown = () => {
+    const n = _filterActive() ? coverageSummary(tracksContainerId, _includeLowConf()).noBpm : 0;
+    if (!n) return false;
+    if (allowAnalyze) showToast(`${n} tracks not analyzed`, false, { actionLabel: 'Analyze', duration: 5000, onAction: () => _analyzeContainer(tracksContainerId) });
+    else showToast('BPM only available for tracks in your library');
+    return true;
   };
 
   el.querySelector('#bpmPlayFiltered').addEventListener('click', async () => {
-    const tracks = _applyUnknownPolicy(_visibleTracks());
-    if (!tracks.length) { showToast('No tracks to play'); return; }
+    const tracks = _visibleTracks();
+    const noted = _noteUnknown();
+    if (!tracks.length) { if (!noted) showToast('No tracks to play'); return; }
     const box = $(tracksContainerId);
     if (box && box.classList.contains('energy-sorted')) {
       // An energy order is a view (plenergy.js): never bind it to the playlist.
@@ -403,8 +425,9 @@ export function createBpmFilter(tracksContainerId, opts = {}) {
     u.playTracks(tracks);
   });
 
-  // Expose a coverage refresher so callers can update the badge after hydration.
-  el._refreshCoverage = _updateCoverage;
+  // For callers whose rows or BPM data changed: the filter again, and the count.
+  // A slow answer may come after the bar was replaced: the rows are then not its own.
+  el._refreshCoverage = () => { if (el.isConnected) apply(_activeMin, _activeMax); };
   _updateCoverage();
 
   return el;
@@ -423,8 +446,7 @@ export function initTempoFilter(tracksContainerId, opts = {}) {
   const tracksEl = $(tracksContainerId);
   if (!tracksEl || !tracksEl.parentNode) return null;
   // Remove any prior filter bar for this container (idempotent re-mount).
-  const prev = tracksEl.parentNode.querySelector(':scope > .bpm-filter');
-  if (prev) prev.remove();
+  removeTempoFilter(tracksContainerId);
 
   const filter = createBpmFilter(tracksContainerId, opts);
 
@@ -529,6 +551,7 @@ export function addScanButton(heroActions, playlistId, tracksContainerId) {
     }
 
     showToast(`Analyzed ${done} tracks`);
+    if (heroActions._refreshCoverage) heroActions._refreshCoverage();   // an active filter may take them in now
     window.dispatchEvent(new CustomEvent('ms-bpm-scanned', { detail: { playlistId } }));
     btn.disabled = false;
     btn.textContent = 'Analyze BPM';

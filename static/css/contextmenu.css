@@ -14,7 +14,10 @@
   -webkit-backdrop-filter: blur(12px);
   user-select: none;
   -webkit-user-select: none;
-  overflow: hidden;
+  max-height: calc(100vh - 16px);
+  max-height: calc(100dvh - 16px);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
 }
 
 @keyframes ctxFadeIn {

@@ -77,7 +77,8 @@ async def get_app_token(creds: dict | None = None) -> str:
             data={"grant_type": "client_credentials", "client_id": cid, "client_secret": csecret},
             headers={"Content-Type": "application/x-www-form-urlencoded"},
         )
-        resp.raise_for_status()
+        # A 400 without a user's own client id is about this app: no request can work.
+        _check_token_response(resp, app_level=not (creds or {}).get("client_id"))
         data = resp.json()
 
     _token_cache[key] = {"access_token": data["access_token"], "expires_at": time.time() + data.get("expires_in", 3600)}
@@ -116,7 +117,8 @@ async def get_user_token(creds: dict | None = None) -> str:
             data={"grant_type": "refresh_token", "refresh_token": rt, "client_id": cid, "client_secret": csecret},
             headers={"Content-Type": "application/x-www-form-urlencoded"},
         )
-        resp.raise_for_status()
+        # Here a 400 may be one user's revoked token: only the account wording latches.
+        _check_token_response(resp, app_level=False)
         data = resp.json()
 
     _token_cache[key] = {"access_token": data["access_token"], "expires_at": time.time() + data.get("expires_in", 3600)}
@@ -172,6 +174,19 @@ def _latch_unavailable(reason: str) -> None:
         logger.warning("Spotify API disabled for %ds: %s", _API_DISABLED_TTL, reason)
     _api_disabled_until = time.time() + _API_DISABLED_TTL
     _api_disabled_reason = reason
+
+
+def _check_token_response(resp: httpx.Response, app_level: bool) -> None:
+    """Raise for a refused token request, latching the API off when the refusal is
+    about the app itself. The body is logged: the status alone never said why."""
+    if resp.status_code < 400:
+        return
+    body = (resp.text or "")[:300].strip()
+    logger.warning("Spotify token request refused: HTTP %d %s", resp.status_code, body)
+    if (app_level and resp.status_code == 400) or any(m in body.lower() for m in _ACCOUNT_403_MARKERS):
+        _latch_unavailable(body or f"token HTTP {resp.status_code}")
+        raise SpotifyUnavailable(f"Spotify API unavailable: {body}")
+    resp.raise_for_status()
 
 
 async def spotify_get(endpoint: str, params: dict | None = None, user: bool = False, creds: dict | None = None) -> dict:

@@ -8,13 +8,14 @@ import { renderResults, renderSongRows, renderSongList, checkLibrary, countLabel
 import { switchPage } from './router.js';
 import { attachContextMenu, wasLongPress, makeKebabButton, addTracksToNavidromePlaylist } from './contextmenu.js';
 import { getPlayerModule } from './player_active.js';
-import { hydrateBpmByName, addBpmBadges, initTempoFilter } from './bpm.js';
+import { hydrateBpmByName, addBpmBadges, initTempoFilter, removeTempoFilter } from './bpm.js';
 
 // Bulk-hydrate cached BPM for a freshly-rendered track list, then add badges and
 // mount the (feasibility-aware) tempo filter. Owned-only: unowned tracks get no
 // BPM and the filter disables itself when coverage is too low. allowAnalyze=false
 // since on-demand analysis of unowned Spotify tracks mostly 404s.
 async function _mountTempoFilter(tracks, containerSel) {
+  removeTempoFilter(containerSel);
   try {
     await hydrateBpmByName(tracks);
     addBpmBadges(containerSel);
@@ -52,9 +53,23 @@ function loadSpTab(tab) {
         renderSpGrid('podcasts', data.shows, grid);
       }
     } catch (e) {
-      grid.innerHTML = `<div class="empty-state"><p>Failed to load ${tab}</p></div>`;
+      _spUnavailable(tab, grid);
     }
   })();
+}
+
+// Any failure here ends the same way for the user: the account cannot be read now. A
+// playlist can still come in by its link, which does not use the Spotify API.
+function _spUnavailable(tab, grid) {
+  grid.innerHTML = `<div class="empty-state">
+    <p>Spotify is not available right now. You can still import a playlist by its link.</p>
+    <div class="empty-state-actions">
+      <button type="button" class="btn-check-new" data-act="import">Import playlist</button>
+      <button type="button" class="btn-check-new" data-act="retry">Try again</button>
+    </div>
+  </div>`;
+  grid.querySelector('[data-act="import"]').addEventListener('click', () => import('./playlistimport.js').then(m => m.openImportModal()));
+  grid.querySelector('[data-act="retry"]').addEventListener('click', () => loadSpTab(tab));
 }
 
 function renderSpGrid(tab, items, grid) {
@@ -258,6 +273,7 @@ function _openPlaylistDetail({ id, url, fromPage, name, image, liked }) {
   }
   $('#spotifyLibrary').style.display = 'none';
   $('#playlistDetail').style.display = '';
+  removeTempoFilter('#playlistTracks');
   history.pushState({ layer: 'playlistDetail' }, '');
   window.scrollTo(0, 0);
   // Paint whatever the caller already knows so the hero isn't blank while loading.
@@ -757,6 +773,7 @@ export async function loadAlbumDetail(album, fromPage) {
 
 async function _loadAlbumTracks(album) {
   const tracksEl = $('#albumTracks');
+  removeTempoFilter('#albumTracks');
   tracksEl.innerHTML = Array(8).fill('<div class="skeleton skeleton-card"></div>').join('');
   setArt($('#albumDetailImg'), album.image);
   $('#albumDetailName').textContent = album.name || '';
