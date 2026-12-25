@@ -521,13 +521,11 @@ const checks = [
 },
 
 {
-  // CSS `.type-toggle` patří celku 1 vlny 1 (search.css), markup se měnit
-  // nemusí — proto se tu jen měří, ne opravuje. Viz evidence, bod D10.
+  // Od ux-search (12/2026) je řada jedna a posouvá se do strany.
   id: 'D10',
-  popis: 'taby hledání přetékají na telefonu do dvou řádků',
+  popis: 'taby hledání jsou na telefonu v jednom řádku',
   viewports: ['phone'],
   red: false,
-  greenSkip: 'CSS .type-toggle patří celku 1 vlny 1; jen naměřeno, neopravuje se tady',
   prep: async ({ page }) => { await naVyhledavani(page); },
   assert: async ({ page }) => {
     const r = await page.evaluate(() => {

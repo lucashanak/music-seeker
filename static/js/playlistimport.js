@@ -13,6 +13,8 @@ import { apiFetch, apiJson } from './api.js';
 import { openModal } from './downloads.js';
 import { getPlayerModule } from './player_active.js';
 import { showImportedPlaylist } from './spotify.js';
+import { doSearch, setSearchType } from './search.js';
+import { parseSongLink } from './songlink.js';
 import { parseMixLink, renderMixLoading, renderMixBanner, fetchMixInfo } from './mixlink.js';
 
 // ── Link sniffing ──
@@ -104,7 +106,7 @@ function renderBannerLoading(link) {
     <div class="import-banner-thumb import-banner-thumb--empty"></div>
     <div class="import-banner-info">
       <div class="import-banner-title">Reading ${esc(SOURCE_LABEL[link.source] || link.source)} ${esc(link.kind)}…</div>
-      <div class="import-banner-meta">Fetching the track list</div>
+      <div class="import-banner-meta">${link.kind === 'track' ? 'Looking up the song' : 'Fetching the track list'}</div>
     </div>`;
   el.style.display = '';
   _setResultsHidden(true);
@@ -866,6 +868,8 @@ function onSearchInputChanged() {
   // A Mixcloud/SoundCloud mix is one file to download, not a list to import.
   const mix = parseMixLink(raw);
   if (mix) { showMixBanner(mix); return; }
+  const song = parseSongLink(raw);
+  if (song) { openSongLink(song, raw.trim()); return; }
   const link = parseCollectionLink(raw);
   if (!link) {
     clearTimeout(_debounceTimer);
@@ -923,6 +927,40 @@ function showMixBanner(mix) {
       if (gen !== _bannerGen || key !== _bannerKey) return;
       renderBannerHint(e.message || 'Not a mix link');
     }
+  }, 450);
+}
+
+// One song's link: read its title and search for that, as if it had been typed. Same
+// key/generation discipline as the banners. search.js leaves such a value alone.
+function openSongLink(song, url) {
+  if (song.source === 'youtube') {
+    clearTimeout(_debounceTimer);
+    _bannerKey = '';
+    renderBannerHint('A YouTube link can’t be searched. Type the song’s name, or search Mixes for a DJ set.');
+    return;
+  }
+  const key = `song:${song.source}:${song.id}`;
+  if (key === _bannerKey) return;
+  clearTimeout(_debounceTimer);
+  _bannerKey = key;
+  renderBannerLoading({ source: song.source, kind: 'track' });
+  const gen = ++_bannerGen;
+  _debounceTimer = setTimeout(async () => {
+    let track = null;
+    try {
+      const data = await apiJson('/api/import/tracks', { method: 'POST', body: { text: url } });
+      track = (data.tracks || [])[0];
+    } catch (e) { console.warn('Song link failed', e); }
+    if (gen !== _bannerGen || key !== _bannerKey) return;
+    if (!track || !track.name) {
+      _bannerKey = '';   // Enter on the same link tries again
+      renderBannerHint('That link could not be read. Type the song’s name instead.');
+      return;
+    }
+    hideBanner();
+    $('#searchInput').value = `${track.artist || ''} ${track.name}`.trim();
+    if (store.searchType !== 'all') setSearchType('track');   // an album or a DJ set of that name is not the song
+    doSearch();
   }, 450);
 }
 

@@ -75,6 +75,7 @@ async function onViewport(vp, real) {
       const info = await page.evaluate(() => {
         const b = document.querySelector('.type-btn[data-type="mix"]');
         const t = document.querySelector('.type-toggle');
+        t.scrollLeft = 1e4;   // on a phone the row scrolls sideways; the last type must be reachable
         return { has: !!b, text: b?.textContent.trim(), over: document.documentElement.scrollWidth > window.innerWidth + 1,
           inside: !!b && t && b.getBoundingClientRect().right <= t.getBoundingClientRect().right + 1 };
       });

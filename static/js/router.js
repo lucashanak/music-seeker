@@ -5,7 +5,7 @@ import { $, $$, ownPopstate } from './utils.js';
 import { closeModal, closePanel, openPanel } from './downloads.js';
 import { closeFullPlayer } from './fullplayer.js';
 import { closeQueuePanel, closeFpQueuePanel } from './queue.js';
-import { doSearch } from './search.js';
+import { doSearch, hideRecognizeResult } from './search.js';
 import { closeParty } from './party.js';
 import { closeDesk } from './djdesk.js';
 
@@ -112,6 +112,7 @@ export function searchFor(query, type) {
   // otherwise stay up (with live Play/Download buttons for the old import)
   // above these unrelated results.
   import('./playlistimport.js').then(m => m.hideBanner && m.hideBanner()).catch(() => {});
+  hideRecognizeResult();
   $('#searchClear').style.display = 'block';
   store.searchType = type;
   $$('.type-btn[data-type]').forEach(b => b.classList.remove('active'));

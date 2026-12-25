@@ -342,7 +342,7 @@ function buildOverlay() {
           <div id="partyStatus" style="font-size:12px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Idle</div>
         </div>
         <span id="partyCount" style="font-size:12px;color:var(--accent);font-weight:600;"></span>
-        <button id="partyClose" style="background:none;border:none;color:var(--text-muted);font-size:22px;cursor:pointer;line-height:1;">&times;</button>
+        <button id="partyClose" aria-label="Close" style="width:40px;height:40px;margin:-8px -10px -8px 0;flex-shrink:0;background:none;border:none;color:var(--text-muted);font-size:22px;cursor:pointer;line-height:1;">&times;</button>
       </div>
       <button id="partyToggle" style="margin:14px 18px 6px;padding:12px;border:none;border-radius:12px;background:var(--accent);color:#000;font-size:14px;font-weight:700;cursor:pointer;">Start listening</button>
       <div id="partyHint" style="font-size:11px;color:var(--text-muted);padding:0 18px 8px;"></div>

@@ -4,10 +4,21 @@ import { store } from './store.js';
 import { $, setArt} from './utils.js';
 import { apiFetch } from './api.js';
 import { openModal } from './downloads.js';
-import { doSearch } from './search.js';
+import { closeOpenDetail, doSearch } from './search.js';
+import { hideBanner } from './playlistimport.js';
+import { playTracks } from './upnext.js';
 
 function micLog(msg) {
   $('#micStatus').textContent = msg;
+}
+
+// The seconds are hidden from screen readers: #micStatus is a live region and would read
+// out every tick.
+function micCountdown(seconds) {
+  const left = document.createElement('span');
+  left.setAttribute('aria-hidden', 'true');
+  left.textContent = ` ${seconds} s`;
+  return left;
 }
 
 // Peak RMS below this (out of a max of 1.0) is treated as "quiet" for the
@@ -115,10 +126,15 @@ export function showRecognizeResult(data) {
   setArt($('#rrImg'), data.image);
   $('#rrTitle').textContent = data.name || 'Unknown';
   $('#rrArtist').textContent = data.artist || '';
-  $('#recognizeResult').style.display = '';
+  // Setting .value fires no `input` event: put away by hand what typing would have.
+  closeOpenDetail();
+  hideBanner();
+  $('#recognizeResult').style.display = 'block';   // '' would fall back to display: none
   $('#searchInput').value = `${data.artist || ''} ${data.name || ''}`.trim();
+  $('#searchClear').style.display = 'block';
+  clearTimeout(store.searchTimeout);
   doSearch();
-  $('#recognizeResult').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  window.scrollTo(0, 0);
 }
 
 // ── Init ──
@@ -205,7 +221,7 @@ export function init() {
     // Shazam has measured out as robust to it anyway.)
     const track = stream.getAudioTracks()[0];
     console.info('[mic] track settings', track ? track.getSettings() : {});
-    micLog('Mic active. Recording...');
+    micLog('Listening…');
 
     // Everything below can throw (MediaRecorder constructor rejecting the
     // stream/mimeType, older Safari/WebView quirks, .start() failing, etc.).
@@ -285,7 +301,7 @@ export function init() {
         if (store.micTimer) { clearInterval(store.micTimer); store.micTimer = null; }
         if (store.micStopTimer) { clearTimeout(store.micStopTimer); store.micStopTimer = null; }
 
-        micLog('Captured ' + chunks.length + ' chunks (' + chunks.reduce((a, c) => a + c.size, 0) + ' bytes)');
+        console.info('[mic] captured', chunks.length, 'chunks,', chunks.reduce((a, c) => a + c.size, 0), 'bytes');
 
         if (!chunks.length) {
           resetMic();
@@ -315,7 +331,7 @@ export function init() {
         // store.mediaRecorder.mimeType here would throw.
         const ext = mimeType.includes('ogg') ? 'recording.ogg' : 'recording.webm';
         const blob = new Blob(chunks, { type: mimeType || 'audio/webm' });
-        micLog('Sending ' + (blob.size / 1024).toFixed(0) + ' KB to server...');
+        micLog('Identifying…');
 
         const form = new FormData();
         form.append('audio', blob, ext);
@@ -343,7 +359,7 @@ export function init() {
             micLog(classifyRecognizeError(res.status, data.detail) + (res.status === 422 ? '' : quietHint));
             return;
           }
-          micLog('Found: ' + data.artist + ' - ' + data.name + quietHint);
+          micLog('');
           showRecognizeResult(data);
         } catch (e) {
           clearTimeout(timeout);
@@ -366,11 +382,13 @@ export function init() {
       $('#micBtn').title = 'Listening... Click to stop';
 
       let remaining = 12;
-      micLog('Recording... ' + remaining + 's');
+      micLog('Listening…');
+      const left = micCountdown(remaining);
+      $('#micStatus').appendChild(left);
       store.micTimer = setInterval(() => {
         remaining--;
         if (remaining > 0) {
-          micLog('Recording... ' + remaining + 's (' + chunks.length + ' chunks)');
+          left.textContent = ` ${remaining} s`;
         }
       }, 1000);
 
@@ -400,10 +418,9 @@ export function init() {
     });
   });
 
-  $('#rrSearch').addEventListener('click', () => {
-    if (!store.recognizedItem) return;
-    $('#searchInput').value = `${store.recognizedItem.artist} ${store.recognizedItem.name}`;
-    $('#recognizeResult').style.display = 'none';
-    doSearch();
+  $('#rrPlay').addEventListener('click', () => {
+    const it = store.recognizedItem;
+    if (!it) return;
+    playTracks([{ name: it.name, artist: it.artist || '', album: it.album || '', image: it.image || '', type: 'track' }], 0);
   });
 }

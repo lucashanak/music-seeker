@@ -4,8 +4,8 @@
     <div class="search-row">
       <div class="search-input-wrap">
         <svg class="search-logo" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
-        <input class="search-input" id="searchInput" type="text" placeholder="Title, artist, or lyrics...">
-        <button id="searchClear" title="Clear">&times;</button>
+        <input class="search-input" id="searchInput" type="text" enterkeyhint="search" autocomplete="off" aria-label="Search" placeholder="Title, artist or lyrics">
+        <button id="searchClear" title="Clear" aria-label="Clear search">&times;</button>
       </div>
       <button class="btn-mic" id="micBtn" title="Identify song with microphone" aria-label="Identify song with microphone">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="1" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0014 0"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
@@ -14,7 +14,7 @@
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.8 11.3 2 22l10.7-3.79"/><path d="M4 3h.01"/><path d="M22 8h.01"/><path d="M15 2h.01"/><path d="M22 20h.01"/><path d="m22 2-2.24.75a2.9 2.9 0 0 0-1.96 3.12c.19 1.57-.79 3.06-2.3 3.5a4 4 0 0 1-4.24-1.14"/><path d="M11.5 12.5 15 16"/></svg>
       </button>
     </div>
-    <div class="mic-status" id="micStatus"></div>
+    <div class="mic-status" id="micStatus" role="status"></div>
     <div class="mic-level" id="micLevel"><div class="mic-level-fill" id="micLevelFill"></div></div>
     <div class="type-toggle">
       <button class="type-btn active" data-type="all">All</button>
@@ -36,9 +36,9 @@
         <div class="rr-artist" id="rrArtist"></div>
       </div>
       <div class="rr-actions">
-        <button class="rr-btn rr-btn-download" id="rrDownload">Download</button>
-        <button class="rr-btn rr-btn-search" id="rrSearch">Search</button>
-        <button class="rr-btn-close" id="rrClose">&times;</button>
+        <button class="rr-btn rr-btn-primary" id="rrPlay">&#9654; Play</button>
+        <button class="rr-btn rr-btn-secondary" id="rrDownload">Download</button>
+        <button class="rr-btn-close" id="rrClose" aria-label="Close">&times;</button>
       </div>
     </div>
   </div>

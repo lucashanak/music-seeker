@@ -85,8 +85,8 @@ export function init() {
 
   // Artist detail: radio + follow buttons
   $('#downloadArtist').insertAdjacentHTML('afterend', `
-    <button class="btn-download" id="radioArtist" style="width:auto; padding:12px 28px; background:var(--bg-elevated); color:var(--text); border:1px solid var(--border);">&#x1f4fb; Radio</button>
-    <button class="btn-download" id="followArtist" style="width:auto; padding:12px 28px; background:var(--bg-elevated); color:var(--text); border:1px solid var(--border);">&#x2661; Follow</button>
+    <button class="btn-download btn-hero-secondary" id="radioArtist">&#x1f4fb; Radio</button>
+    <button class="btn-download btn-hero-secondary" id="followArtist">&#x2661; Follow</button>
   `);
 
   $('#radioArtist').addEventListener('click', () => {

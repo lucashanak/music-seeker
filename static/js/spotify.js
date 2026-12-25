@@ -4,7 +4,7 @@ import { store } from './store.js';
 import { $, $$, esc, showToast, historyBack, setArt} from './utils.js';
 import { apiJson } from './api.js';
 import { openModal } from './downloads.js';
-import { renderResults, renderSongRows, renderSongList, checkLibrary } from './search.js';
+import { renderResults, renderSongRows, renderSongList, checkLibrary, countLabel, showErrorWithRetry } from './search.js';
 import { switchPage } from './router.js';
 import { attachContextMenu, wasLongPress, makeKebabButton, addTracksToNavidromePlaylist } from './contextmenu.js';
 import { getPlayerModule } from './player_active.js';
@@ -259,6 +259,7 @@ function _openPlaylistDetail({ id, url, fromPage, name, image, liked }) {
   $('#spotifyLibrary').style.display = 'none';
   $('#playlistDetail').style.display = '';
   history.pushState({ layer: 'playlistDetail' }, '');
+  window.scrollTo(0, 0);
   // Paint whatever the caller already knows so the hero isn't blank while loading.
   if (liked) {
     $('#plDetailImg').style.background = 'linear-gradient(135deg,#604be8,#1db954)';
@@ -279,7 +280,7 @@ function _openPlaylistDetail({ id, url, fromPage, name, image, liked }) {
 // only wiring an imported playlist needs.
 function _paintPlaylistTracks(tracks) {
   store.currentPlaylistTracks = tracks.map(t => ({ name: t.name, artist: t.artist, album: t.album || '', image: t.image || '', url: t.url }));
-  $('#plDetailCount').textContent = `${tracks.length} tracks`;
+  $('#plDetailCount').textContent = countLabel(tracks.length, 'track', 'tracks');
   // Rows, not a poster wall: a playlist is a running order, and starting any
   // row makes the whole playlist the queue from that point on.
   renderSongList(tracks, '#playlistTracks', { withArt: true, emptyText: 'This playlist is empty' });
@@ -379,6 +380,11 @@ export async function loadShowDetail(id, url, fromPage, feedUrl) {
   $('#searchLoadMore').style.display = 'none';
   $('#showDetail').style.display = '';
   history.pushState({ layer: 'showDetail' }, '');
+  window.scrollTo(0, 0);
+  return _loadEpisodes(id);
+}
+
+async function _loadEpisodes(id) {
   const episodesEl = $('#showEpisodes');
   episodesEl.innerHTML = Array(8).fill('<div class="skeleton skeleton-card"></div>').join('');
   const subBtn = $('#subscribeShow');
@@ -392,7 +398,7 @@ export async function loadShowDetail(id, url, fromPage, feedUrl) {
     setArt($('#showDetailImg'), data.image);
     $('#showDetailName').textContent = data.name;
     $('#showDetailPublisher').textContent = data.publisher || '';
-    $('#showDetailCount').textContent = `${data.episodes.length} episodes`;
+    $('#showDetailCount').textContent = countLabel(data.episodes.length, 'episode', 'episodes');
     renderResults(data.episodes, '#showEpisodes');
     // Check if already subscribed
     try {
@@ -404,16 +410,18 @@ export async function loadShowDetail(id, url, fromPage, feedUrl) {
       }
     } catch {}
   } catch (e) {
-    episodesEl.innerHTML = `<div class="empty-state"><p>Failed to load episodes: ${e.message}</p></div>`;
+    showErrorWithRetry(episodesEl, `Failed to load episodes: ${e.message}`, () => _loadEpisodes(id));
   }
 }
 
-export function closeShowDetail(fromPopstate) {
+// `toResults` (typing, another type tab): the user asked for the results, not for the page
+// the detail was opened from.
+export function closeShowDetail(fromPopstate, toResults) {
   $('#showDetail').style.display = 'none';
   $('#searchResults').style.display = '';
   const src = store.showDetailSource;
   store.showDetailSource = null;
-  if (src) switchPage(src, true);
+  if (src && !toResults) switchPage(src, true);
   if (!fromPopstate) historyBack();
 }
 
@@ -507,8 +515,11 @@ export async function loadArtistDetail(id, fromPage, opts) {
   _artistDetailProvider = provider;
   $('#searchResults').style.display = 'none';
   $('#searchLoadMore').style.display = 'none';
+  $('#albumDetail').style.display = 'none';
   $('#artistDetail').style.display = '';
   history.pushState({ layer: 'artistDetail' }, '');
+  // After pushState, so the entry left behind keeps its own scroll position for Back.
+  window.scrollTo(0, 0);
   // Whatever the caller knows, before the network — and nothing it did not say.
   // The album count goes only with a repaint: a hero that already carries the
   // new name must not carry the previous artist's album total under it.
@@ -516,6 +527,14 @@ export async function loadArtistDetail(id, fromPage, opts) {
   if (o.name !== undefined) $('#artistDetailName').textContent = o.name;
   if (o.name !== undefined || o.image !== undefined) $('#artistDetailCount').textContent = '';
   _dressRadioButton();
+  _renderArtistTop([]);   // clear the previous artist's Popular block
+  // Popular runs alongside the albums instead of after them: it is the first
+  // thing on screen, and the two requests share Deezer's cached top-tracks call.
+  _loadArtistTop(id, provider);
+  return _loadArtistAlbums(id, o);
+}
+
+async function _loadArtistAlbums(id, o) {
   const albumsEl = $('#artistAlbums');
   const singlesEl = $('#artistSingles');
   albumsEl.innerHTML = Array(8).fill('<div class="skeleton skeleton-card"></div>').join('');
@@ -527,16 +546,12 @@ export async function loadArtistDetail(id, fromPage, opts) {
   const singlesHeader = $('#artistSinglesHeader');
   if (header) header.style.display = 'none';
   if (singlesHeader) singlesHeader.style.display = 'none';
-  _renderArtistTop([]);   // clear the previous artist's Popular block
-  // Popular runs alongside the albums instead of after them: it is the first
-  // thing on screen, and the two requests share Deezer's cached top-tracks call.
-  _loadArtistTop(id, provider);
   try {
-    const data = await apiJson(`/api/artist/${id}/albums${_providerQs(provider)}`);
+    const data = await apiJson(`/api/artist/${id}/albums${_providerQs(o.provider)}`);
     store.currentArtistAlbums = data.albums || [];
     if (!o.image && data.image) setArt($('#artistDetailImg'), data.image);
     $('#artistDetailName').textContent = o.name || data.name || '';
-    $('#artistDetailCount').textContent = `${store.currentArtistAlbums.length} albums`;
+    $('#artistDetailCount').textContent = countLabel(store.currentArtistAlbums.length, 'album', 'albums');
     // Two lists, one array: data-album-idx keeps indexing store.currentArtistAlbums,
     // so the click, menu and download wiring below is unaffected by the split.
     // A provider that never names the kind gets no split: everything stays in
@@ -597,7 +612,7 @@ export async function loadArtistDetail(id, fromPage, opts) {
     updateFollowButton(id);
   } catch (e) {
     albumsEl.style.display = '';
-    albumsEl.innerHTML = `<div class="empty-state"><p>Failed to load albums: ${e.message}</p></div>`;
+    showErrorWithRetry(albumsEl, `Failed to load albums: ${e.message}`, () => _loadArtistAlbums(id, o));
   }
 }
 
@@ -680,13 +695,12 @@ function updateFollowButton(id) {
   }
 }
 
-export function closeArtistDetail(fromPopstate) {
+export function closeArtistDetail(fromPopstate, toResults) {
   $('#artistDetail').style.display = 'none';
   $('#searchResults').style.display = '';
-  $('#searchLoadMore').style.display = '';
   const src = store.artistDetailSource;
   store.artistDetailSource = null;
-  if (src) switchPage(src, true);
+  if (src && !toResults) switchPage(src, true);
   if (!fromPopstate) historyBack();
 }
 
@@ -712,15 +726,25 @@ function _albumMetaLine(album, tracks) {
   return line;
 }
 
+// The artist page this album was opened from is still there, hidden, with its history
+// entry: Back returns to it.
+let _albumOverArtist = false;
+
 export async function loadAlbumDetail(album, fromPage) {
+  _albumOverArtist = $('#artistDetail').offsetParent !== null;
   store.albumDetailSource = fromPage || null;
   store.currentAlbum = album;
   // Hide all known siblings; back will restore via switchPage or popstate
   $('#searchResults').style.display = 'none';
   $('#searchLoadMore').style.display = 'none';
-  if ($('#artistDetail')) $('#artistDetail').style.display = 'none';
+  $('#artistDetail').style.display = 'none';
   $('#albumDetail').style.display = '';
   history.pushState({ layer: 'albumDetail' }, '');
+  window.scrollTo(0, 0);
+  return _loadAlbumTracks(album);
+}
+
+async function _loadAlbumTracks(album) {
   const tracksEl = $('#albumTracks');
   tracksEl.innerHTML = Array(8).fill('<div class="skeleton skeleton-card"></div>').join('');
   setArt($('#albumDetailImg'), album.image);
@@ -750,17 +774,23 @@ export async function loadAlbumDetail(album, fromPage) {
     checkLibrary(sink.items, tracksEl, sink.cards);
     _mountTempoFilter(tracks, '#albumTracks');
   } catch (e) {
-    tracksEl.innerHTML = `<div class="empty-state"><p>Failed to load tracks: ${e.message}</p></div>`;
+    showErrorWithRetry(tracksEl, `Failed to load tracks: ${e.message}`, () => _loadAlbumTracks(album));
   }
 }
 
-export function closeAlbumDetail(fromPopstate) {
+export function closeAlbumDetail(fromPopstate, toResults) {
   $('#albumDetail').style.display = 'none';
-  $('#searchResults').style.display = '';
-  $('#searchLoadMore').style.display = '';
   const src = store.albumDetailSource;
   store.albumDetailSource = null;
-  if (src) switchPage(src, true);
+  const overArtist = _albumOverArtist;
+  _albumOverArtist = false;
+  if (overArtist && !toResults) {
+    $('#artistDetail').style.display = '';
+  } else {
+    $('#searchResults').style.display = '';
+    if (src && !toResults) switchPage(src, true);
+    if (overArtist) historyBack();   // the artist's entry goes with it
+  }
   if (!fromPopstate) historyBack();
 }
 

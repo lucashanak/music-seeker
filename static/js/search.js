@@ -1,7 +1,7 @@
 // search.js — doSearch, renderResults, checkLibrary, renderCards, infinite scroll, card helpers
 
 import { store } from './store.js';
-import { $, $$, esc, escAttr, formatDuration, autoFocus, historyBack, keyActivate, showToast } from './utils.js';
+import { $, $$, esc, escAttr, formatDuration, autoFocus, historyBack, isFinePointer, keyActivate, showToast } from './utils.js';
 import { apiJson } from './api.js';
 import { openModal } from './downloads.js';
 // The cycle with spotify.js is deliberate and already load-bearing (it imports
@@ -16,6 +16,7 @@ import {
 import { attachContextMenu, wasLongPress, makeKebabButton, _addToNavidromePlaylist } from './contextmenu.js';
 import { makeHeartButton } from './likes.js';
 import { setPlayContext } from './playcontext.js';
+import { parseSongLink } from './songlink.js';
 
 // ── Card Helper Functions ──
 // opts.hero: the top-result card. An artist gets a play button only there — it
@@ -85,7 +86,7 @@ export function cardSubHtml(item) {
 }
 
 // "1 episodes" was the giveaway that nobody had looked at a single-item show.
-function countLabel(n, one, many) {
+export function countLabel(n, one, many) {
   return `${esc(n)} ${Number(n) === 1 ? one : many}`;
 }
 
@@ -306,10 +307,9 @@ export function restoreSearch() {
     if (saved && saved.q) {
       $('#searchInput').value = saved.q;
       $('#searchClear').style.display = 'block';
-      store.searchType = saved.type || 'all';
-      $$('.type-btn[data-type]').forEach(b => b.classList.toggle('active', b.dataset.type === store.searchType));
+      setSearchType(saved.type || 'all');
       // A mix search is slow and rate-limited: reopening the app never runs one.
-      if (store.searchType === 'mix') { _showMixIdle(saved.q); return; }
+      if (store.searchType === 'mix') { _revealActiveType(); _showMixIdle(saved.q); return; }
       doSearch();
       return;
     }
@@ -385,6 +385,7 @@ function _wireRecentSearches(el) {
     $('#searchInput').value = btn.dataset.recentQ;
     $('#searchClear').style.display = 'block';
     clearTimeout(store.searchTimeout);
+    hideRecognizeResult();
     doSearch();
   }));
   $$('.recent-item-del', el).forEach(btn => btn.addEventListener('click', (e) => {
@@ -412,6 +413,12 @@ function _tileHue(name) {
 function _browseErrorHtml(msg) {
   return `<div class="empty-state"><p>${esc(msg)}</p>`
     + '<button type="button" class="retry-btn" id="browseRetry">Try again</button></div>';
+}
+
+// The same message as the whole content of `el`.
+export function showErrorWithRetry(el, msg, onRetry) {
+  el.innerHTML = _browseErrorHtml(msg);
+  $('#browseRetry', el).addEventListener('click', () => onRetry());
 }
 
 export async function renderBrowse() {
@@ -484,13 +491,18 @@ export function closeGenre(fromPopstate) {
   if (!fromPopstate) historyBack();
 }
 
-async function openGenre(id, name) {
-  // Takes over the search generation so an in-flight query can't repaint over
-  // this, and clears searchQuery so infinite scroll stays out of it.
-  const { gen, signal } = _beginSearch();
+function openGenre(id, name) {
   // Without an entry of its own, Back was swallowed here for good: the router's
   // anti-exit guard pushes the popped item straight back.
   history.pushState({ layer: 'genre' }, '');
+  window.scrollTo(0, 0);   // after pushState: the entry left behind keeps its own position
+  return _loadGenre(id, name);
+}
+
+async function _loadGenre(id, name) {
+  // Takes over the search generation so an in-flight query can't repaint over
+  // this, and clears searchQuery so infinite scroll stays out of it.
+  const { gen, signal } = _beginSearch();
   store.genreOpen = true;
   const el = $('#searchResults');
   store.searchHasMore = false;
@@ -504,7 +516,8 @@ async function openGenre(id, name) {
     data = await apiJson(`/api/genre/${encodeURIComponent(id)}/chart?limit=20`, { signal });
   } catch (e) {
     if (gen !== _searchGen) return;
-    el.innerHTML = head + `<div class="empty-state"><p>Could not load ${esc(name)}: ${esc(e.message)}</p></div>`;
+    el.innerHTML = head + _browseErrorHtml(`Could not load ${name}: ${e.message}`);
+    $('#browseRetry', el).addEventListener('click', () => _loadGenre(id, name));
     $('#genreBack')?.addEventListener('click', () => closeGenre());
     return;
   }
@@ -570,6 +583,8 @@ function _handleSearchKeydown(e) {
   } else if (e.key === 'Enter') {
     if (_kbdIndex >= 0) { e.preventDefault(); _activateKbdCard(); return; }
     clearTimeout(store.searchTimeout);
+    // Puts the phone's keyboard away; with a mouse the arrow keys still need the focus.
+    if (!isFinePointer()) $('#searchInput').blur();
     doSearch();
   } else if (e.key === 'Escape') {
     _setKbdActive(-1);
@@ -588,6 +603,8 @@ function _handleSearchKeydown(e) {
 let _searchGen = 0;
 let _searchAbort = null;
 
+let _appendFailed = false;   // the last "load more" failed and its strip is on screen
+
 let _mixMod = null;   // mixes.js, once the Mixes type has been used
 
 function _hideMixStatus() {
@@ -600,7 +617,17 @@ function _showMixIdle(q) {
   _beginSearch();
   const el = $('#searchResults');
   el.classList.remove('grid');
-  el.innerHTML = `<div class="empty-state mix-empty"><p>Press Enter to search DJ sets for &ldquo;${esc(q)}&rdquo;.</p></div>`;
+  el.innerHTML = `<div class="empty-state mix-empty"><p>Press Enter to search DJ sets for &ldquo;<span class="mix-idle-q">${esc(q)}</span>&rdquo;.</p>`
+    + '<button type="button" class="retry-btn mix-idle-go">Search DJ sets</button></div>';
+  $('.mix-idle-go', el).addEventListener('click', () => doSearch());
+}
+
+// Typing under Mixes never searches, so say what does. Sets on screen (or on their way)
+// stay: editing the query must not wipe them.
+function _hintMixTyping(q) {
+  const shown = $('#searchResults .mix-idle-q');
+  if (shown) shown.textContent = q;
+  else if (!store.searchQuery) _showMixIdle(q);
 }
 
 function _beginSearch() {
@@ -608,6 +635,8 @@ function _beginSearch() {
   // Any search repaints #searchResults, so whatever the genre layer put there
   // is gone — the flag must not outlive it.
   store.genreOpen = false;
+  _appendFailed = false;
+  $('#searchResults .append-error')?.remove();
   try { _searchAbort?.abort(); } catch {}
   _searchAbort = (typeof AbortController === 'function') ? new AbortController() : null;
   return { gen: ++_searchGen, signal: _searchAbort ? _searchAbort.signal : undefined };
@@ -799,14 +828,65 @@ async function doSearchMixes() {
     });
   } catch (e) {
     if (gen !== _searchGen) return;
-    el.innerHTML = `<div class="empty-state"><p>Search failed: ${esc(e.message)}</p></div>`;
+    showErrorWithRetry(el, `Search failed: ${e.message}`, doSearchMixes);
   }
   if (gen !== _searchGen) return;
   store.searchLoading = false;
   addRecentSearch(q);
 }
 
+// The type buttons are one scrolling row on a phone. scrollLeft on the row itself:
+// scrollIntoView may move the page too.
+function _revealActiveType() {
+  const btn = $('.type-btn[data-type].active');
+  const row = btn && btn.parentElement;
+  if (row) row.scrollLeft = btn.offsetLeft - row.offsetLeft - (row.clientWidth - btn.offsetWidth) / 2;
+}
+
+// Last status of the microphone, unless it is listening right now.
+function _clearMicStatus() {
+  if (store.micState === 'idle') $('#micStatus').textContent = '';
+}
+
+export function hideRecognizeResult() {
+  $('#recognizeResult').style.display = 'none';
+}
+
+const _TYPE_PLURAL = { track: 'tracks', album: 'albums', artist: 'artists', playlist: 'playlists', show: 'podcasts' };
+
+function _renderNoResults(q) {
+  const el = $('#searchResults');
+  el.classList.remove('grid');
+  el.innerHTML = `<div class="empty-state"><p>No ${_TYPE_PLURAL[store.searchType] || 'results'} found for &ldquo;${esc(q)}&rdquo;</p>`
+    + '<button type="button" class="retry-btn">Search all types</button></div>';
+  $('.retry-btn', el).addEventListener('click', () => { setSearchType('all'); doSearch(); });
+}
+
+export function setSearchType(type) {
+  store.searchType = type;
+  $$('.type-btn[data-type]').forEach(b => b.classList.toggle('active', b.dataset.type === type));
+}
+
+// A page that did not arrive used to look like the end of the results.
+function _showAppendError() {
+  _appendFailed = true;
+  const strip = document.createElement('div');
+  strip.className = 'section-error append-error';
+  strip.innerHTML = '<span>Couldn&rsquo;t load more.</span><button type="button" class="retry-btn">Try again</button>';
+  $('.retry-btn', strip).addEventListener('click', () => doSearch(true));
+  $('#searchResults').appendChild(strip);
+}
+
 export async function doSearch(append) {
+  if (!append) {
+    _revealActiveType();
+    _clearMicStatus();
+    // A song link is resolved by playlistimport.js, never searched as text.
+    if (parseSongLink($('#searchInput').value)) {
+      $('#searchInput').dispatchEvent(new Event('input'));
+      return;
+    }
+  }
   if (store.searchType === 'mix') {
     store.searchHasMore = false;
     if (!append) await doSearchMixes();
@@ -852,7 +932,9 @@ export async function doSearch(append) {
     const shown = store.searchType === 'artist'
       ? _dedupeByName(_dropCreditEntities(data.results))
       : data.results;
-    if (asRows) {
+    if (!append && !shown.length) {
+      _renderNoResults(q);
+    } else if (asRows) {
       _renderTrackRows(shown, append);
     } else if (!append) {
       renderResults(shown, '#searchResults', 'search');
@@ -872,7 +954,12 @@ export async function doSearch(append) {
     }
   } catch (e) {
     if (gen !== _searchGen) return; // also swallows our own AbortError
-    if (!append) $('#searchResults').innerHTML = `<div class="empty-state"><p>Search failed: ${esc(e.message)}</p></div>`;
+    if (append) {
+      _showAppendError();
+    } else {
+      $('#searchResults').classList.remove('grid');
+      showErrorWithRetry($('#searchResults'), `Search failed: ${e.message}`, doSearch);
+    }
   }
   if (gen !== _searchGen) return; // the newer search owns searchLoading now
   store.searchLoading = false;
@@ -1189,8 +1276,7 @@ async function doSearchAll() {
     // user has to be able to ask again.
     if (SEARCH_ALL_TYPES.every(t => errors[t])) {
       resultsEl.classList.remove('grid');
-      resultsEl.innerHTML = _browseErrorHtml('Search is unavailable right now.');
-      $('#browseRetry', resultsEl)?.addEventListener('click', () => doSearchAll());
+      showErrorWithRetry(resultsEl, 'Search is unavailable right now.', doSearchAll);
       store.searchLoading = false;
       return;
     }
@@ -1271,16 +1357,14 @@ async function doSearchAll() {
     // trace of the outage behind the one sentence that says the opposite.
     if (!top && !tracks.length && !artists.length && !albums.length && !playlists.length
         && !Object.keys(errors).length) {
-      resultsEl.innerHTML = '<div class="empty-state"><p>No results found</p></div>';
+      resultsEl.innerHTML = `<div class="empty-state"><p>No results found for &ldquo;${esc(q)}&rdquo;</p></div>`;
     } else {
       resultsEl.innerHTML = '';
       resultsEl.appendChild(frag);
       _noteIfNothingMatches(q, allItems);
       $$('.section-showall', resultsEl).forEach(btn => {
         btn.addEventListener('click', () => {
-          const type = btn.dataset.showall;
-          store.searchType = type;
-          $$('.type-btn[data-type]').forEach(b => b.classList.toggle('active', b.dataset.type === type));
+          setSearchType(btn.dataset.showall);
           doSearch();
         });
       });
@@ -1292,7 +1376,7 @@ async function doSearchAll() {
   } catch (e) {
     if (gen !== _searchGen) return; // also swallows our own AbortError
     resultsEl.classList.remove('grid');
-    resultsEl.innerHTML = `<div class="empty-state"><p>Search failed: ${esc(e.message)}</p></div>`;
+    showErrorWithRetry(resultsEl, `Search failed: ${e.message}`, doSearchAll);
   }
   if (gen !== _searchGen) return; // the newer search owns searchLoading now
   store.searchLoading = false;
@@ -1304,7 +1388,7 @@ async function doSearchAll() {
 // repainted out of sight, and "← Back to results" was the only way out. Each
 // close() also pops the history entry its layer pushed, exactly as that button
 // does. offsetParent, not style.display — see docs/architecture.md.
-function _closeOpenDetail() {
+export function closeOpenDetail() {
   const layers = [
     ['#artistDetail', closeArtistDetail],
     ['#albumDetail', closeAlbumDetail],
@@ -1312,7 +1396,7 @@ function _closeOpenDetail() {
   ];
   for (const [sel, close] of layers) {
     const el = $(sel);
-    if (el && el.offsetParent !== null) { close(); return; }
+    if (el && el.offsetParent !== null) { close(false, true); return; }
   }
 }
 
@@ -1340,7 +1424,9 @@ export function init() {
     const value = $('#searchInput').value;
     $('#searchClear').style.display = value ? 'block' : 'none';
     _setKbdActive(-1);
-    _closeOpenDetail();
+    closeOpenDetail();
+    hideRecognizeResult();
+    _clearMicStatus();
     if (!value.trim()) {
       // Without this an older request still in flight comes back and paints its
       // results over the empty-state screen we are about to draw.
@@ -1351,8 +1437,17 @@ export function init() {
       renderBrowse();
       return;
     }
+    // playlistimport.js (its own listener here) takes a song link over. Whatever is on
+    // screen belongs to another query.
+    if (parseSongLink(value)) {
+      _cancelSearch();
+      store.searchQuery = '';
+      store.searchHasMore = false;
+      $('#searchResults').innerHTML = '';
+      return;
+    }
     // Mixes search yt-dlp on four sites and is rate-limited: no search as you type.
-    if (store.searchType === 'mix') return;
+    if (store.searchType === 'mix') { _hintMixTyping(value.trim()); return; }
     store.searchTimeout = setTimeout(doSearch, 400);
   });
   $('#searchInput').addEventListener('keydown', _handleSearchKeydown);
@@ -1360,6 +1455,8 @@ export function init() {
     // Invalidate any in-flight search so it can't repaint results (or re-show
     // this button) under a now-empty input.
     _cancelSearch();
+    hideRecognizeResult();
+    _clearMicStatus();
     $('#searchInput').value = '';
     $('#searchClear').style.display = 'none';
     renderBrowse();
@@ -1372,11 +1469,9 @@ export function init() {
 
   $$('.type-btn[data-type]').forEach(btn => {
     btn.addEventListener('click', () => {
-      $$('.type-btn[data-type]').forEach(b => b.classList.remove('active'));
-      btn.classList.add('active');
-      store.searchType = btn.dataset.type;
+      setSearchType(btn.dataset.type);
       clearTimeout(store.searchTimeout);   // a typed-ahead debounce must not fire under the new type
-      _closeOpenDetail();
+      closeOpenDetail();
       doSearch();
     });
   });
@@ -1392,7 +1487,7 @@ export function init() {
     // on screen; style.display doesn't answer that for a layer inside a page.
     const results = $('#searchResults');
     if (store.currentPage === 'search' && results && results.offsetParent !== null
-        && !store.searchLoading && store.searchHasMore && store.searchQuery) {
+        && !store.searchLoading && !_appendFailed && store.searchHasMore && store.searchQuery) {
       doSearch(true);
     }
   });
