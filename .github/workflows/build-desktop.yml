@@ -133,6 +133,21 @@ jobs:
           cd desktop/src-tauri/target/release/bundle/dmg
           for f in *.dmg; do mv "$f" "MusicSeeker.dmg"; done
 
+      # tauri.conf.json signs ad hoc ("-"): without a sealed bundle macOS calls a
+      # downloaded copy "damaged" and offers no way to open it. hardenedRuntime is off
+      # there on purpose: without a Developer ID it brings nothing, and it would block
+      # the microphone unless an entitlement allowed it.
+      - name: Verify the app's signature in the DMG
+        run: |
+          MNT=$(mktemp -d)
+          hdiutil attach -nobrowse -readonly -mountpoint "$MNT" desktop/src-tauri/target/release/bundle/dmg/MusicSeeker.dmg
+          STATUS=0
+          codesign --verify --deep --strict --verbose=2 "$MNT/MusicSeeker.app" || STATUS=1
+          codesign -dv "$MNT/MusicSeeker.app" 2>&1 | tee /tmp/sig.txt
+          grep -q "Sealed Resources version" /tmp/sig.txt || STATUS=1
+          hdiutil detach "$MNT"
+          exit $STATUS
+
       - name: Compute SHA-256
         id: sha_dmg
         run: |
