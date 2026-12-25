@@ -12,6 +12,7 @@ import { loadFavoritedArtistIds } from './favorites.js';
 import { restoreSearch } from './search.js';
 import { loadLikes } from './likes.js';
 import { initRemote, stopRemote } from './remote.js';
+import { loginErrorText, sessionRefused } from './authmsg.js';
 
 // ── Version Check ──
 export async function checkVersion() {
@@ -73,9 +74,15 @@ export async function logout() {
 export async function doLogin() {
   const u = $('#loginUser').value.trim();
   const p = $('#loginPass').value;
-  if (!u || !p) return;
+  if (!u || !p) {
+    $('#loginError').textContent = 'Enter your username and password';
+    $(u ? '#loginPass' : '#loginUser').focus();
+    return;
+  }
 
-  $('#loginBtn').disabled = true;
+  const btn = $('#loginBtn');
+  btn.disabled = true;
+  btn.textContent = 'Signing in…';
   $('#loginError').textContent = '';
 
   try {
@@ -83,9 +90,9 @@ export async function doLogin() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username: u, password: p }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || 'Login failed');
+    }).catch(() => null);
+    const data = res ? await res.json().catch(() => ({})) : {};
+    if (!res || !res.ok || !data.token) throw new Error(loginErrorText(res, data));
     store.authToken = data.token;
     localStorage.setItem('ms_token', store.authToken);
     await initApp();
@@ -93,7 +100,8 @@ export async function doLogin() {
     $('#loginError').textContent = e.message;
     _offerServerSwitch();
   } finally {
-    $('#loginBtn').disabled = false;
+    btn.disabled = false;
+    btn.textContent = 'Sign In';
   }
 }
 
@@ -125,10 +133,67 @@ function _offerServerSwitch() {
   $('#loginError').insertAdjacentElement('afterend', btn);
 }
 
+// ── Server unreachable at start ──
+// The session is still good, only nobody answered: say so in the login card and keep
+// asking. Used to sign the user out, so a deploy or a tunnel cost a password.
+const START_RETRY_MS = 5000;
+const START_TIMEOUT_MS = 20000;
+let _retryTimer = null;
+let _serverDown = false;
+
+// Somebody with a saved session never gets the form: the answer may take START_TIMEOUT_MS,
+// and a login typed meanwhile would race the request already on its way.
+function _showConnecting() {
+  _serverDown = false;
+  $('#loginForm').style.display = 'none';
+  $('#loginDown').style.display = 'none';
+  $('#loginLead').style.display = '';
+  $('#loginLead').textContent = 'Connecting…';
+}
+
+function _showServerDown() {
+  _serverDown = true;
+  $('#loginForm').style.display = 'none';
+  $('#loginLead').style.display = 'none';
+  $('#loginDown').style.display = '';
+  $('#loginScreen').style.display = '';
+  $('#loginError').textContent = '';
+  _offerServerSwitch();
+  _retryTimer = setTimeout(initApp, START_RETRY_MS);
+}
+
+// Only for a retry the user asked for, and never `disabled`: that drops the keyboard focus.
+function _retryBusy(on) {
+  const btn = $('#loginRetry');
+  btn.setAttribute('aria-busy', String(on));
+  btn.textContent = on ? 'Trying…' : 'Try again now';
+}
+
 // ── App Init ──
+let _askingMe = false;
 export async function initApp() {
+  if (_askingMe) return;
+  _askingMe = true;
+  clearTimeout(_retryTimer);
+  let me;
   try {
-    const me = await apiJson('/api/auth/me');
+    me = await apiJson('/api/auth/me',
+      AbortSignal.timeout ? { signal: AbortSignal.timeout(START_TIMEOUT_MS) } : {});
+  } catch (e) {
+    // A 401 signs out through auth:logout (api.js), which reloads the page.
+    if (!sessionRefused(e, store.authToken)) _showServerDown();
+    return;
+  } finally {
+    _askingMe = false;
+    _retryBusy(false);
+  }
+  if (_serverDown) {
+    _showConnecting();
+    await checkVersion();   // the one at page load failed along with /me
+  }
+  // From here on nothing is retried: this part starts timers, SSE and the queue restore,
+  // and must run once. A failure in it leaves the app open.
+  try {
     store.currentUser = me;
     $('#navUsername').textContent = me.username;
     const accountName = $('#accountUsername');
@@ -140,14 +205,14 @@ export async function initApp() {
     $('#usersSection').style.display = me.is_admin ? '' : 'none';
     $('#diskUsageSection').style.display = me.is_admin ? '' : 'none';
     $('#feedbackSection').style.display = me.is_admin ? '' : 'none';
-    // Global-settings auto-saves and the credential Save & Test buttons write to
-    // PUT /api/settings (require_admin). Non-admins can view but not save, so hide
-    // the credential Save & Test buttons for them (the auto-save handlers also
-    // short-circuit for non-admins). The Library/Download Sources sections still
-    // render so non-admins can see current values.
-    const adminOnly = me.is_admin ? '' : 'none';
-    const stN = $('#saveTestNavidrome'); if (stN) stN.style.display = adminOnly;
-    const stS = $('#saveTestSlskd'); if (stS) stS.style.display = adminOnly;
+    // Global settings are written by PUT /api/settings (require_admin). A non-admin gets
+    // their values read-only; Library and Download Sources are hidden, because the public
+    // settings carry none of their values (settings.get_public).
+    $('#librarySection').style.display = me.is_admin ? '' : 'none';
+    $('#downloadSourcesSection').style.display = me.is_admin ? '' : 'none';
+    $$('#downloadsSection .setting-input, #downloadsSection .setting-select, #settingRecommendation, #settingDlnaDevice, #settingDlnaUrl, #dlnaScanBtn')
+      .forEach(el => { el.disabled = !me.is_admin; });
+    $$('.setting-admin-note').forEach(el => { el.style.display = me.is_admin ? 'none' : ''; });
 
     // Load defaults
     try {
@@ -211,7 +276,8 @@ export async function initApp() {
     // Sequence restore: load the saved queue/index BEFORE Up Next's empty-queue
     // hydration decides whether to overwrite it (was a non-deterministic boot race
     // that could clobber the restored track/position).
-    await getPlayerModule().then(m => m.loadQueueState());
+    try { await getPlayerModule().then(m => m.loadQueueState()); }
+    catch (e) { console.error('Queue restore failed', e); }
     // A cast that outlived the page (reload, discarded tab): take it up again. After the
     // queue, whose rows the server's track is matched against; not from the engine's
     // init(), which runs before login (cast-opravy, finding 2).
@@ -233,8 +299,8 @@ export async function initApp() {
 
     autoFocus($('#searchInput'));
     requestNotificationPermission();
-  } catch {
-    logout();
+  } catch (e) {
+    console.error('App start failed', e);
   }
 }
 
@@ -245,11 +311,13 @@ export function init() {
 
   $('#logoutBtn').addEventListener('click', () => logout());
   // The whole top bar is display:none below 640px, so on a phone this is the
-  // only way out that is not the destructive "Clear All & Logout".
+  // only way out that is not the destructive "Reset device & log out".
   const accountLogout = $('#accountLogoutBtn');
   if (accountLogout) accountLogout.addEventListener('click', () => logout());
 
   $('#loginForm').addEventListener('submit', (e) => { e.preventDefault(); doLogin(); });
+  $('#loginRetry').addEventListener('click', () => { _retryBusy(true); initApp(); });
+  $('#loginForget').addEventListener('click', () => logout());
   $('#loginUser').addEventListener('keydown', e => {
     if (e.key === 'Enter') { e.preventDefault(); $('#loginPass').focus(); }
   });
@@ -264,6 +332,7 @@ export function init() {
 
   // Auto-login if token exists
   if (store.authToken) {
+    _showConnecting();
     initApp();
   } else {
     $('#loginScreen').style.display = '';

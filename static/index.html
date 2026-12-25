@@ -97,13 +97,18 @@
       </svg>
     </div>
     <div class="logo-text">MusicSeeker</div>
-    <p>Sign in to continue</p>
+    <p id="loginLead" role="status">Sign in to continue</p>
     <form id="loginForm" action="javascript:void(0)" method="post">
-      <input id="loginUser" type="text" name="username" placeholder="Username" autocomplete="username">
-      <input id="loginPass" type="password" name="password" placeholder="Password" autocomplete="current-password">
+      <input id="loginUser" type="text" name="username" placeholder="Username" aria-label="Username" autocomplete="username" autocapitalize="none" spellcheck="false">
+      <input id="loginPass" type="password" name="password" placeholder="Password" aria-label="Password" autocomplete="current-password" autocapitalize="none" spellcheck="false">
       <button class="btn-login" type="submit" id="loginBtn">Sign In</button>
     </form>
-    <div class="login-error" id="loginError"></div>
+    <div id="loginDown" role="alert" style="display:none">
+      <p><strong>Can't reach the server</strong><br>You are still signed in. Trying again every few seconds.</p>
+      <button class="btn-login" type="button" id="loginRetry">Try again now</button>
+      <button class="login-link" type="button" id="loginForget">Sign out instead</button>
+    </div>
+    <div class="login-error" id="loginError" role="alert"></div>
     <div class="login-meta">
       <span class="login-instance" id="loginInstance"></span>
       <span class="login-session">Stays signed in for 30 days</span>
@@ -676,7 +681,7 @@
 
         <!-- ── Engine (always visible) ── -->
         <div class="setting-group">
-          <label class="setting-label">Player Engine</label>
+          <label class="setting-label" for="settingPlayerEngine">Player Engine</label>
           <select class="setting-select" id="settingPlayerEngine">
             <option value="classic">Classic</option>
             <option value="dj">DJ Player (3-band EQ transitions)</option>
@@ -685,7 +690,7 @@
         </div>
         <!-- ── Streaming Quality (all engines) ── -->
         <div class="setting-group">
-          <label class="setting-label">Streaming Quality</label>
+          <label class="setting-label" for="settingStreamQuality">Streaming Quality</label>
           <select class="setting-select" id="settingStreamQuality">
             <option value="standard">MP3 320k — smaller, faster</option>
             <option value="lossless">Lossless — original FLAC</option>
@@ -702,7 +707,7 @@
           <p class="setting-help">Pre-downloads upcoming tracks for faster playback. Turn off to save data or if playback stutters.</p>
         </div>
         <div class="setting-group dj-cf-only" style="display:none;">
-          <label class="setting-label">Smart Queue</label>
+          <label class="setting-label" for="settingDjSmartQueue">Smart Queue</label>
           <select class="setting-select" id="settingDjSmartQueue">
             <option value="off" selected>Playlist order — play the queue as it is</option>
             <option value="bpm">BPM Match — pick next track with closest BPM</option>
@@ -711,7 +716,7 @@
           <p style="font-size:11px;color:var(--text-dim);margin-top:4px;">Chooses only which track plays <em>next</em> — the DJ crossfades and beat-sync apply either way. Playlist order keeps your queue exactly as it is; the BPM modes instead pick the best-matching track from the ones still unplayed (analyzed tracks only). Neither reorders the queue. Tracks that are not downloaded have no tempo data and are marked "no BPM" in the queue; while the current track is one of them, Smart Queue is not used for the next pick (the next track follows queue order, or is random with shuffle on).</p>
         </div>
         <div class="setting-group dj-cf-only" style="display:none;">
-          <label class="setting-label">Tempo</label>
+          <label class="setting-label" for="settingDjTempoPref">Tempo</label>
           <select class="setting-select" id="settingDjTempoPref">
             <option value="auto" selected>Auto — any tempo</option>
             <option value="slow">Slow — under 90 BPM</option>
@@ -726,7 +731,7 @@
         <div class="dj-cf-only" style="display:none;">
           <h4 style="font-size:12px;text-transform:uppercase;letter-spacing:1px;color:var(--text-muted);margin:20px 0 12px;">Transitions</h4>
           <div class="setting-group">
-            <label class="setting-label">Crossfade Length (beats)</label>
+            <label class="setting-label" for="settingDjCrossfadeBeats">Crossfade Length (beats)</label>
             <select class="setting-select" id="settingDjCrossfadeBeats">
               <option value="8">8 beats (2 bars) — tight, punchy transitions</option>
               <option value="16" selected>16 beats (4 bars) — standard DJ blend</option>
@@ -734,7 +739,7 @@
             </select>
           </div>
           <div class="setting-group">
-            <label class="setting-label">Crossfade Fallback</label>
+            <label class="setting-label" for="settingDjCrossfadeSec">Crossfade Fallback</label>
             <div class="setting-range-row">
               <input class="setting-range" id="settingDjCrossfadeSec" type="range" min="2" max="20" step="1" value="5">
               <span class="setting-range-val" id="valDjCrossfadeSec">5s</span>
@@ -742,7 +747,7 @@
             <p style="font-size:11px;color:var(--text-dim);margin-top:4px;">Used when BPM/beat grid is not yet analyzed.</p>
           </div>
           <div class="setting-group">
-            <label class="setting-label">Transition Style</label>
+            <label class="setting-label" for="settingDjTransitionStyle">Transition Style</label>
             <select class="setting-select" id="settingDjTransitionStyle">
               <option value="auto" selected>Auto — choose based on musical key</option>
               <option value="eq_swap">EQ Swap — staged 3-band DJ transition with bass swap</option>
@@ -752,7 +757,7 @@
             </select>
           </div>
           <div class="setting-group">
-            <label class="setting-label">Intro Skip</label>
+            <label class="setting-label" for="settingDjIntroSkip">Intro Skip</label>
             <select class="setting-select" id="settingDjIntroSkip">
               <option value="0">Off — play from the very start</option>
               <option value="auto" selected>Auto — skip silence/intro, start at first beat</option>
@@ -762,7 +767,7 @@
             </select>
           </div>
           <div class="setting-group">
-            <label class="setting-label">Outro Skip</label>
+            <label class="setting-label" for="settingDjOutroSkip">Outro Skip</label>
             <select class="setting-select" id="settingDjOutroSkip">
               <option value="0">Off — crossfade before actual track end</option>
               <option value="auto" selected>Auto — detect where rhythm fades, skip quiet endings</option>
@@ -785,7 +790,7 @@
           <summary class="setting-section-title" style="font-size:13px;">Advanced — tempo flow</summary>
           <div class="setting-section-body">
             <div class="setting-group">
-              <label class="setting-label">Tempo Match</label>
+              <label class="setting-label" for="settingDjTempoRange">Tempo Match</label>
               <select class="setting-select" id="settingDjTempoRange">
                 <option value="0">Off — no speed adjustment</option>
                 <option value="4">±4% — very subtle</option>
@@ -794,42 +799,42 @@
               </select>
             </div>
             <div class="setting-group">
-              <label class="setting-label">Tempo Band</label>
+              <label class="setting-label" for="settingDjTempoBand">Tempo Band</label>
               <div class="setting-range-row">
                 <input class="setting-range" id="settingDjTempoBand" type="range" min="0" max="20" step="1" value="8">
                 <span class="setting-range-val" id="valDjTempoBand">8</span>
               </div>
             </div>
             <div class="setting-group">
-              <label class="setting-label">Out-of-band Penalty</label>
+              <label class="setting-label" for="settingDjTempoOobPenalty">Out-of-band Penalty</label>
               <div class="setting-range-row">
                 <input class="setting-range" id="settingDjTempoOobPenalty" type="range" min="0" max="10" step="1" value="3">
                 <span class="setting-range-val" id="valDjTempoOobPenalty">3</span>
               </div>
             </div>
             <div class="setting-group">
-              <label class="setting-label">In-band Bonus</label>
+              <label class="setting-label" for="settingDjInbandBonus">In-band Bonus</label>
               <div class="setting-range-row">
                 <input class="setting-range" id="settingDjInbandBonus" type="range" min="0" max="10" step="1" value="2">
                 <span class="setting-range-val" id="valDjInbandBonus">2</span>
               </div>
             </div>
             <div class="setting-group">
-              <label class="setting-label">BPM Confidence Floor</label>
+              <label class="setting-label" for="settingDjBpmConfFloor">BPM Confidence Floor</label>
               <div class="setting-range-row">
                 <input class="setting-range" id="settingDjBpmConfFloor" type="range" min="0" max="1" step="0.05" value="0">
                 <span class="setting-range-val" id="valDjBpmConfFloor">0</span>
               </div>
             </div>
             <div class="setting-group">
-              <label class="setting-label">Tempo Arc Ramp</label>
+              <label class="setting-label" for="settingDjTempoRamp">Tempo Arc Ramp</label>
               <div class="setting-range-row">
                 <input class="setting-range" id="settingDjTempoRamp" type="range" min="0" max="5" step="1" value="1">
                 <span class="setting-range-val" id="valDjTempoRamp">1</span>
               </div>
             </div>
             <div class="setting-group">
-              <label class="setting-label">Tempo Arc Peak</label>
+              <label class="setting-label" for="settingDjTempoPeak">Tempo Arc Peak</label>
               <div class="setting-range-row">
                 <input class="setting-range" id="settingDjTempoPeak" type="range" min="0" max="30" step="1" value="12">
                 <span class="setting-range-val" id="valDjTempoPeak">12</span>
@@ -843,35 +848,35 @@
           <summary class="setting-section-title" style="font-size:13px;">Advanced — energy arc</summary>
           <div class="setting-section-body">
             <div class="setting-group">
-              <label class="setting-label">Energy Weight</label>
+              <label class="setting-label" for="settingDjEnergyWeight">Energy Weight</label>
               <div class="setting-range-row">
                 <input class="setting-range" id="settingDjEnergyWeight" type="range" min="0" max="30" step="1" value="10">
                 <span class="setting-range-val" id="valDjEnergyWeight">10</span>
               </div>
             </div>
             <div class="setting-group">
-              <label class="setting-label">Energy Ramp</label>
+              <label class="setting-label" for="settingDjEnergyRamp">Energy Ramp</label>
               <div class="setting-range-row">
                 <input class="setting-range" id="settingDjEnergyRamp" type="range" min="0" max="0.1" step="0.005" value="0.0375">
                 <span class="setting-range-val" id="valDjEnergyRamp">0.0375</span>
               </div>
             </div>
             <div class="setting-group">
-              <label class="setting-label">Energy Peak</label>
+              <label class="setting-label" for="settingDjEnergyPeak">Energy Peak</label>
               <div class="setting-range-row">
                 <input class="setting-range" id="settingDjEnergyPeak" type="range" min="0" max="1" step="0.05" value="0.30">
                 <span class="setting-range-val" id="valDjEnergyPeak">0.30</span>
               </div>
             </div>
             <div class="setting-group">
-              <label class="setting-label">Energy Peak-at (track #)</label>
+              <label class="setting-label" for="settingDjEnergyPeakAt">Energy Peak-at (track #)</label>
               <div class="setting-range-row">
                 <input class="setting-range" id="settingDjEnergyPeakAt" type="range" min="1" max="20" step="1" value="8">
                 <span class="setting-range-val" id="valDjEnergyPeakAt">8</span>
               </div>
             </div>
             <div class="setting-group">
-              <label class="setting-label">Energy Cooldown</label>
+              <label class="setting-label" for="settingDjEnergyCooldown">Energy Cooldown</label>
               <div class="setting-range-row">
                 <input class="setting-range" id="settingDjEnergyCooldown" type="range" min="0" max="0.1" step="0.005" value="0.02">
                 <span class="setting-range-val" id="valDjEnergyCooldown">0.02</span>
@@ -885,7 +890,7 @@
           <summary class="setting-section-title" style="font-size:13px;">Advanced — harmony</summary>
           <div class="setting-section-body">
             <div class="setting-group">
-              <label class="setting-label">Key Weight</label>
+              <label class="setting-label" for="settingDjKeyWeight">Key Weight</label>
               <div class="setting-range-row">
                 <input class="setting-range" id="settingDjKeyWeight" type="range" min="0" max="20" step="1" value="6">
                 <span class="setting-range-val" id="valDjKeyWeight">6</span>
@@ -899,14 +904,14 @@
           <summary class="setting-section-title" style="font-size:13px;">Advanced — variety</summary>
           <div class="setting-section-body">
             <div class="setting-group">
-              <label class="setting-label">Artist Diversity</label>
+              <label class="setting-label" for="settingDjArtistDiversity">Artist Diversity</label>
               <div class="setting-range-row">
                 <input class="setting-range" id="settingDjArtistDiversity" type="range" min="0" max="20" step="1" value="6">
                 <span class="setting-range-val" id="valDjArtistDiversity">6</span>
               </div>
             </div>
             <div class="setting-group">
-              <label class="setting-label">Artist Window</label>
+              <label class="setting-label" for="settingDjArtistWindow">Artist Window</label>
               <div class="setting-range-row">
                 <input class="setting-range" id="settingDjArtistWindow" type="range" min="0" max="10" step="1" value="3">
                 <span class="setting-range-val" id="valDjArtistWindow">3</span>
@@ -919,7 +924,7 @@
         <div class="dj-v3-only" style="display:none;">
           <h4 style="font-size:12px;text-transform:uppercase;letter-spacing:1px;color:var(--text-muted);margin:20px 0 12px;">EQ &amp; Filters</h4>
           <div class="setting-group">
-            <label class="setting-label">Bass Swap Point</label>
+            <label class="setting-label" for="settingDjBassSwapPoint">Bass Swap Point</label>
             <select class="setting-select" id="settingDjBassSwapPoint">
               <option value="25">25% — early swap, long blend out</option>
               <option value="40">40% — slightly early</option>
@@ -929,7 +934,7 @@
             </select>
           </div>
           <div class="setting-group">
-            <label class="setting-label">EQ Kill Depth</label>
+            <label class="setting-label" for="settingDjEqKillDepth">EQ Kill Depth</label>
             <select class="setting-select" id="settingDjEqKillDepth">
               <option value="24">-24 dB — gentle (some bleed)</option>
               <option value="30">-30 dB — moderate</option>
@@ -938,7 +943,7 @@
             </select>
           </div>
           <div class="setting-group">
-            <label class="setting-label">Filter Resonance</label>
+            <label class="setting-label" for="settingDjFilterResonance">Filter Resonance</label>
             <select class="setting-select" id="settingDjFilterResonance">
               <option value="0.5">0.5 — flat (no resonance peak)</option>
               <option value="1">1.0 — subtle</option>
@@ -948,14 +953,14 @@
             </select>
           </div>
           <div class="setting-group">
-            <label class="setting-label">Tempo Return Floor</label>
+            <label class="setting-label" for="settingDjRateReturnMin">Tempo Return Floor</label>
             <div class="setting-range-row">
               <input class="setting-range" id="settingDjRateReturnMin" type="range" min="5" max="60" step="1" value="15">
               <span class="setting-range-val" id="valDjRateReturnMin">15s</span>
             </div>
           </div>
           <div class="setting-group">
-            <label class="setting-label">Tempo Return Scale</label>
+            <label class="setting-label" for="settingDjRateReturnScale">Tempo Return Scale</label>
             <div class="setting-range-row">
               <input class="setting-range" id="settingDjRateReturnScale" type="range" min="100" max="800" step="10" value="400">
               <span class="setting-range-val" id="valDjRateReturnScale">400</span>
@@ -975,7 +980,7 @@
               </label>
             </div>
             <div class="setting-group" id="djLevelTargetRow" style="display:none;">
-              <label class="setting-label">Target LUFS</label>
+              <label class="setting-label" for="settingDjLevelTarget">Target LUFS</label>
               <input class="setting-input" id="settingDjLevelTarget" type="number" min="-30" max="0" step="1" value="-14">
             </div>
           </div>
@@ -985,7 +990,7 @@
         <div class="dj-cf-only" style="display:none;">
           <h4 style="font-size:12px;text-transform:uppercase;letter-spacing:1px;color:var(--text-muted);margin:20px 0 12px;">Buffering</h4>
           <div class="setting-group">
-            <label class="setting-label">Prefetch Tracks</label>
+            <label class="setting-label" for="settingDjPrefetchCount">Prefetch Tracks</label>
             <select class="setting-select" id="settingDjPrefetchCount">
               <option value="1">1 track ahead</option>
               <option value="3" selected>3 tracks ahead</option>
@@ -994,7 +999,7 @@
             </select>
           </div>
           <div class="setting-group">
-            <label class="setting-label">Pre-analyze Tracks</label>
+            <label class="setting-label" for="settingDjPreAnalyze">Pre-analyze Tracks</label>
             <select class="setting-select" id="settingDjPreAnalyze">
               <option value="3">3 tracks ahead</option>
               <option value="5">5 tracks ahead</option>
@@ -1015,11 +1020,11 @@
       <div class="setting-section-body">
         <span class="save-status" id="deviceSaveStatus"></span>
         <div class="setting-group">
-          <label class="setting-label">Device Name</label>
+          <label class="setting-label" for="settingDeviceName">Device Name</label>
           <input class="setting-input" id="settingDeviceName" type="text" placeholder="e.g. Phone, Work PC, Tablet">
         </div>
         <div class="setting-group">
-          <label class="setting-label">Output Mode</label>
+          <label class="setting-label" for="settingOutputMode">Output Mode</label>
           <select class="setting-select" id="settingOutputMode">
             <option value="default">Default (local + cast button)</option>
             <option value="local">Local Only (no casting)</option>
@@ -1027,7 +1032,7 @@
           </select>
         </div>
         <div class="setting-group" id="deviceDlnaRow" style="display:none;">
-          <label class="setting-label">DLNA Renderer URL</label>
+          <label class="setting-label" for="settingDeviceDlnaUrl">DLNA Renderer URL</label>
           <input class="setting-input" id="settingDeviceDlnaUrl" type="text" placeholder="http://192.168.1.95:8888/upnp_descriptor_0">
           <p class="setting-help">Per-device override. Applies only to this device when its Output Mode is DLNA Only.</p>
         </div>
@@ -1042,15 +1047,15 @@
       <summary class="setting-section-title"><svg class="setting-section-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 016.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/></svg><span class="setting-section-label">Library</span></summary>
       <div class="setting-section-body">
         <div class="setting-group">
-          <label class="setting-label">Navidrome URL</label>
+          <label class="setting-label" for="settingNavidromeUrl">Navidrome URL</label>
           <input class="setting-input" id="settingNavidromeUrl" type="text" placeholder="http://navidrome:4533">
         </div>
         <div class="setting-group">
-          <label class="setting-label">Navidrome User</label>
-          <input class="setting-input" id="settingNavidromeUser" type="text" placeholder="lucas">
+          <label class="setting-label" for="settingNavidromeUser">Navidrome User</label>
+          <input class="setting-input" id="settingNavidromeUser" type="text" placeholder="admin">
         </div>
         <div class="setting-group">
-          <label class="setting-label">Navidrome Password</label>
+          <label class="setting-label" for="settingNavidromePass">Navidrome Password</label>
           <div class="input-reveal-wrap">
             <input class="setting-input" id="settingNavidromePass" type="password" placeholder="Enter password...">
             <button type="button" class="btn-reveal" data-reveal="settingNavidromePass" title="Show/hide" aria-label="Show password"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button>
@@ -1067,8 +1072,9 @@
       <summary class="setting-section-title"><svg class="setting-section-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span class="setting-section-label">Downloads</span></summary>
       <div class="setting-section-body">
         <span class="save-status" id="downloadsSaveStatus"></span>
+        <p class="setting-help setting-admin-note" style="display:none;">Set by the server admin</p>
         <div class="setting-group">
-          <label class="setting-label">Music Search</label>
+          <label class="setting-label" for="settingSearchProvider">Music Search</label>
           <select class="setting-select" id="settingSearchProvider">
             <option value="deezer">Deezer</option>
             <option value="ytmusic">YouTube Music</option>
@@ -1077,7 +1083,7 @@
           </select>
         </div>
         <div class="setting-group">
-          <label class="setting-label">Music Search Fallback</label>
+          <label class="setting-label" for="settingSearchFallback">Music Search Fallback</label>
           <select class="setting-select" id="settingSearchFallback">
             <option value="">Auto (default)</option>
             <option value="deezer">Deezer</option>
@@ -1089,14 +1095,14 @@
           <div id="searchFallbackNote" class="setting-help"></div>
         </div>
         <div class="setting-group">
-          <label class="setting-label">Podcast Search</label>
+          <label class="setting-label" for="settingPodcastProvider">Podcast Search</label>
           <select class="setting-select" id="settingPodcastProvider">
             <option value="itunes">iTunes (free, no key needed)</option>
             <option value="spotify">Spotify (requires API credentials)</option>
           </select>
         </div>
         <div class="setting-group">
-          <label class="setting-label">Default Download Method</label>
+          <label class="setting-label" for="settingMethod">Default Download Method</label>
           <select class="setting-select" id="settingMethod">
             <option value="yt-dlp">yt-dlp (YouTube, FLAC/MP3)</option>
             <option value="slskd">Soulseek (P2P)</option>
@@ -1104,14 +1110,14 @@
           </select>
         </div>
         <div class="setting-group">
-          <label class="setting-label">Default Format</label>
+          <label class="setting-label" for="settingFormat">Default Format</label>
           <select class="setting-select" id="settingFormat">
             <option value="flac">FLAC</option>
             <option value="mp3">MP3 320k</option>
           </select>
         </div>
         <div class="setting-group">
-          <label class="setting-label">Max Concurrent Downloads</label>
+          <label class="setting-label" for="settingMaxConcurrent">Max Concurrent Downloads</label>
           <input class="setting-input" id="settingMaxConcurrent" type="number" min="1" max="20" value="10">
         </div>
       </div>
@@ -1121,11 +1127,11 @@
       <summary class="setting-section-title"><svg class="setting-section-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg><span class="setting-section-label">Download Sources</span></summary>
       <div class="setting-section-body">
         <div class="setting-group">
-          <label class="setting-label">slskd URL</label>
+          <label class="setting-label" for="settingSlskdUrl">slskd URL</label>
           <input class="setting-input" id="settingSlskdUrl" type="text" placeholder="http://slskd:5030">
         </div>
         <div class="setting-group">
-          <label class="setting-label">slskd API Key</label>
+          <label class="setting-label" for="settingSlskdKey">slskd API Key</label>
           <div class="input-reveal-wrap">
             <input class="setting-input" id="settingSlskdKey" type="password" placeholder="Enter API key...">
             <button type="button" class="btn-reveal" data-reveal="settingSlskdKey" title="Show/hide" aria-label="Show API key"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button>
@@ -1142,12 +1148,13 @@
       <summary class="setting-section-title"><svg class="setting-section-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg><span class="setting-section-label">Recommendations</span></summary>
       <div class="setting-section-body">
         <span class="save-status" id="recommendationsSaveStatus"></span>
+        <p class="setting-help setting-admin-note" style="display:none;">Set by the server admin</p>
         <div class="setting-group">
-          <label class="setting-label">Recommendation Source</label>
+          <label class="setting-label" for="settingRecommendation">Recommendation Source</label>
           <select class="setting-select" id="settingRecommendation">
-            <option value="combined">Combined (Deezer + Last.fm)</option>
-            <option value="deezer">Deezer (artist radio — fast)</option>
-            <option value="lastfm">Last.fm (track similarity — precise)</option>
+            <option value="combined">Combined (all sources)</option>
+            <option value="deezer">Artist radio — fast</option>
+            <option value="lastfm">Similar tracks — precise</option>
           </select>
         </div>
       </div>
@@ -1157,8 +1164,9 @@
       <summary class="setting-section-title"><svg class="setting-section-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 16.1A5 5 0 015.9 20M2 12.05A9 9 0 019.95 20M2 8V6a2 2 0 012-2h16a2 2 0 012 2v12a2 2 0 01-2 2h-6"/><line x1="2" y1="20" x2="2.01" y2="20"/></svg><span class="setting-section-label">Casting</span></summary>
       <div class="setting-section-body">
         <span class="save-status" id="castingSaveStatus"></span>
+        <p class="setting-help setting-admin-note" style="display:none;">Set by the server admin</p>
         <div class="setting-group">
-          <label class="setting-label">DLNA Renderer</label>
+          <label class="setting-label" for="settingDlnaDevice">DLNA Renderer</label>
           <div style="display:flex;gap:8px;align-items:center;">
             <select class="setting-select" id="settingDlnaDevice" style="flex:1;">
               <option value="">Disabled</option>
@@ -1168,14 +1176,13 @@
           <div id="dlnaScanStatus" class="setting-help"></div>
         </div>
         <div class="setting-group">
-          <label class="setting-label">Manual Renderer URL (if auto-scan fails)</label>
+          <label class="setting-label" for="settingDlnaUrl">Manual Renderer URL (if auto-scan fails)</label>
           <input class="setting-input" id="settingDlnaUrl" type="text" placeholder="http://192.168.1.95:8888/upnp_descriptor_0">
           <p class="setting-help">Global server-side renderer, shared by all devices. For a single-device override, use the per-device DLNA Renderer URL under This Device.</p>
         </div>
       </div>
     </details>
     </div><!-- /settings-group: Library & Downloads -->
-  </div>
 
   <div class="settings-group">
   <div class="settings-group-label">Account &amp; App</div>
@@ -1199,29 +1206,29 @@
     <summary class="setting-section-title"><svg class="setting-section-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M8 14.5c2.5-1 5.5-1 8 .5M7.5 11c3-1.2 6.5-1 9.5 1M7 8c3.5-1.2 8-.8 11 1.5"/></svg><span class="setting-section-label">Spotify</span></summary>
     <div class="setting-section-body">
       <div id="spotifyStatus" style="font-size:13px;margin-bottom:12px;"></div>
-      <div style="margin-bottom:16px;">
+      <div style="margin-bottom:16px;display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
         <button class="btn-save" id="spotifyOAuth" style="background:var(--accent);color:#000;font-weight:600;padding:10px 24px;font-size:14px;">
           &#9835; Authorize with Spotify
         </button>
-        <button class="btn-save" id="spotifyDisconnect" style="background:var(--border);display:none;margin-left:8px;">Disconnect</button>
+        <button class="btn-save" id="spotifyDisconnect" style="background:var(--border);color:var(--text);padding:10px 24px;display:none;">Disconnect</button>
         <span class="save-status" id="spotifyOAuthStatus"></span>
       </div>
       <details style="margin-bottom:8px;">
         <summary style="font-size:12px;color:var(--text-muted);cursor:pointer;">Advanced: Manual credentials</summary>
         <div id="spotifyConnectForm" style="margin-top:8px;">
         <div class="setting-group">
-          <label class="setting-label">Client ID</label>
+          <label class="setting-label" for="spotifyClientId">Client ID</label>
           <input class="setting-input" id="spotifyClientId" type="text" placeholder="Enter Spotify Client ID...">
         </div>
         <div class="setting-group">
-          <label class="setting-label">Client Secret</label>
+          <label class="setting-label" for="spotifyClientSecret">Client Secret</label>
           <div class="input-reveal-wrap">
             <input class="setting-input" id="spotifyClientSecret" type="password" placeholder="Enter Client Secret...">
             <button type="button" class="btn-reveal" data-reveal="spotifyClientSecret" title="Show/hide" aria-label="Show client secret"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button>
           </div>
         </div>
         <div class="setting-group">
-          <label class="setting-label">Refresh Token</label>
+          <label class="setting-label" for="spotifyRefreshToken">Refresh Token</label>
           <div class="input-reveal-wrap">
             <input class="setting-input" id="spotifyRefreshToken" type="password" placeholder="Enter Refresh Token...">
             <button type="button" class="btn-reveal" data-reveal="spotifyRefreshToken" title="Show/hide" aria-label="Show refresh token"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button>
@@ -1237,7 +1244,7 @@
         <label class="setting-toggle">
           <input type="checkbox" id="settingHideSpotify">
           <span class="switch"></span>
-          <span>Hide "My Spotify" from navigation</span>
+          <span>Hide the Spotify tab in Library</span>
         </label>
       </div>
     </div>
@@ -1251,8 +1258,8 @@
         The app connects to the server — no updates needed when the backend changes.
       </p>
       <div style="display:flex;gap:8px;flex-wrap:wrap;" id="appDownloadButtons"></div>
-      <p class="setting-hint" id="appIpcStatus" style="display:none;margin-top:8px;"></p>
-      <p class="setting-hint" id="macQuarantineHint" style="display:none;margin-top:8px;">
+      <p class="setting-help" id="appIpcStatus" style="display:none;margin-top:8px;"></p>
+      <p class="setting-help" id="macQuarantineHint" style="display:none;margin-top:8px;">
         Installing from inside the app replaces the bundle and clears macOS
         quarantine for you. A copy downloaded through a browser instead opens as
         <em>"MusicSeeker is damaged"</em> — clear it once with
@@ -1270,12 +1277,12 @@
           </button>
         </div>
       </div>
-      <div style="display:flex;gap:8px;margin-top:12px;">
-        <button class="btn-save" id="refreshCacheBtn" style="flex:1;background:var(--bg-elevated);color:var(--text);border:1px solid var(--border);">
-          Refresh
+      <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;">
+        <button class="btn-save" id="refreshCacheBtn" style="flex:1 1 auto;padding:12px 16px;background:var(--bg-elevated);color:var(--text);border:1px solid var(--border);">
+          Reload app
         </button>
-        <button class="btn-save" id="clearCacheBtn" style="flex:1;background:none;color:var(--red);border:1px solid var(--red);">
-          Clear All &amp; Logout
+        <button class="btn-save" id="clearCacheBtn" style="flex:1 1 auto;padding:12px 16px;background:none;color:var(--red);border:1px solid var(--red);">
+          Reset device &amp; log out
         </button>
       </div>
       <p id="appCurrentVersion" style="font-size:11px;color:var(--text-muted);margin-top:8px;">
@@ -1292,8 +1299,8 @@
     <div class="setting-section-body">
       <div id="usersList"></div>
       <div class="add-user-form">
-        <input id="newUsername" type="text" placeholder="Username">
-        <input id="newPassword" type="password" placeholder="Password">
+        <input id="newUsername" type="text" placeholder="Username" aria-label="New user name">
+        <input id="newPassword" type="password" placeholder="Password" aria-label="New user password">
         <label style="display:flex; align-items:center; gap:4px; font-size:12px; color:var(--text-muted);"><input type="checkbox" id="newIsAdmin" style="accent-color:var(--accent);"> Admin</label>
         <details class="perm-section">
           <summary class="perm-section-title">Formats</summary>
@@ -1329,16 +1336,17 @@
     </div>
   </details>
   </div><!-- /settings-group: Admin -->
+  </div><!-- /settings-form -->
 </main>
 
 </div><!-- /appContainer -->
 
 <!-- ── Download Modal ── -->
-<div class="modal-overlay" id="downloadModal">
+<div class="modal-overlay" id="downloadModal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
   <div class="modal" style="position:relative;">
-    <button class="btn-close" id="modalClose">&times;</button>
+    <button class="btn-close" id="modalClose" aria-label="Close">&times;</button>
     <div class="modal-header">
-      <img class="modal-img" id="modalImg">
+      <img class="modal-img" id="modalImg" alt="">
       <div class="modal-info">
         <div class="modal-title" id="modalTitle"></div>
         <div class="modal-artist" id="modalArtist"></div>
@@ -1353,7 +1361,7 @@
 
     <!-- Secondary quick actions: queue + tangential controls -->
     <div class="modal-quick-row">
-      <button class="modal-btn-outline" id="modalAddQueue" style="flex:1;">+ Add to Queue</button>
+      <button class="modal-btn-outline" id="modalAddQueue">+ Add to Queue</button>
       <button class="modal-chip" id="modalRadio" title="Start a radio based on this">&#x1f4fb; Radio</button>
       <button class="modal-chip" id="modalFavToggle" title="Follow this artist">&#x2661; Follow</button>
     </div>
@@ -1381,7 +1389,7 @@
       <button class="modal-btn-outline modal-btn-download-cta" id="modalDownload">Download</button>
     </div>
 
-    <button class="btn-download" id="modalDeleteTrack" style="display:none;background:var(--red);color:#fff;width:100%;margin-top:16px;">Delete from Library</button>
+    <button class="modal-btn-outline modal-btn-danger" id="modalDeleteTrack" style="display:none;">Delete from Library</button>
     <label id="modalAutoDownload" class="modal-auto-dl" style="display:none;">
       <input type="checkbox" id="modalAutoDownloadCb">
       <span>Auto-download new releases</span>
@@ -1752,7 +1760,7 @@
   </div>
   <!-- Filled by downloads.js refreshJobs (empty state included) so the wording
        and the "Find something to download" route live in exactly one place. -->
-  <div class="jobs-list" id="jobsList"></div>
+  <div class="jobs-list" id="jobsList" tabindex="-1"></div>
 </div>
 
 <script type="module" src="/static/js/app.js?v=__CACHE_BUST__"></script>
@@ -1829,8 +1837,7 @@ function _renderAppDownloads() {
     btn.textContent = spec.label;
     // Only the first entry is "yours" — and only when the platform is known, so
     // a Windows visitor sees four neutral options rather than a wrong default.
-    if (i === 0 && here) btn.style.fontWeight = '700';
-    else btn.style.opacity = '0.75';
+    if (i !== 0 || !here) btn.classList.add('btn-save-outline');
     btn.addEventListener('click', function() { _getApp(key, spec, btn); });
     host.appendChild(btn);
   });
@@ -1938,10 +1945,11 @@ try { _renderAppDownloads(); } catch (e) {}
 try {
   (function() {
     var el = document.getElementById('appIpcStatus');
-    if (!el) return;
+    // A plain browser has no bridge to report on; the Android app may lack it.
+    if (!el || !(window.__TAURI__ || window.AndroidBridge)) return;
     el.style.display = '';
     if (!(window.__TAURI__ && window.__TAURI__.core)) {
-      el.textContent = 'App bridge: not present (running in a browser, or withGlobalTauri is off).';
+      el.textContent = 'App bridge: not present (withGlobalTauri is off).';
       return;
     }
     el.textContent = 'App bridge: checking…';

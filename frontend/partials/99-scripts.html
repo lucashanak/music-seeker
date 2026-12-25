@@ -72,8 +72,7 @@ function _renderAppDownloads() {
     btn.textContent = spec.label;
     // Only the first entry is "yours" — and only when the platform is known, so
     // a Windows visitor sees four neutral options rather than a wrong default.
-    if (i === 0 && here) btn.style.fontWeight = '700';
-    else btn.style.opacity = '0.75';
+    if (i !== 0 || !here) btn.classList.add('btn-save-outline');
     btn.addEventListener('click', function() { _getApp(key, spec, btn); });
     host.appendChild(btn);
   });
@@ -181,10 +180,11 @@ try { _renderAppDownloads(); } catch (e) {}
 try {
   (function() {
     var el = document.getElementById('appIpcStatus');
-    if (!el) return;
+    // A plain browser has no bridge to report on; the Android app may lack it.
+    if (!el || !(window.__TAURI__ || window.AndroidBridge)) return;
     el.style.display = '';
     if (!(window.__TAURI__ && window.__TAURI__.core)) {
-      el.textContent = 'App bridge: not present (running in a browser, or withGlobalTauri is off).';
+      el.textContent = 'App bridge: not present (withGlobalTauri is off).';
       return;
     }
     el.textContent = 'App bridge: checking…';

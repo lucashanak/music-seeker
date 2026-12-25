@@ -28,22 +28,40 @@ async function _onFabClick() {
   _busy = true;
   const fab = $('#feedbackFab');
   // The FAB stays visible (snapdom's `exclude` option keeps it out of the shot)
-  // and gets a busy state so a slow capture doesn't look like a dead button.
-  if (fab) { fab.disabled = true; fab.classList.add('fb-busy'); }
+  // and says it is working, so a slow capture doesn't look like a dead button. Not a
+  // toast: toasts are part of the shot, and it would replace the one being reported.
+  // Not `disabled` either — that drops keyboard focus, which returns here afterwards.
+  if (fab) { fab.setAttribute('aria-busy', 'true'); fab.classList.add('fb-busy'); }
   let thumb = '';
   let captureFailed = false;
   try {
-    thumb = await _captureScreenshot();
+    await new Promise(r => setTimeout(r, 50));   // let the busy state paint: the capture blocks
+    thumb = await _captureWithin(CAPTURE_TIMEOUT_MS);
   } catch (e) {
     console.warn('Feedback screenshot capture failed:', e);
     captureFailed = true;
     thumb = '';
   } finally {
-    if (fab) { fab.disabled = false; fab.classList.remove('fb-busy'); }
+    if (fab) { fab.removeAttribute('aria-busy'); fab.classList.remove('fb-busy'); }
     _busy = false;
   }
   _lastScreenshot = thumb;
   _openModal({ captureFailed });
+}
+
+// The report must open even when the capture hangs or crawls; it then goes without a
+// picture. A capture given up on keeps running (it cannot be cancelled), and until it has
+// ended no other may start: the first one's cleanup would reveal the secrets
+// (_hideRevealedSecrets) in the middle of the second one's shot.
+const CAPTURE_TIMEOUT_MS = 4000;
+let _capturing = null;
+function _captureWithin(ms) {
+  if (_capturing) return Promise.reject(new Error('previous capture still running'));
+  _capturing = _captureScreenshot().finally(() => { _capturing = null; });
+  _capturing.catch(() => {});   // a failure after the timeout has nobody left to tell
+  let timer;
+  const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('capture timed out')), ms); });
+  return Promise.race([_capturing, late]).finally(() => clearTimeout(timer));
 }
 
 // Any input currently revealed (type=text) via a .btn-reveal control (Navidrome
@@ -166,12 +184,12 @@ function _openModal({ captureFailed = false } = {}) {
       <button type="button" class="fb-kind-btn fb-kind-bug" data-kind="bug" style="flex:1;padding:9px;border:1px solid var(--border);border-radius:10px;cursor:pointer;font-size:13px;font-weight:600;background:var(--accent);color:#000;">&#128030; Bug</button>
       <button type="button" class="fb-kind-btn fb-kind-feature" data-kind="feature" style="flex:1;padding:9px;border:1px solid var(--border);border-radius:10px;cursor:pointer;font-size:13px;font-weight:600;background:none;color:var(--text-muted);">&#10024; Feature</button>
     </div>
-    <input type="text" class="fb-title" placeholder="Short summary" maxlength="120" style="padding:11px 12px;border:1px solid var(--border);background:var(--bg-elevated);color:var(--text);border-radius:10px;font-size:14px;outline:none;font-family:inherit;">
-    <textarea class="fb-desc" rows="4" placeholder="What happened? What did you expect?" maxlength="5000" style="margin-top:10px;padding:11px 12px;border:1px solid var(--border);background:var(--bg-elevated);color:var(--text);border-radius:10px;font-size:14px;outline:none;resize:vertical;font-family:inherit;"></textarea>
+    <input type="text" class="fb-title" placeholder="Short summary" aria-label="Short summary" maxlength="120" style="padding:11px 12px;border:1px solid var(--border);background:var(--bg-elevated);color:var(--text);border-radius:10px;font-size:14px;font-family:inherit;">
+    <textarea class="fb-desc" aria-label="Description" rows="4" placeholder="What happened? What did you expect?" maxlength="5000" style="margin-top:10px;padding:11px 12px;border:1px solid var(--border);background:var(--bg-elevated);color:var(--text);border-radius:10px;font-size:14px;resize:vertical;font-family:inherit;"></textarea>
     <div class="fb-desc-counter" style="font-size:11px;color:var(--text-muted);text-align:right;margin-top:2px;">0 / 5000</div>
     ${hasThumb ? `
     <div style="margin-top:10px;display:flex;align-items:center;gap:10px;">
-      <img class="fb-thumb" src="${_lastScreenshot}" style="max-height:120px;border-radius:8px;object-fit:contain;border:1px solid var(--border);">
+      <img class="fb-thumb" src="${_lastScreenshot}" style="width:96px;height:120px;border-radius:8px;object-fit:cover;object-position:top;border:1px solid var(--border);">
       <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text-muted);cursor:pointer;">
         <input type="checkbox" class="fb-attach" checked style="accent-color:var(--accent);"> Attach screenshot
       </label>
@@ -199,6 +217,10 @@ function _openModal({ captureFailed = false } = {}) {
   // what actually prevents the 422, this is just visibility.
   const updateCounter = () => { counterEl.textContent = `${descEl.value.length} / 5000`; };
   descEl.addEventListener('input', updateCounter);
+  titleEl.addEventListener('input', () => {
+    titleEl.style.borderColor = 'var(--border)';
+    titleEl.removeAttribute('aria-invalid');
+  });
   updateCounter();
 
   const setKind = (k) => {
@@ -232,7 +254,13 @@ function _openModal({ captureFailed = false } = {}) {
   async function submit() {
     if (submitting) return; // Enter key (repeat) bypasses submitBtn.disabled — guard here too
     const title = titleEl.value.trim();
-    if (!title) { autoFocus(titleEl); return; } // required — keep the modal open
+    if (!title) { // required — keep the modal open
+      titleEl.style.borderColor = 'var(--red)';
+      titleEl.placeholder = 'Add a short summary';
+      titleEl.setAttribute('aria-invalid', 'true');
+      titleEl.focus();
+      return;
+    }
     submitting = true;
     const screenshot = (hasThumb && attachEl && attachEl.checked) ? _lastScreenshot : '';
     submitBtn.disabled = true;
@@ -270,7 +298,10 @@ function _openModal({ captureFailed = false } = {}) {
 
   submitBtn.addEventListener('click', submit);
   modal.querySelector('.fb-cancel').addEventListener('click', () => done());
-  overlay.addEventListener('click', (e) => { if (e.target === overlay) done(); });
+  overlay.addEventListener('click', (e) => {
+    // A tap beside the card must not throw a written report away; Cancel does that.
+    if (e.target === overlay && !titleEl.value.trim() && !descEl.value.trim()) done();
+  });
   setTimeout(() => autoFocus(titleEl), 30);
 }
 

@@ -36,6 +36,12 @@
 .login-box .btn-login:hover { opacity: .9; transform: translateY(-1px); box-shadow: var(--shadow-glow); }
 .login-box .btn-login:active { transform: translateY(0); }
 .login-box .btn-login:disabled { opacity: .4; transform: none; }
+#loginDown strong { color: var(--text); font-size: 15px; }
+.login-link {
+  background: none; border: 0; margin-top: 12px; padding: 10px 14px; cursor: pointer;
+  color: var(--text-muted); font-size: 13px; text-decoration: underline;
+}
+.login-link:hover { color: var(--text); }
 .login-error { color: var(--red); font-size: 13px; margin-top: 14px; }
 
 /* Which instance answered, and how long a sign-in lasts. The published apps all

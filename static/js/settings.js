@@ -65,7 +65,8 @@ export async function loadSettings() {
       $('#spotifyOAuth').textContent = '\u266B Reconnect Spotify';
     } else if (hasGlobal) {
       statusEl.innerHTML = '<span style="color:var(--accent);">&#x2713; Connected</span> — Using shared Spotify account.';
-      $('#spotifyDisconnect').style.display = '';
+      // DELETE /api/user/spotify clears the user's own credentials only: nothing to disconnect.
+      $('#spotifyDisconnect').style.display = 'none';
       $('#spotifyOAuth').textContent = '\u266B Reconnect Spotify';
     } else {
       statusEl.innerHTML = 'Not connected. Click "Authorize with Spotify" to link your account.';
@@ -374,10 +375,22 @@ const _prefStatusTimers = {};
 function _prefSavedStatus(statusId, text = 'saved ✓', isErr = false) {
   const el = $('#' + statusId);
   if (!el) return;
+  // Library and Download Sources use the pill beside their Save button, hidden while empty.
+  const pill = el.classList.contains('conn-status');
+  if (pill) {
+    el.style.display = '';
+    el.className = 'conn-status ' + (isErr ? 'err' : 'ok');
+  } else {
+    el.style.color = isErr ? 'var(--red)' : 'var(--accent)';
+  }
   el.textContent = text;
-  el.style.color = isErr ? 'var(--red)' : 'var(--accent)';
   clearTimeout(_prefStatusTimers[statusId]);
-  _prefStatusTimers[statusId] = setTimeout(() => { el.textContent = ''; }, 1500);
+  _prefStatusTimers[statusId] = setTimeout(() => {
+    el.textContent = '';
+    if (pill) el.style.display = 'none';
+  }, 1500);
+  // The status sits at the top of its section, usually scrolled away from the field.
+  if (isErr) showToast('Setting not saved', true);
 }
 
 // Build the global-settings payload from the current form (NO credentials —
@@ -453,6 +466,7 @@ async function _saveTestCredentials(btnId, statusId, fields) {
     return;
   }
   if (btn) btn.disabled = true;
+  clearTimeout(_prefStatusTimers[statusId]);
   if (status) { status.style.display = ''; status.textContent = 'Saving…'; status.className = 'conn-status'; }
   const payload = _buildGlobalSettingsPayload();
   // Conditional-non-empty: only include secrets when the user typed something,
@@ -692,7 +706,7 @@ export async function editPerms(username) {
     <details class="perm-section" open>
       <summary class="perm-section-title">Disk Quota</summary>
       <div class="perm-section-body" style="flex-direction:row;align-items:center;gap:8px;">
-        <input type="number" id="ep_quota" value="${quotaGb}" min="0" step="1" style="width:80px;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:6px 10px;color:var(--text);font-size:14px;">
+        <input type="number" id="ep_quota" aria-label="Disk quota in GB" value="${quotaGb}" min="0" step="1" style="width:80px;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:6px 10px;color:var(--text);font-size:14px;">
         <span style="color:var(--text-muted);font-size:13px;">GB (0 = unlimited)</span>
       </div>
     </details>
@@ -1011,7 +1025,10 @@ export function init() {
         playlistsBtn.style.display = '';
         if (playlistsBnavBtn) playlistsBnavBtn.style.display = '';
       }
-    } catch {}
+    } catch {
+      $('#settingHideSpotify').checked = !hide;
+      showToast('Setting not saved', true);
+    }
   });
 
   // Device settings — output mode toggles the DLNA row and auto-saves.
@@ -1068,7 +1085,7 @@ export function init() {
     });
   });
 
-  // Refresh (cache only, keep login) — preserve app_version param
+  // Reload app (cache only, keep login) — preserve app_version param
   $('#refreshCacheBtn').addEventListener('click', async () => {
     try {
       const keys = await caches.keys();
@@ -1079,8 +1096,12 @@ export function init() {
     window.location.href = window.location.origin + '/?' + params;
   });
 
-  // Clear All & Logout — preserve app installed version
+  // Reset device & log out — preserve app installed version
   $('#clearCacheBtn').addEventListener('click', async () => {
+    const ok = await showConfirmModal('Reset this device?',
+      'Signs you out and erases playback and DJ settings stored on this device. Your library and playlists are not affected.',
+      { okLabel: 'Reset', danger: true });
+    if (!ok) return;
     const appVer = localStorage.getItem('app_installed_version');
     const deviceId = localStorage.getItem('ms_device_id');
     try {
