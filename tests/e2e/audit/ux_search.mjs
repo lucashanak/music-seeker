@@ -81,8 +81,8 @@ async function run(vp) {
     await page.evaluate(async () => {
       const src = performance.getEntriesByType('resource').map((e) => e.name).find((n) => /\/static\/js\/utils\.js/.test(n));
       const q = new URL(src).search;
-      const [store, spotify] = await Promise.all(['store', 'spotify'].map((n) => import(`/static/js/${n}.js${q}`)));
-      window.__t = { store: store.store, spotify };
+      const [store, spotify, menu] = await Promise.all(['store', 'spotify', 'contextmenu'].map((n) => import(`/static/js/${n}.js${q}`)));
+      window.__t = { store: store.store, spotify, menu };
       try { localStorage.removeItem('ms_search_claude_test'); } catch {}
     });
     await goPage(page, 'search').catch(() => {});
@@ -158,7 +158,8 @@ async function run(vp) {
       y = await page.evaluate(() => scrollY);
       check('Back returns to the results where they were', (await visible('#searchResults')) && y > 450, `scrollY ${y}`);
 
-      await type('artist'); await page.waitForSelector('#searchResults .artist-card.in-library'); await wait(1000);   // the heart slides aside
+      await type('artist'); await page.waitForSelector('#searchResults .artist-card.in-library'); await wait(300);
+      await page.evaluate(() => Promise.all(document.getAnimations().filter((x) => x instanceof CSSTransition).map((x) => x.finished.catch(() => {}))));   // the heart slides aside
       const c = await page.evaluate(() => {
         const card = document.querySelector('#searchResults .artist-card');
         const r = ['.kebab-btn', '.card-fav-btn', '.in-library-badge'].map((q) => card.querySelector(q).getBoundingClientRect());
@@ -199,6 +200,42 @@ async function run(vp) {
       await page.fill('#searchInput', 'uxa'); await wait(900);
       const l = await page.evaluate(() => history.state);
       check('typing over an album leaves both layers', (await visible('#searchResults')) && !(await visible('#artistDetail')) && !(await visible('#albumDetail')) && !(l && l.layer), JSON.stringify(l));
+
+      // An artist over an album over an artist (the artist's name in the player).
+      await type('artist'); await page.waitForSelector('#searchResults .artist-card');
+      await page.evaluate(() => document.querySelector('#searchResults .artist-card').click()); await page.waitForSelector('#artistAlbums .card');
+      await openAlbum();
+      await page.evaluate(() => window.__t.spotify.loadArtistDetail('ar2', 'search', { name: 'Second' })); await wait(300);
+      const seen = async () => `${(await page.evaluate(() => ['searchResults', 'artistDetail', 'albumDetail'].filter((i) => document.getElementById(i).offsetParent !== null))).join('+')}:${(await visible('#artistDetail')) ? await text('#artistDetailName') : ''}`;
+      const trail = [await seen()];
+      for (let i = 0; i < 3; i++) { await page.goBack(); await wait(500); trail.push(await seen()); }
+      check('Back goes artist, album, first artist, results', trail.join(' ') === 'artistDetail:Second albumDetail: artistDetail:UX Artist searchResults:', trail.join(' > '));
+      await page.evaluate(() => document.querySelector('#searchResults .artist-card').click()); await page.waitForSelector('#artistAlbums .card');
+      await openAlbum();
+      await page.evaluate(() => window.__t.spotify.loadArtistDetail('ar2', 'search', { name: 'Second' })); await wait(300);
+      await type('album'); await wait(900);
+      const l3 = await page.evaluate(() => history.state);
+      check('another type tab over three details leaves them all', (await seen()) === 'searchResults:' && !(l3 && l3.layer), `${await seen()} ${JSON.stringify(l3)}`);
+
+      // The entry of the results brings its old scroll position back after the close.
+      const overScrolled = async () => {
+        await page.waitForSelector('#searchResults .card'); await wait(300);
+        await page.evaluate(() => window.scrollTo(0, 600)); await wait(200);
+        await page.evaluate(() => document.querySelectorAll('#searchResults .card')[9].click());
+        await page.waitForSelector('#albumTracks .song-row'); await wait(200);
+      };
+      await overScrolled();
+      await page.fill('#searchInput', 'uxab'); await wait(1000);
+      y = await page.evaluate(() => scrollY);
+      check('a query typed over a detail shows its results from the top', y === 0 && await visible('#searchResults'), `scrollY ${y}`);
+      await overScrolled();
+      await type('playlist'); await wait(1000);
+      y = await page.evaluate(() => scrollY);
+      check('… and so does another type tab', y === 0 && await visible('#searchResults'), `scrollY ${y}`);
+      await type('album'); await overScrolled();
+      await page.evaluate(() => window.__t.menu.searchForType('artist', 'uxa')); await wait(1000);
+      y = await page.evaluate(() => scrollY);
+      check('"Show artist" over a detail shows its results', y === 0 && await visible('#searchResults') && !(await visible('#albumDetail')), `scrollY ${y}`);
 
       st.fail = 'album';
       await type('album'); await page.waitForSelector('#searchResults .card');
@@ -324,6 +361,33 @@ async function run(vp) {
       } else check('Play plays it', false, 'no Play button');
       await page.fill('#searchInput', 'other'); await wait(100);
       check('typing something else puts the panel away', box.shown && !(await visible('#recognizeResult')));
+
+      await type('album'); await page.waitForSelector('#searchResults .card'); await wait(300);
+      await page.evaluate(() => window.scrollTo(0, 600)); await wait(200);
+      await page.evaluate(() => document.querySelectorAll('#searchResults .card')[9].click());
+      await page.waitForSelector('#albumTracks .song-row'); await wait(200);
+      await listen(); await wait(700);
+      const top = () => page.evaluate(() => { const e = document.querySelector('#recognizeResult'); return { shown: e.offsetParent !== null, top: Math.round(e.getBoundingClientRect().top), y: scrollY }; });
+      let t = await top();
+      check('a song identified over an album from scrolled results is in view', t.shown && t.y === 0 && t.top > 0, JSON.stringify(t));
+      await shot('identified-over-album');
+      await page.evaluate(() => document.querySelector('#searchResults .card').click()); await page.waitForSelector('#albumTracks .song-row'); await wait(200);
+      check('the panel does not stay over a detail', (await visible('#albumDetail')) && !(await visible('#recognizeResult')));
+      await shot('album-after-identified');
+      await page.goBack(); await wait(500);
+      await listen(); await wait(500);
+      t = await top();
+      await page.evaluate(() => window.__t.menu.searchForType('artist', 'Somebody Else')); await wait(800);
+      check('nor over a search from a menu', t.shown && !(await visible('#recognizeResult')));
+
+      await page.evaluate(() => document.querySelector('#micBtn').click()); await wait(1200);
+      await goPage(page, 'discover'); await wait(500);
+      await page.evaluate(() => { document.querySelector('#pageDiscover').style.minHeight = '4000px'; window.scrollTo(0, 900); }); await wait(200);
+      await page.evaluate(() => document.querySelector('#micBtn').click()); await wait(1500);
+      const d = await page.evaluate(() => ({ y: scrollY, page: window.__t.store.currentPage, found: document.querySelector('#recognizeResult').style.display }));
+      check('a song identified after leaving Search does not scroll the page', d.y > 800 && d.page === 'discover' && d.found === 'block', JSON.stringify(d));
+      await page.evaluate(() => { document.querySelector('#pageDiscover').style.minHeight = ''; });
+      await goPage(page, 'search'); await wait(300);
     });
 
     await step('party', async () => {

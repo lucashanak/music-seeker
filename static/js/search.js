@@ -1,7 +1,7 @@
 // search.js — doSearch, renderResults, checkLibrary, renderCards, infinite scroll, card helpers
 
 import { store } from './store.js';
-import { $, $$, esc, escAttr, formatDuration, autoFocus, historyBack, isFinePointer, keyActivate, showToast } from './utils.js';
+import { $, $$, esc, escAttr, formatDuration, autoFocus, historyBack, isFinePointer, keyActivate, scrollTopAfterBack, showToast } from './utils.js';
 import { apiJson } from './api.js';
 import { openModal } from './downloads.js';
 // The cycle with spotify.js is deliberate and already load-bearing (it imports
@@ -1396,7 +1396,7 @@ export function closeOpenDetail() {
   ];
   for (const [sel, close] of layers) {
     const el = $(sel);
-    if (el && el.offsetParent !== null) { close(false, true); return; }
+    if (el && el.offsetParent !== null) { close(false, true); scrollTopAfterBack(); return; }
   }
 }
 

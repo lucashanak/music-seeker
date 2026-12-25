@@ -1,7 +1,7 @@
 // recognize.js — Microphone recording, Shazam identification
 
 import { store } from './store.js';
-import { $, setArt} from './utils.js';
+import { $, scrollTopAfterBack, setArt } from './utils.js';
 import { apiFetch } from './api.js';
 import { openModal } from './downloads.js';
 import { closeOpenDetail, doSearch } from './search.js';
@@ -134,7 +134,7 @@ export function showRecognizeResult(data) {
   $('#searchClear').style.display = 'block';
   clearTimeout(store.searchTimeout);
   doSearch();
-  window.scrollTo(0, 0);
+  if (store.currentPage === 'search') scrollTopAfterBack();   // not a page the user has moved on to
 }
 
 // ── Init ──

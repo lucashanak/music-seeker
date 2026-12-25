@@ -4,7 +4,7 @@ import { store } from './store.js';
 import { $, $$, esc, showToast, historyBack, setArt} from './utils.js';
 import { apiJson } from './api.js';
 import { openModal } from './downloads.js';
-import { renderResults, renderSongRows, renderSongList, checkLibrary, countLabel, showErrorWithRetry } from './search.js';
+import { renderResults, renderSongRows, renderSongList, checkLibrary, countLabel, hideRecognizeResult, showErrorWithRetry } from './search.js';
 import { switchPage } from './router.js';
 import { attachContextMenu, wasLongPress, makeKebabButton, addTracksToNavidromePlaylist } from './contextmenu.js';
 import { getPlayerModule } from './player_active.js';
@@ -371,17 +371,53 @@ export function closePlaylistDetail(fromPopstate) {
   if (!fromPopstate) historyBack();
 }
 
-// ── Show (Podcast) Detail ──
-export async function loadShowDetail(id, url, fromPage, feedUrl) {
-  store.showDetailSource = fromPage || null;
-  store.currentShowSpotifyId = id;
-  store.currentShowFeedUrl = feedUrl || '';
+// ── Details of the search page (show, artist, album) ──
+// One can be opened over another (artist → album → another artist from the player). The
+// covered ones wait here with their history entries, and Back returns to them one by one.
+// `paint` fills the page; `stale` marks one whose elements have since shown something else.
+let _detail = null;   // { layer, source, paint, stale }
+const _covered = [];
+
+function _openDetail(layer, source, paint) {
+  if (_detail && $(`#${_detail.layer}`).offsetParent !== null) _covered.push(_detail);
+  else _covered.length = 0;
+  _covered.forEach(d => { if (d.layer === layer) d.stale = true; });
+  if (_covered.length) $(`#${_detail.layer}`).style.display = 'none';
+  _detail = { layer, source: source || null, paint, stale: false };
   $('#searchResults').style.display = 'none';
   $('#searchLoadMore').style.display = 'none';
-  $('#showDetail').style.display = '';
-  history.pushState({ layer: 'showDetail' }, '');
+  hideRecognizeResult();   // it belongs to the results
+  $(`#${layer}`).style.display = '';
+  history.pushState({ layer }, '');
+  // After pushState, so the entry left behind keeps its own scroll position for Back.
   window.scrollTo(0, 0);
-  return _loadEpisodes(id);
+  return paint();
+}
+
+// `toResults` (typing, another type tab): the user asked for the results, not for the page
+// the detail was opened from.
+function _closeDetail(layer, fromPopstate, toResults) {
+  const source = _detail && _detail.source;
+  $(`#${layer}`).style.display = 'none';
+  _detail = (!toResults && _covered.pop()) || null;
+  if (_detail) {
+    $(`#${_detail.layer}`).style.display = '';
+    if (_detail.stale) { _detail.stale = false; _detail.paint(); }
+  } else {
+    $('#searchResults').style.display = '';
+    if (source && !toResults) switchPage(source, true);
+    _covered.splice(0).forEach(() => historyBack());   // their entries go too
+  }
+  if (!fromPopstate) historyBack();
+}
+
+// ── Show (Podcast) Detail ──
+export async function loadShowDetail(id, url, fromPage, feedUrl) {
+  return _openDetail('showDetail', fromPage, () => {
+    store.currentShowSpotifyId = id;
+    store.currentShowFeedUrl = feedUrl || '';
+    return _loadEpisodes(id);
+  });
 }
 
 async function _loadEpisodes(id) {
@@ -414,15 +450,8 @@ async function _loadEpisodes(id) {
   }
 }
 
-// `toResults` (typing, another type tab): the user asked for the results, not for the page
-// the detail was opened from.
 export function closeShowDetail(fromPopstate, toResults) {
-  $('#showDetail').style.display = 'none';
-  $('#searchResults').style.display = '';
-  const src = store.showDetailSource;
-  store.showDetailSource = null;
-  if (src && !toResults) switchPage(src, true);
-  if (!fromPopstate) historyBack();
+  _closeDetail('showDetail', fromPopstate, toResults);
 }
 
 // ── Artist Detail ──
@@ -509,17 +538,13 @@ function _dressRadioButton() {
 // written only when the caller actually supplied it.
 export async function loadArtistDetail(id, fromPage, opts) {
   const o = typeof opts === 'string' ? { provider: opts } : (opts || {});
+  return _openDetail('artistDetail', fromPage, () => _paintArtist(id, o));
+}
+
+function _paintArtist(id, o) {
   const provider = o.provider || '';
-  store.artistDetailSource = fromPage || null;
   store.currentArtistId = id;
   _artistDetailProvider = provider;
-  $('#searchResults').style.display = 'none';
-  $('#searchLoadMore').style.display = 'none';
-  $('#albumDetail').style.display = 'none';
-  $('#artistDetail').style.display = '';
-  history.pushState({ layer: 'artistDetail' }, '');
-  // After pushState, so the entry left behind keeps its own scroll position for Back.
-  window.scrollTo(0, 0);
   // Whatever the caller knows, before the network — and nothing it did not say.
   // The album count goes only with a repaint: a hero that already carries the
   // new name must not carry the previous artist's album total under it.
@@ -548,6 +573,7 @@ async function _loadArtistAlbums(id, o) {
   if (singlesHeader) singlesHeader.style.display = 'none';
   try {
     const data = await apiJson(`/api/artist/${id}/albums${_providerQs(o.provider)}`);
+    if (store.currentArtistId !== id) return;   // as in _loadArtistTop
     store.currentArtistAlbums = data.albums || [];
     if (!o.image && data.image) setArt($('#artistDetailImg'), data.image);
     $('#artistDetailName').textContent = o.name || data.name || '';
@@ -611,6 +637,7 @@ async function _loadArtistAlbums(id, o) {
     // Update follow button state
     updateFollowButton(id);
   } catch (e) {
+    if (store.currentArtistId !== id) return;
     albumsEl.style.display = '';
     showErrorWithRetry(albumsEl, `Failed to load albums: ${e.message}`, () => _loadArtistAlbums(id, o));
   }
@@ -696,12 +723,7 @@ function updateFollowButton(id) {
 }
 
 export function closeArtistDetail(fromPopstate, toResults) {
-  $('#artistDetail').style.display = 'none';
-  $('#searchResults').style.display = '';
-  const src = store.artistDetailSource;
-  store.artistDetailSource = null;
-  if (src && !toResults) switchPage(src, true);
-  if (!fromPopstate) historyBack();
+  _closeDetail('artistDetail', fromPopstate, toResults);
 }
 
 // ── Album Detail ──
@@ -726,22 +748,11 @@ function _albumMetaLine(album, tracks) {
   return line;
 }
 
-// The artist page this album was opened from is still there, hidden, with its history
-// entry: Back returns to it.
-let _albumOverArtist = false;
-
 export async function loadAlbumDetail(album, fromPage) {
-  _albumOverArtist = $('#artistDetail').offsetParent !== null;
-  store.albumDetailSource = fromPage || null;
-  store.currentAlbum = album;
-  // Hide all known siblings; back will restore via switchPage or popstate
-  $('#searchResults').style.display = 'none';
-  $('#searchLoadMore').style.display = 'none';
-  $('#artistDetail').style.display = 'none';
-  $('#albumDetail').style.display = '';
-  history.pushState({ layer: 'albumDetail' }, '');
-  window.scrollTo(0, 0);
-  return _loadAlbumTracks(album);
+  return _openDetail('albumDetail', fromPage, () => {
+    store.currentAlbum = album;
+    return _loadAlbumTracks(album);
+  });
 }
 
 async function _loadAlbumTracks(album) {
@@ -755,6 +766,7 @@ async function _loadAlbumTracks(album) {
     // album.provider comes from the search result (stamped by the backend) or is
     // inherited from the artist detail; omitted when unknown.
     const data = await apiJson(`/api/album/${album.id}/tracks${_providerQs(album.provider)}`);
+    if (store.currentAlbum !== album) return;   // another album is on screen by now
     const tracks = (data.tracks || []).map(t => ({
       ...t, type: 'track',
       album: album.name || t.album || '',
@@ -774,24 +786,13 @@ async function _loadAlbumTracks(album) {
     checkLibrary(sink.items, tracksEl, sink.cards);
     _mountTempoFilter(tracks, '#albumTracks');
   } catch (e) {
+    if (store.currentAlbum !== album) return;
     showErrorWithRetry(tracksEl, `Failed to load tracks: ${e.message}`, () => _loadAlbumTracks(album));
   }
 }
 
 export function closeAlbumDetail(fromPopstate, toResults) {
-  $('#albumDetail').style.display = 'none';
-  const src = store.albumDetailSource;
-  store.albumDetailSource = null;
-  const overArtist = _albumOverArtist;
-  _albumOverArtist = false;
-  if (overArtist && !toResults) {
-    $('#artistDetail').style.display = '';
-  } else {
-    $('#searchResults').style.display = '';
-    if (src && !toResults) switchPage(src, true);
-    if (overArtist) historyBack();   // the artist's entry goes with it
-  }
-  if (!fromPopstate) historyBack();
+  _closeDetail('albumDetail', fromPopstate, toResults);
 }
 
 // ── Init ──

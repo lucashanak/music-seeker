@@ -678,7 +678,11 @@ function _searchFor(searchType, q) {
   document.querySelectorAll('.type-btn').forEach(b => b.classList.toggle('active', b.dataset.type === searchType));
   // Navigate to search page
   import('./router.js').then(m => m.switchPage && m.switchPage('search'));
-  import('./search.js').then(m => m.doSearch && m.doSearch());
+  import('./search.js').then(m => {
+    m.closeOpenDetail();   // on Search already, switchPage leaves it over the results
+    m.hideRecognizeResult();
+    m.doSearch();
+  });
 }
 
 function _openArtist(item) {

@@ -150,6 +150,15 @@ export function historyBack() {
   history.back();
 }
 
+// Scroll to the top once the closes above are through: a traversal restores the scroll
+// position of the entry it lands on, after any scrollTo() made before it. The restore may
+// come before or after the popstate, hence the second one in the next frame.
+let _topWhenSettled = false;
+export function scrollTopAfterBack() {
+  window.scrollTo(0, 0);
+  _topWhenSettled = store._ignorePopstate;
+}
+
 // For the router's popstate handler: true when the event answers historyBack().
 export function ownPopstate() {
   if (!store._ignorePopstate) return false;
@@ -159,6 +168,10 @@ export function ownPopstate() {
     _backsWaiting = 0;
     store._ignorePopstate = true;
     history.go(-n);
+  } else if (_topWhenSettled) {
+    _topWhenSettled = false;
+    window.scrollTo(0, 0);
+    requestAnimationFrame(() => window.scrollTo(0, 0));
   }
   return true;
 }

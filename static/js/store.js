@@ -110,12 +110,10 @@ export const store = {
 
   // ── Show (Podcast) Detail ──
   currentShowEpisodes: [],
-  showDetailSource: null,
   currentShowSpotifyId: '',
   currentShowFeedUrl: '',
 
   // ── Artist Detail ──
-  artistDetailSource: null,
   currentArtistAlbums: [],
 
   // ── Browser Notifications ──
