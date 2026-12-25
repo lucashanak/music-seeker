@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import re
+import signal
 import tempfile
 import threading
 import time
@@ -449,6 +450,23 @@ YT_EXTRACT_TIMEOUT = 20     # a single candidate's audio URL
 YT_RESOLVE_DEADLINE = 45    # everything, end to end
 
 
+# Every extraction starts a deno next to yt-dlp, ~250 MB together. Without a cap, twenty
+# tracks nobody owns asked for at once filled the 3 GB limit and the container was
+# OOM-killed twice in two minutes (2026-12-25). The rest wait, YT_RESOLVE_DEADLINE at most.
+YT_EXTRACT_PARALLEL = 4
+_yt_extract_slots = asyncio.Semaphore(YT_EXTRACT_PARALLEL)
+
+
+def _kill_group(proc) -> None:
+    """Kill yt-dlp AND the deno it started: killing only the parent leaves deno running."""
+    if proc.returncode is not None:
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
 async def _ytdlp_url(target: str, timeout: float) -> str | None:
     """Direct audio URL for one video (or search expression), or None.
 
@@ -459,18 +477,28 @@ async def _ytdlp_url(target: str, timeout: float) -> str | None:
     non-zero exit status, so the exit code must NOT be the success test: what
     matters is whether a URL was printed.
     """
-    proc = await asyncio.create_subprocess_exec(
-        "yt-dlp", "-f", "bestaudio", "--print", "url", "-i",
-        "--no-playlist", target,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
     try:
-        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        await asyncio.wait_for(_yt_extract_slots.acquire(), timeout=YT_RESOLVE_DEADLINE)
     except asyncio.TimeoutError:
-        proc.kill()
-        await proc.wait()
         return None
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "yt-dlp", "-f", "bestaudio", "--print", "url", "-i",
+            "--no-playlist", target,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            start_new_session=True,
+        )
+        try:
+            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        except asyncio.TimeoutError:
+            _kill_group(proc)
+            await proc.wait()
+            return None
+        finally:
+            _kill_group(proc)      # a cancelled request must not leave it running
+    finally:
+        _yt_extract_slots.release()
     for line in (stdout or b"").decode(errors="replace").splitlines():
         url = line.strip()
         if url.startswith("http"):
