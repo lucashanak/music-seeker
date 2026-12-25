@@ -54,9 +54,6 @@ async function fakePlaylists(page) {
   // Two albums; the second one's BPM lookup is held back by st.lookupDelay.
   await page.route('**/api/album/**', (r) => { const id = /album\/(\w+)/.exec(r.request().url())[1]; return r.fulfill({ json: { tracks: other.map((t) => ({ ...t, id: id + t.id, name: `${id} ${t.name}` })) } }); });
   await page.route('**/api/bpm/lookup-by-name', async (r) => { const b = r.request().postDataJSON(); await sleep(st.lookupDelay || 0); return r.fulfill({ json: { tracks: b.tracks.map((t) => ({ ...t, bpm: 80, confidence: 0.9, energy: 0.5, feature_version: 5 })) } }).catch(() => {}); });
-  // While the server reports a Spotify outage the tab is hidden on purpose; pin "available" so the
-  // tab's own error state can be tested at any time.
-  await page.route('**/api/version', async (r) => { const res = await r.fetch(); const j = await res.json(); return r.fulfill({ json: { ...j, spotify_status: { available: true } } }); });
   await page.route('**/api/spotify/**', (r) => { st.spotify = (st.spotify || 0) + 1; return r.fulfill({ status: 500, json: { detail: 'x' } }); });
   await page.route('**/api/player/queue', (r) => (r.request().method() === 'PUT' ? r.fulfill({ json: { status: 'ok' } }) : r.continue()));
   return st;
@@ -322,6 +319,12 @@ async function run(vp) {
     check('another tab takes the playlist\'s history entry along', await vis('#pagePodcasts') && (await layer()) !== 'libraryDetail', String(await layer()));
 
     // ── Spotify does not answer ──
+    // While the server reports an outage the tab is hidden on purpose; pin "available" so the tab's
+    // own error state can be tested at any time.
+    await page.evaluate(async () => {
+      const src = performance.getEntriesByType('resource').map((e) => e.name).find((n) => /js\/store\.js/.test(n));
+      (await import(src)).store.spotifyStatus = { available: true };
+    });
     await page.evaluate(() => { document.querySelector('#libraryTabs [data-lib-tab="spotify"]').style.display = ''; document.querySelector('#libraryTabs [data-lib-tab="spotify"]').click(); }); await wait(1200);
     const sp = await page.evaluate(() => { const g = document.querySelector('#playlistsGrid'); const e = g.querySelector('.empty-state'); return e && { wide: e.getBoundingClientRect().width / g.getBoundingClientRect().width, text: e.textContent.replace(/\s+/g, ' ').trim(), btn: [...e.querySelectorAll('button')].map((b) => b.textContent).join() }; });
     check('an unreachable Spotify explains itself across the page', !!sp && sp.wide > 0.95 && /not available/.test(sp.text) && sp.btn === 'Import playlist,Try again', JSON.stringify(sp));
