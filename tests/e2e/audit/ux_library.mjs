@@ -16,7 +16,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../.
 const worktree = args.includes('--tree') ? (process.env.MS_TREE || root) : null;
 const named = args.filter((a) => !a.startsWith('--'));
 const viewports = named.length ? named : ['phone', 'tablet', 'desktop'];
-const BIG = 'zz-ux-library-mock';
+const BIG = 'zz-ux-library-mock', OTHER = 'zz-ux-other';
 
 const results = [];
 const check = (name, ok, detail = '') => {
@@ -24,14 +24,18 @@ const check = (name, ok, detail = '') => {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail !== '' ? '  — ' + detail : ''}`);
 };
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
 // 60 tracks; every fifth has no BPM, the others 62–101, so "Fast 110+" matches nothing.
 async function fakePlaylists(page) {
   const tracks = Array.from({ length: 60 }, (_, i) => ({ id: `mk${i}`, name: `UX track ${i}`, artist: `UX artist ${i % 7}`, album: 'UX', duration_ms: 200000, image: '', type: 'track' }));
-  const st = { name: BIG, description: '', tracks };
+  const other = Array.from({ length: 10 }, (_, i) => ({ ...tracks[i], id: `ot${i}`, name: `Other track ${i}` }));
+  const st = { name: BIG, description: '', tracks, bpmDelay: 0, scanDelay: 0 };
   const head = () => ({ id: 'mock1', name: st.name, songCount: st.tracks.length, duration: 12000, image: '', own: true });
   const handler = (r) => {
     const q = r.request(); const u = new WebURL(q.url()).pathname; const m = q.method();
-    if (m === 'GET' && u.endsWith('/playlists')) return r.fulfill({ json: { playlists: [head(), { id: 'mock2', name: 'zz-ux-other', songCount: 0, duration: 0, image: '', own: true }] } });
+    if (m === 'GET' && u.endsWith('/playlists')) return r.fulfill({ json: { playlists: [head(), { id: 'mock2', name: OTHER, songCount: 10, duration: 0, image: '', own: true }] } });
+    if (m === 'GET' && u.endsWith('/mock2')) return r.fulfill({ json: { id: 'mock2', name: OTHER, tracks: other, own: true } });
     if (m === 'GET') return r.fulfill({ json: { ...head(), description: st.description, tracks: u.includes('mock1') ? st.tracks : [] } });
     let b = {}; try { b = q.postDataJSON() || {}; } catch {}
     if (u.endsWith('/remove-by-name')) st.tracks = st.tracks.filter((_, i) => i !== b.index);
@@ -41,8 +45,15 @@ async function fakePlaylists(page) {
   await page.route('**/api/library/playlist*/**', handler);
   await page.route('**/api/library/playlist*', handler);
   await page.route('**/api/library/track/**', (r) => r.fulfill({ status: 500, json: { detail: 'off' } }));
-  await page.route('**/api/bpm/playlist/**', (r) => r.fulfill({ json: { tracks: tracks.filter((_, i) => i % 5).map((t, i) => ({ name: t.name, artist: t.artist, bpm: 62 + i % 40, confidence: 0.9, energy: (i % 10) / 10, feature_version: 5 })) } }));
-  await page.route('**/api/bpm/track**', (r) => r.fulfill({ json: { owned: false } }));
+  await page.route('**/api/bpm/playlist/**', async (r) => {
+    if (!r.request().url().includes('mock1')) return r.fulfill({ json: { tracks: other.map((t) => ({ name: t.name, artist: t.artist, bpm: 70, confidence: 0.9, energy: 0.5, feature_version: 5 })) } });
+    await sleep(st.bpmDelay);
+    return r.fulfill({ json: { tracks: tracks.filter((_, i) => i % 5).map((t, i) => ({ name: t.name, artist: t.artist, bpm: 62 + i % 40, confidence: 0.9, energy: (i % 10) / 10, feature_version: 5 })) } }).catch(() => {});
+  });
+  await page.route('**/api/bpm/track**', async (r) => { await sleep(st.scanDelay); return r.fulfill({ json: { owned: false } }).catch(() => {}); });
+  // Two albums; the second one's BPM lookup is held back by st.lookupDelay.
+  await page.route('**/api/album/**', (r) => { const id = /album\/(\w+)/.exec(r.request().url())[1]; return r.fulfill({ json: { tracks: other.map((t) => ({ ...t, id: id + t.id, name: `${id} ${t.name}` })) } }); });
+  await page.route('**/api/bpm/lookup-by-name', async (r) => { const b = r.request().postDataJSON(); await sleep(st.lookupDelay || 0); return r.fulfill({ json: { tracks: b.tracks.map((t) => ({ ...t, bpm: 80, confidence: 0.9, energy: 0.5, feature_version: 5 })) } }).catch(() => {}); });
   await page.route('**/api/spotify/**', (r) => { st.spotify = (st.spotify || 0) + 1; return r.fulfill({ status: 500, json: { detail: 'x' } }); });
   await page.route('**/api/player/queue', (r) => (r.request().method() === 'PUT' ? r.fulfill({ json: { status: 'ok' } }) : r.continue()));
   return st;
@@ -168,6 +179,19 @@ async function run(vp) {
 
     // ── selection ──
     if (!phone) {
+      const picked = () => page.evaluate(() => ({ n: document.querySelector('#libBulkCount').textContent, hidden: [...document.querySelectorAll('#libraryTracks .lib-bulk-cb:checked')].filter((c) => !c.offsetParent).length }));
+      await js('#libBulkToggle'); await preset(90); await wait(150);
+      const left = await picked(), seen = (await shown()).length;
+      check('a filter takes the rows it hides out of the selection', left.hidden === 0 && left.n === `${seen} selected`, JSON.stringify({ ...left, seen }));
+      await page.evaluate(() => {
+        [...document.querySelectorAll('#libraryTracks .lib-bulk-cb:checked')].forEach((c) => c.click());
+        const rows = [...document.querySelectorAll('#libraryTracks .song-row')].filter((r) => r.offsetParent);
+        for (const [r, shiftKey] of [[rows[0], false], [rows[rows.length - 1], true]]) r.querySelector('.song-title').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: !shiftKey, shiftKey }));
+      });
+      const range = await picked();
+      check('… and Shift+click does not bring them in', range.hidden === 0 && range.n === `${seen} selected`, JSON.stringify(range));
+      await page.evaluate(() => [...document.querySelectorAll('#libraryTracks .lib-bulk-cb:checked')].forEach((c) => c.click()));
+      await allTempo(); await wait(150);
       await page.evaluate(() => [...document.querySelectorAll('#libraryTracks .lib-bulk-cb')].slice(0, 2).forEach((c) => c.click()));
       await page.evaluate(() => document.querySelector('#libraryTracks .song-row .kebab-btn').click()); await wait(200);
       const sel = await page.evaluate(() => ({ title: document.querySelector('.ctx-menu-title')?.textContent, count: document.querySelector('#libBulkCount').textContent }));
@@ -204,6 +228,46 @@ async function run(vp) {
     await page.evaluate(() => { document.dispatchEvent(new Event('scroll')); });
     check('scrolling the page still closes it', !(await vis('.ctx-menu')) && await page.evaluate(() => !document.querySelector('.ctx-menu')));
     await page.setViewportSize(full); await wait(200);
+
+    // ── late answers for a playlist already left ──
+    const openOther = async () => {
+      await js('#backToLibrary'); await wait(400);
+      await page.evaluate((n) => [...document.querySelectorAll('#libraryGrid .coll-row')].find((r) => r.textContent.includes(n)).click(), OTHER);
+      await wait(700);
+    };
+    const otherRows = async () => { const n = (await shown()).length; return { n, empty: await vis('#libraryDetail .bpm-empty'), name: await page.evaluate(() => document.querySelector('#libDetailName').textContent) }; };
+    const whole = (o) => o.n === 10 && !o.empty && o.name === OTHER;
+    await openBig(); st.scanDelay = 900;
+    await preset(90); await js('#bpmScanBtn'); await wait(100);
+    await openOther();
+    const during = await otherRows();
+    await page.waitForFunction(() => /^Analyzed/.test(document.querySelector('#toastMsg')?.textContent || ''), null, { timeout: 20000 });
+    const ended = await otherRows();
+    check('a scan that ends after its playlist was left hides nothing in the next one', whole(during) && whole(ended), JSON.stringify({ during, ended }));
+    st.scanDelay = 0; await openList(); st.bpmDelay = 2500;
+    await page.evaluate((n) => [...document.querySelectorAll('#libraryGrid .coll-row')].find((r) => r.textContent.includes(n)).click(), BIG); await wait(500);
+    await preset(110); await openOther(); await wait(2500);
+    const slow = await otherRows();
+    check('… nor does a slow BPM answer', whole(slow), JSON.stringify(slow));
+    st.bpmDelay = 0; await openList();
+
+    // ── the next album starts without the last one's filter ──
+    const album = (id) => page.evaluate(async (x) => {
+      const src = performance.getEntriesByType('resource').map((e) => e.name).find((n) => /js\/spotify\.js/.test(n));
+      (await import(src)).loadAlbumDetail({ id: x, name: x, artist: 'zz' }, 'search');
+    }, id);
+    const albumState = () => page.evaluate(() => ({ rows: [...document.querySelectorAll('#albumTracks .song-row')].filter((r) => r.offsetParent).length, empty: !!document.querySelector('#albumDetail .bpm-empty'), bar: !!document.querySelector('#albumDetail .bpm-filter') }));
+    await goPage(page, 'search'); await album('one'); await wait(1200);
+    await js('#albumDetail .bpm-preset[data-min="110"]'); await wait(150);
+    const first = await albumState();
+    st.lookupDelay = 2000; await page.goBack(); await wait(400);
+    await album('two'); await wait(1000);
+    const next = await albumState(); await shot('album-next');
+    await wait(1800);
+    const settled = await albumState();
+    check('the next album does not show the last one\'s "no tracks"', first.empty && first.rows === 0 && next.rows === 10 && !next.empty && !next.bar && settled.bar && settled.rows === 10, JSON.stringify({ first, next, settled }));
+    await page.goBack(); await wait(400); await goPage(page, 'library'); await openList();
+    await openBig();
 
     // ── writes keep the playlist open, with one history entry ──
     await js('#libraryTracks .song-row .lib-track-remove'); await wait(300);

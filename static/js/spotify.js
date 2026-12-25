@@ -8,13 +8,14 @@ import { renderResults, renderSongRows, renderSongList, checkLibrary } from './s
 import { switchPage } from './router.js';
 import { attachContextMenu, wasLongPress, makeKebabButton, addTracksToNavidromePlaylist } from './contextmenu.js';
 import { getPlayerModule } from './player_active.js';
-import { hydrateBpmByName, addBpmBadges, initTempoFilter } from './bpm.js';
+import { hydrateBpmByName, addBpmBadges, initTempoFilter, removeTempoFilter } from './bpm.js';
 
 // Bulk-hydrate cached BPM for a freshly-rendered track list, then add badges and
 // mount the (feasibility-aware) tempo filter. Owned-only: unowned tracks get no
 // BPM and the filter disables itself when coverage is too low. allowAnalyze=false
 // since on-demand analysis of unowned Spotify tracks mostly 404s.
 async function _mountTempoFilter(tracks, containerSel) {
+  removeTempoFilter(containerSel);
   try {
     await hydrateBpmByName(tracks);
     addBpmBadges(containerSel);
@@ -272,6 +273,7 @@ function _openPlaylistDetail({ id, url, fromPage, name, image, liked }) {
   }
   $('#spotifyLibrary').style.display = 'none';
   $('#playlistDetail').style.display = '';
+  removeTempoFilter('#playlistTracks');
   history.pushState({ layer: 'playlistDetail' }, '');
   // Paint whatever the caller already knows so the hero isn't blank while loading.
   if (liked) {
@@ -736,6 +738,7 @@ export async function loadAlbumDetail(album, fromPage) {
   $('#albumDetail').style.display = '';
   history.pushState({ layer: 'albumDetail' }, '');
   const tracksEl = $('#albumTracks');
+  removeTempoFilter('#albumTracks');
   tracksEl.innerHTML = Array(8).fill('<div class="skeleton skeleton-card"></div>').join('');
   setArt($('#albumDetailImg'), album.image);
   $('#albumDetailName').textContent = album.name || '';

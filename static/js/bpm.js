@@ -254,6 +254,13 @@ export function addBpmBadges(container) {
   }
 }
 
+/** Take a container's filter bar and its "no tracks" line away: they speak of the previous list. */
+export function removeTempoFilter(tracksContainerId) {
+  const box = $(tracksContainerId);
+  if (!box || !box.parentNode) return;
+  box.parentNode.querySelectorAll(':scope > .bpm-filter, :scope > .bpm-empty').forEach(e => e.remove());
+}
+
 /**
  * Build BPM filter bar.
  * @param {string} tracksContainerId  selector for the track-card container.
@@ -268,9 +275,6 @@ export function createBpmFilter(tracksContainerId, opts = {}) {
   const empty = document.createElement('div');
   empty.className = 'empty-state bpm-empty';
   empty.innerHTML = '<p>No tracks in this tempo range</p>';
-  const box0 = $(tracksContainerId);
-  const stale = box0 && box0.parentNode && box0.parentNode.querySelector(':scope > .bpm-empty');
-  if (stale) stale.remove();
   const el = document.createElement('div');
   el.className = 'bpm-filter';
   el.innerHTML = `
@@ -332,6 +336,7 @@ export function createBpmFilter(tracksContainerId, opts = {}) {
     });
     if (rows && !shown) container.after(empty); else empty.remove();
     _updateCoverage();
+    container.dispatchEvent(new CustomEvent('ms-tempo-filter'));   // library.js: the selection
   };
 
   el.querySelectorAll('.bpm-preset').forEach(btn => {
@@ -421,7 +426,8 @@ export function createBpmFilter(tracksContainerId, opts = {}) {
   });
 
   // For callers whose rows or BPM data changed: the filter again, and the count.
-  el._refreshCoverage = () => apply(_activeMin, _activeMax);
+  // A slow answer may come after the bar was replaced: the rows are then not its own.
+  el._refreshCoverage = () => { if (el.isConnected) apply(_activeMin, _activeMax); };
   _updateCoverage();
 
   return el;
@@ -440,8 +446,7 @@ export function initTempoFilter(tracksContainerId, opts = {}) {
   const tracksEl = $(tracksContainerId);
   if (!tracksEl || !tracksEl.parentNode) return null;
   // Remove any prior filter bar for this container (idempotent re-mount).
-  const prev = tracksEl.parentNode.querySelector(':scope > .bpm-filter');
-  if (prev) prev.remove();
+  removeTempoFilter(tracksContainerId);
 
   const filter = createBpmFilter(tracksContainerId, opts);
 

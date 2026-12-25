@@ -6,7 +6,7 @@ import { batchAddMessage } from './pladdmsg.js';
 import { apiJson, libraryWritesInFlight } from './api.js';
 import { renderSongList } from './search.js';
 import { renderCollRows, collSkeleton } from './collrow.js';
-import { fetchPlaylistBpm, addBpmBadges, createBpmFilter, addScanButton } from './bpm.js';
+import { fetchPlaylistBpm, addBpmBadges, createBpmFilter, removeTempoFilter, addScanButton } from './bpm.js';
 import { mountEnergySort, applyEnergySort, renderEnergySummary, clearEnergySummary, inViewOrder, energySortMode, playViewThroughUpNext, energySortFor, viewRange } from './plenergy.js';
 import { attachContextMenu, buildActionsFor, showContextMenu, wasLongPress, makeKebabButton, playNext } from './contextmenu.js';
 import { getPlayerModule } from './player_active.js';
@@ -485,6 +485,7 @@ async function loadLibraryDetail(id) {
     mountEnergySort('#libraryTracks', id, () => _refreshEnergyView(id));
     _syncLibTools();
     fetchPlaylistBpm(id).then(() => {
+      if (currentLibPlaylistId !== id) return;
       addBpmBadges('#libraryTracks');
       if (bpmFilter && bpmFilter._refreshCoverage) bpmFilter._refreshCoverage();
       _refreshEnergyView(id);
@@ -798,6 +799,14 @@ function _updateSelectUI() {
   _updateBulkUI();
 }
 
+// A row a tempo filter hides leaves the selection: Remove and Delete must not reach
+// tracks the user cannot see.
+function _dropHiddenSelection() {
+  const before = _selectSet.size;
+  $$('#libraryTracks .card').forEach((card, i) => { if (card.style.display === 'none') _selectSet.delete(i); });
+  if (_selectSet.size !== before) _updateSelectUI();
+}
+
 function _buildMultiSelectMenu(playlistId, playlistName) {
   const cards = $$('#libraryTracks .card');
   // In the order shown (an energy order moves rows on screen only).
@@ -955,8 +964,7 @@ function _addRemoveButtons(playlistId) {
 }
 
 function _initBpmFilter(playlistId) {
-  const existing = $('#libraryDetail .bpm-filter');
-  if (existing) existing.remove();
+  removeTempoFilter('#libraryTracks');
   const filter = createBpmFilter('#libraryTracks');
   addScanButton(filter, playlistId, '#libraryTracks');
   const tracksEl = $('#libraryTracks');
@@ -1450,6 +1458,8 @@ export function init() {
   // Everything else the hero used to spell out, behind one ⋯ button.
   const heroActions = $('#libHeroActions');
   if (heroActions) heroActions.appendChild(makeKebabButton(_libPlaylistMenu, { className: 'kebab-hero' }));
+
+  $('#libraryTracks').addEventListener('ms-tempo-filter', _dropHiddenSelection);
 
   // Bulk: Select All / None (master toggle)
   const bulkToggle = $('#libBulkToggle');
