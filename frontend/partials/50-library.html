@@ -185,9 +185,14 @@
   <!-- ── Sub-view: Mixes (DJ sets: search across sites, followed DJs, downloaded) ──
        Filled by static/js/mixes.js. Filters run in the browser over the full
        answer, so switching one is instant and the page can say how many it hid. -->
-  <div id="pageMixes" style="display:none">
-    <section class="mix-section" id="mixSearchSection">
-      <h2 class="page-title">Mixes</h2>
+  <div id="pageMixes" style="display:none" data-show="find">
+    <h2 class="page-title">Mixes</h2>
+    <div class="mix-chips mix-show" id="mixShow" role="group" aria-label="Show">
+      <button type="button" class="mix-chip active" data-mix-show="find" aria-pressed="true">Find</button>
+      <button type="button" class="mix-chip" data-mix-show="following" aria-pressed="false">Following</button>
+      <button type="button" class="mix-chip" data-mix-show="downloaded" aria-pressed="false">Downloaded</button>
+    </div>
+    <section class="mix-section" id="mixSearchSection" data-group="find">
       <p class="page-subtitle">DJ sets from SoundCloud, YouTube, Mixcloud and hearthis.at, saved in the quality the site serves.</p>
       <form id="mixSearchForm" class="mix-search-form" autocomplete="off">
         <input type="search" id="mixSearchInput" placeholder="Search DJ sets, e.g. zouk mix" enterkeyhint="search" aria-label="Search DJ sets">
@@ -229,7 +234,7 @@
       <div id="mixResults" class="mix-list"></div>
     </section>
 
-    <section class="mix-section" id="mixFeedSection" style="display:none">
+    <section class="mix-section" id="mixFeedSection" data-group="following" style="display:none">
       <div class="mix-section-head">
         <h3 class="mix-section-title">New from DJs you follow</h3>
         <div class="mix-section-tools">
@@ -240,17 +245,17 @@
       <div id="mixFeed" class="mix-list"></div>
     </section>
 
-    <section class="mix-section" id="mixFollowSection">
+    <section class="mix-section" id="mixFollowSection" data-group="following">
       <div class="mix-section-head">
         <h3 class="mix-section-title">Followed DJs</h3>
-        <button type="button" id="mixCheckNow" class="btn-check-new" title="Download new mixes of DJs with auto-download on">Check now</button>
+        <button type="button" id="mixCheckNow" class="btn-check-new" title="Download new mixes of DJs with auto-download on">Download new now</button>
       </div>
       <label class="mix-toggle mix-master"><input type="checkbox" id="mixAutoMaster" checked> Download new mixes automatically</label>
       <p class="mix-hint" id="mixAutoMasterHint"></p>
       <div id="mixFollows"></div>
     </section>
 
-    <section class="mix-section" id="mixLibrarySection">
+    <section class="mix-section" id="mixLibrarySection" data-group="downloaded">
       <div class="mix-section-head">
         <h3 class="mix-section-title">Downloaded mixes</h3>
         <div class="mix-section-tools">

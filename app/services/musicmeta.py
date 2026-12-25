@@ -204,8 +204,8 @@ def _fkey(name: str | None, artist: str | None) -> tuple[str, str]:
 
 # ── Known scene/genre terms (the scene-tag noise filter) ────────────
 # Mirrors ZOUK_PRESETS in static/js/discover.js.
-DISCOVER_PRESETS = ("zouk", "zouk love", "kizomba", "cabo love", "tarraxinha",
-                    "lambada", "ghetto zouk")
+DISCOVER_PRESETS = ("zouk", "zouk love", "brazilian zouk", "kizomba", "cabo love",
+                    "tarraxinha", "lambada", "ghetto zouk")
 # Deezer's genre list is effectively static; the live list (when the genre wall
 # has been opened since start) is added on top.
 DEEZER_GENRES = (
@@ -1075,6 +1075,27 @@ async def get_tag_albums(tag: str, limit: int = 20, page: int = 1, *,
             for k, _ in _page(ranked, limit, page)]
 
 
+# Tags that name a nationality, a country or a role instead of a genre: a tile for
+# them in the cloud opens a random mix. The cloud alone leaves them out; they stay
+# known terms for the recommender and for a tag page opened by name.
+CLOUD_STOP = frozenset((
+    "all", "richard", "yandex music", "singer", "songwriter", "singer songwriter",
+    "vocalist", "vocalists", "male vocalist", "male vocalists", "female vocalist",
+    "female vocalists", "american", "australian", "austrian", "belgian", "british",
+    "canadian", "cuban", "czech", "danish", "dutch", "english", "finnish", "french",
+    "german", "greek", "hungarian", "icelandic", "irish", "italian", "japanese",
+    "norwegian", "polish", "portuguese", "romanian", "russian", "scottish", "slovak",
+    "spanish", "swedish", "swiss", "turkish", "ukrainian", "welsh",
+    "usa", "uk", "united states", "united kingdom", "canada", "cuba", "czech republic",
+    "france", "germany", "italy", "poland", "spain", "sweden", "zimbabwe",
+))
+
+
+def _cloud_key(tag: str) -> str:
+    """One key for the spellings of one genre: "hip-hop" = "hip hop", "r&b" = "rnb"."""
+    return " ".join(tag.replace("-", " ").replace("r&b", "rnb").split())
+
+
 async def get_top_tags(limit: int = 50) -> list[dict]:
     """The tag cloud: the user's own world rather than Last.fm's global chart.
 
@@ -1110,17 +1131,24 @@ async def get_top_tags(limit: int = 50) -> list[dict]:
     def offered(n: str) -> bool:
         return bool(n) and len(n) <= TAG_MAX_LEN and (n in known or n in genres)
 
+    # Spellings of one genre are one tile, under the most used spelling (each is a
+    # known term, so it opens) and with that spelling's count. The user's own genres
+    # are neither folded nor left out; another spelling of one is not added to it.
     picked: list[str] = []
     for g in cooccur.configured_genres():
         n = _norm(g)
         if offered(n) and n not in picked:
             picked.append(n)
             counts.setdefault(n, 0)
+    seen = {_cloud_key(n) for n in picked}
     for n, _c in sorted(counts.items(), key=lambda kv: -kv[1]):
         if len(picked) >= limit:
             break
-        if n not in picked and offered(n):
-            picked.append(n)
+        k = _cloud_key(n)
+        if k in seen or k in CLOUD_STOP or not offered(n):
+            continue
+        seen.add(k)
+        picked.append(n)
     picked = picked[:max(limit, 0)]
     picked.sort(key=lambda n: -counts.get(n, 0))
     return [{"name": n, "count": counts.get(n, 0)} for n in picked]

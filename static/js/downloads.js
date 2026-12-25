@@ -315,6 +315,8 @@ export async function refreshJobs() {
   }
   _clearJobsError();
   checkJobCompletions(jobs);
+  // The mix rows (mixes.js) show the state of the job they started.
+  window.dispatchEvent(new CustomEvent('ms-jobs', { detail: { jobs } }));
   const active = jobs.filter(j => _ACTIVE.has(j.status));
   $('#jobsBadge').textContent = active.length || '';
   const mobileBadge = $('#jobsBadgeMobile');

@@ -235,6 +235,7 @@ async function onViewport(vp) {
       st.djPages.length = 0; st.feedCalls = 0; st.feedPending = 1;
       await page.evaluate((sel) => document.querySelector(sel)?.click(), NAV('library'));
       await page.evaluate(() => document.querySelector('#libraryTabs .sp-tab[data-lib-tab="mixes"]')?.click());
+      await page.click('#mixShow [data-mix-show="following"]');
       await page.waitForSelector('#mixFeedSection', { state: 'visible', timeout: 10000 });
       await page.waitForTimeout(1500);
       const first = await page.evaluate(() => ({ note: document.querySelector('#mixFeedNote').textContent, titles: [...document.querySelectorAll('#mixFeed .mix-row .mix-title')].map((t) => t.textContent.trim()) }));
@@ -332,6 +333,7 @@ async function realOn(vp) {
     await step('feed: real follow, cache filled in the background, rows', async () => {
       await page.evaluate((sel) => document.querySelector(sel)?.click(), NAV('library'));
       await page.evaluate(() => document.querySelector('#libraryTabs .sp-tab[data-lib-tab="mixes"]')?.click());
+      await page.click('#mixShow [data-mix-show="following"]');
       await page.waitForSelector('#mixFeedSection', { state: 'visible', timeout: 15000 });
       await page.waitForFunction(() => document.querySelectorAll('#mixFeed .mix-row').length > 0, null, { timeout: 30000 });
       const n = await page.evaluate(() => document.querySelectorAll('#mixFeed .mix-row').length);

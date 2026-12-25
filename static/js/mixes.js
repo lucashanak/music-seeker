@@ -15,9 +15,11 @@ import { openPanel } from './downloads.js';
 import {
   MIX_SOURCES, applyMixFilters, normalizeFilters, qualityClass, fmtMixDuration,
 } from './mixfilter.js';
+import { settleStarted } from './mixjobs.js';
 import { mergeDjs, djMeta, djInitials, nextFeedPoll } from './mixdjs.js';
 
 const FILTER_KEY = 'ms_mix_filters';
+const SHOW_KEY = 'ms_mix_show';
 const SOURCE_LABEL = { soundcloud: 'SoundCloud', youtube: 'YouTube', mixcloud: 'Mixcloud', hearthis: 'hearthis.at' };
 
 let _wired = false;
@@ -48,9 +50,9 @@ let _followsGen = 0;
 let _followsLoaded = false;
 let _prefs = { auto_download_new: true };
 let _libGen = 0;
-// Downloads started from this page, by URL: a re-render (a filter change, a new
-// follow) must not hand back an enabled button for a mix already on its way.
-const _started = new Set();
+// Mix downloads on their way, by URL -> { id, missed } (mixjobs.js): a re-render (a
+// filter change, a new follow) must not hand back an enabled button for one of them.
+const _started = new Map();
 
 function _loadFilters() {
   try { return normalizeFilters(JSON.parse(localStorage.getItem(FILTER_KEY) || 'null')); }
@@ -83,6 +85,8 @@ function isFollowed(source, uid) {
   return _follows.some((f) => f.source === source && f.user_id === uid);
 }
 
+const dlLabel = (it) => (_started.has(it.url) ? 'Downloading…' : '&#8681; Download');
+
 /** One result row — the same for search results and a DJ's uploads. */
 function resultRow(it, idx, { showFollow = true, djLink = false } = {}) {
   // The uploader's name opens their page when the site gave us an id that can list uploads.
@@ -96,23 +100,28 @@ function resultRow(it, idx, { showFollow = true, djLink = false } = {}) {
   const canFollow = showFollow && it.uploader_id;
   const followed = canFollow && isFollowed(it.source, it.uploader_id);
   const href = safeHref(it.url);
-  const started = _started.has(it.url);
+  const site = esc(it.source_label || SOURCE_LABEL[it.source] || it.source);
+  const srcCls = `mix-src mix-src--${escAttr(it.source)}`;
+  // The cover plays the mix; the site's badge is the way out to the site. The Play button
+  // is the keyboard's way in, so the cover is not a second Tab stop for the same thing.
   return `
     <div class="mix-row" data-idx="${idx}" data-url="${escAttr(it.url)}">
-      ${thumb(it.thumbnail)}
+      <button type="button" class="mix-thumb-play" data-act="thumb" tabindex="-1" aria-label="Play ${escAttr(it.title)}">
+        ${thumb(it.thumbnail)}<span class="mix-thumb-ico" aria-hidden="true">&#9654;</span>
+      </button>
       <div class="mix-info">
-        <div class="mix-title">${href ? `<a href="${escAttr(href)}" target="_blank" rel="noopener noreferrer">${esc(it.title)}</a>` : esc(it.title)}</div>
+        <div class="mix-title">${esc(it.title)}</div>
         <div class="mix-meta">${meta}</div>
         <div class="mix-badges">
           ${qualityBadge(it)}
-          <span class="mix-src mix-src--${escAttr(it.source)}">${esc(it.source_label || SOURCE_LABEL[it.source] || it.source)}</span>
+          ${href ? `<a class="${srcCls}" href="${escAttr(href)}" target="_blank" rel="noopener noreferrer" aria-label="Open on ${site}">${site} &#8599;</a>` : `<span class="${srcCls}">${site}</span>`}
           ${it.in_library ? '<span class="mix-owned">In library</span>' : ''}
         </div>
         ${also}
       </div>
       <div class="mix-actions">
         <button type="button" class="import-btn import-btn-primary mix-play" data-act="play" aria-label="Play ${escAttr(it.title)}">&#9654; Play</button>
-        <button type="button" class="import-btn mix-dl" data-act="download"${it.in_library || started ? ' disabled' : ''}>${started ? 'Downloading…' : '&#8681; Download'}</button>
+        <button type="button" class="import-btn mix-dl" data-act="download"${it.in_library || _started.has(it.url) ? ' disabled' : ''}>${dlLabel(it)}</button>
         ${canFollow ? `<button type="button" class="import-btn mix-follow-btn" data-act="follow"${followed ? ' disabled' : ''}>${followed ? 'Following' : '+ Follow DJ'}</button>` : ''}
       </div>
     </div>`;
@@ -124,8 +133,8 @@ function wireRows(container, items) {
     const it = items[Number(row.dataset.idx)];
     if (!it) return;
     row.dataset.wired = '1';
-    const pl = row.querySelector('[data-act="play"]');
-    if (pl) pl.addEventListener('click', () => playResult(it));
+    row._mixItem = it;
+    $$('[data-act="play"], [data-act="thumb"]', row).forEach((b) => b.addEventListener('click', () => playResult(it)));
     const dl = row.querySelector('[data-act="download"]');
     if (dl) dl.addEventListener('click', () => downloadMix(it, dl));
     const fol = row.querySelector('[data-act="follow"]');
@@ -161,15 +170,17 @@ export function playResult(it) {
 
 async function downloadMix(it, btn) {
   if (_started.has(it.url)) return;
-  _started.add(it.url);
+  _started.set(it.url, { id: '', missed: 0 });
   btn.disabled = true;
   btn.textContent = 'Starting…';
   try {
-    await apiJson('/api/download', {
+    const job = await apiJson('/api/download', {
       method: 'POST',
       // type:"mix" explicitly: a YouTube link is a mix only when we say so.
       body: { url: it.url, title: `${it.uploader} - ${it.title}`, type: 'mix', method: 'yt-dlp' },
     });
+    const s = _started.get(it.url);
+    if (s && job && job.id) s.id = job.id;
     btn.textContent = 'Downloading…';
     showToast(`Downloading “${it.title}” from ${it.source_label || it.source}`);
     openPanel();
@@ -179,6 +190,34 @@ async function downloadMix(it, btn) {
     btn.innerHTML = '&#8681; Download';
     showToast('Download failed: ' + (e.message || 'error'), true);
   }
+}
+
+// Every poll of the jobs list (downloads.js) settles the rows whose job has ended or begun.
+function onJobs(jobs) {
+  const { began, ended } = settleStarted(_started, jobs, store.currentUser?.username || '');
+  if (!began.length && !ended.length) return;
+  const done = new Set(ended.filter((e) => e.status === 'done').map((e) => e.url));
+  const own = (it) => { if (it && done.has(it.url)) it.in_library = true; };
+  // What a later re-render draws from …
+  for (const v of [_libView, _searchView, _djView, _feedView]) { (v.last?.results || []).forEach(own); v.shown.forEach(own); }
+  _feed.items.forEach(own);
+  // … and the rows on screen, in place (the page must not move under the reader).
+  const urls = new Set([...began, ...ended.map((e) => e.url)]);
+  $$('.mix-row').forEach((row) => {
+    const it = row._mixItem;
+    if (!it || !urls.has(it.url)) return;
+    own(it);
+    const btn = row.querySelector('[data-act="download"]');
+    btn.disabled = !!it.in_library || _started.has(it.url);
+    btn.innerHTML = dlLabel(it);
+    const badges = row.querySelector('.mix-badges');
+    if (it.in_library && !badges.querySelector('.mix-owned')) badges.insertAdjacentHTML('beforeend', ' <span class="mix-owned">In library</span>');
+  });
+  if (done.size && _lib) refreshMixLibrary();
+}
+
+if (typeof window !== 'undefined' && window.addEventListener) {
+  window.addEventListener('ms-jobs', (e) => onJobs(e.detail.jobs));
 }
 
 // ── Search ──
@@ -289,9 +328,9 @@ function renderStatus(view) {
       ${(r.hiddenQuality || r.hiddenLength) ? `<button type="button" class="mix-linkbtn" id="${idp}ShowAll">Show all</button>` : ''}</div>
     ${more}
     ${errs}
-    ${view.onOpenLib ? `<div class="mix-count"><button type="button" class="mix-linkbtn" id="${idp}OpenLib">Filters and followed DJs &rarr; Library &rsaquo; Mixes</button></div>` : ''}`;
+    ${view.onOpenLib ? `<div class="mix-count"><button type="button" class="mix-linkbtn" id="${idp}OpenLib">Followed DJs &rarr;</button></div>` : ''}`;
   const openLib = $(`#${idp}OpenLib`);
-  if (openLib) openLib.addEventListener('click', () => view.onOpenLib());
+  if (openLib) openLib.addEventListener('click', () => { showMixGroup('following'); view.onOpenLib(); });
   const retry = $(`#${idp}More`);
   if (retry) retry.addEventListener('click', () => { view.stalled = false; view.paused = false; view.note = ''; loadMore(view); });
   const all = $(`#${idp}ShowAll`);
@@ -451,10 +490,21 @@ function attachDjs(view, promise) {
   });
 }
 
+/** An empty search takes the old results away. */
+function clearSearch() {
+  _searchGen++;
+  _libView.gen++;
+  _libView.last = null;
+  if (_libView.observer) { try { _libView.observer.disconnect(); } catch {} _libView.observer = null; }
+  renderResults(_libView);
+  const btn = $('#mixSearchBtn');
+  if (btn) btn.disabled = false;
+}
+
 async function runSearch() {
   const input = $('#mixSearchInput');
   const q = (input && input.value || '').trim();
-  if (!q) return;
+  if (!q) { clearSearch(); return; }
   const gen = ++_searchGen;
   _libView.gen++;                       // a pending page of the old query is nobody's
   const box = $('#mixResults');
@@ -488,11 +538,21 @@ function syncFilterControls() {
     c.classList.toggle('active', on);
     c.setAttribute('aria-pressed', on ? 'true' : 'false');
   });
-  if ($('#mixMinKbps')) $('#mixMinKbps').value = String(_filters.minKbps);
-  if ($('#mixMinMinutes')) $('#mixMinMinutes').value = String(_filters.minMinutes);
+  // The same two selects stand in Library → Mixes, on the DJ page and in Search → Mixes.
+  for (const p of ['#mix', '#mixDj', '#smix']) {
+    if ($(p + 'MinKbps')) $(p + 'MinKbps').value = String(_filters.minKbps);
+    if ($(p + 'MinMinutes')) $(p + 'MinMinutes').value = String(_filters.minMinutes);
+  }
   if ($('#mixSort')) $('#mixSort').value = _filters.sort;
-  if ($('#mixDjMinKbps')) $('#mixDjMinKbps').value = String(_filters.minKbps);
-  if ($('#mixDjMinMinutes')) $('#mixDjMinMinutes').value = String(_filters.minMinutes);
+}
+
+function wireFilterSelect(id, key) {
+  $(id).addEventListener('change', (e) => {
+    _filters[key] = key === 'sort' ? e.target.value : Number(e.target.value);
+    _saveFilters();
+    syncFilterControls();
+    renderAll();
+  });
 }
 
 // ── Followed DJs ──
@@ -544,7 +604,7 @@ function followCard(f, i) {
         </div>
       </div>
       <div class="mix-follow-opts">
-        <label class="mix-toggle"><input type="checkbox" data-act="auto"${f.auto_download ? ' checked' : ''}${_prefs.auto_download_new ? '' : ' disabled'}> Auto-download new mixes</label>
+        <label class="mix-toggle"><input type="checkbox" data-act="auto"${f.auto_download ? ' checked' : ''}${_prefs.auto_download_new ? '' : ' disabled'}> Auto-download from this DJ</label>
         <select data-act="kbps" aria-label="Minimum quality for auto-download">${opts(KBPS_OPTS, f.min_kbps)}</select>
         <select data-act="minutes" aria-label="Minimum length for auto-download">${opts(MIN_OPTS, f.min_minutes)}</select>
       </div>
@@ -571,6 +631,7 @@ async function loadFollows() {
   _follows = data.follows || [];
   _followsLoaded = true;
   renderFeed();                      // the feed exists only while someone is followed
+  syncPrefsControls();
   if (!box) return;
   if (!_follows.length) {
     box.innerHTML = '<p class="mix-hint">Follow a DJ from a search result to see their latest mixes here. With auto-download on, new mixes are fetched every 6 hours — never their back catalogue.</p>';
@@ -668,10 +729,16 @@ function syncPrefsControls() {
   const hint = $('#mixAutoMasterHint');
   if (hint) {
     hint.textContent = on
-      ? 'DJs with “Auto-download new mixes” ticked are checked every 6 hours — only mixes uploaded after you followed them.'
+      ? 'DJs with “Auto-download from this DJ” ticked are checked every 6 hours — only mixes uploaded after you followed them.'
       : 'Nothing downloads by itself. New uploads of the DJs you follow are listed under “New from DJs you follow”.';
   }
   $$('#mixFollows [data-act="auto"]').forEach((c) => { c.disabled = !on; });
+  // Nobody followed: nothing to switch or to check. A master switch left OFF stays in sight,
+  // or a DJ followed later would silently never download.
+  const nobody = _followsLoaded && !_follows.length;
+  if ($('#mixCheckNow')) $('#mixCheckNow').style.display = nobody ? 'none' : '';
+  if (box) box.closest('.mix-master').style.display = nobody && on ? 'none' : '';
+  if (hint) hint.style.display = nobody && on ? 'none' : '';
 }
 
 async function setAutoMaster(on) {
@@ -774,14 +841,8 @@ function wireDj() {
     const f = _follows.find((x) => x.source === d.source && x.user_id === d.user_id);
     if (f) unfollow(f); else followRaw(d, e.currentTarget);   // "Following" is a toggle: clicking it unfollows
   });
-  const onSel = (id, key) => $(id).addEventListener('change', (e) => {
-    _filters[key] = Number(e.target.value);
-    _saveFilters();
-    syncFilterControls();
-    renderAll();
-  });
-  onSel('#mixDjMinKbps', 'minKbps');
-  onSel('#mixDjMinMinutes', 'minMinutes');
+  wireFilterSelect('#mixDjMinKbps', 'minKbps');
+  wireFilterSelect('#mixDjMinMinutes', 'minMinutes');
 }
 
 export function openDj(dj) {
@@ -987,14 +1048,12 @@ function wire() {
     if (!on && _libView.last && !(_libView.last.sources || []).includes(s)) runSearch();
     else renderAll();
   }));
-  const onSel = (id, key) => $(id).addEventListener('change', (e) => {
-    _filters[key] = key === 'sort' ? e.target.value : Number(e.target.value);
-    _saveFilters();
-    renderAll();
-  });
-  onSel('#mixMinKbps', 'minKbps');
-  onSel('#mixMinMinutes', 'minMinutes');
-  onSel('#mixSort', 'sort');
+  wireFilterSelect('#mixMinKbps', 'minKbps');
+  wireFilterSelect('#mixMinMinutes', 'minMinutes');
+  wireFilterSelect('#mixSort', 'sort');
+  // The ✕ inside the search field (Chromium, WebKit) fires "search", not a submit.
+  $('#mixSearchInput').addEventListener('search', (e) => { if (!e.target.value.trim()) clearSearch(); });
+  $$('#mixShow .mix-chip').forEach((c) => c.addEventListener('click', () => showMixGroup(c.dataset.mixShow)));
   $('#mixCheckNow').addEventListener('click', (e) => checkNow(e.currentTarget));
   $('#mixFeedRefresh').addEventListener('click', () => loadFeed({ refresh: true }));
   $('#mixAutoMaster').addEventListener('change', (e) => setAutoMaster(e.target.checked));
@@ -1002,10 +1061,35 @@ function wire() {
   syncFilterControls();
 }
 
+// One group of sections at a time (pages.css hides the rest by data-show): the results of a
+// search grow without end and used to push the DJs and the downloads out of reach.
+const SHOWS = ['find', 'following', 'downloaded'];
+
+function showMixGroup(name, { restore = false } = {}) {
+  const show = SHOWS.includes(name) ? name : 'find';
+  const root = $('#pageMixes');
+  if (!root) return;
+  if (!restore) { try { localStorage.setItem(SHOW_KEY, show); } catch {} }
+  root.dataset.show = show;
+  $$('#mixShow .mix-chip').forEach((c) => {
+    const on = c.dataset.mixShow === show;
+    c.classList.toggle('active', on);
+    c.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+  // What stood still while the group was hidden: the feed's asking, the next pages.
+  if (show === 'following' && _followsLoaded && !restore) loadFeed();
+  if (show === 'find') armSentinel(_libView);
+}
+
+function savedMixGroup() {
+  try { return localStorage.getItem(SHOW_KEY); } catch { return null; }
+}
+
 export function loadMixesPage() {
   wire();
+  showMixGroup(savedMixGroup(), { restore: true });
   loadPrefs();
-  loadFollows().then(() => loadFeed());
+  loadFollows().then(() => { if ($('#pageMixes').dataset.show === 'following') loadFeed(); });
   refreshMixLibrary();
 }
 
@@ -1013,12 +1097,21 @@ export function loadMixesPage() {
 // Called by search.js only on an explicit submit. `isStale()` is its generation
 // check: a search the user has since replaced must not paint over the newer one.
 
+let _searchWired = false;
+
 /** Search DJ sets into `box`, with the status line in `status`. */
 export async function searchMixesInView(q, { box, status, signal, isStale, onOpenLib }) {
   const v = _searchView;
   v.onOpenLib = onOpenLib || null;
   v.gen++; v.last = null;
   renderDjStrip(v);
+  if (!_searchWired) {
+    _searchWired = true;
+    wireFilterSelect('#smixMinKbps', 'minKbps');
+    wireFilterSelect('#smixMinMinutes', 'minMinutes');
+  }
+  syncFilterControls();
+  $('#mixSearchViewFilters').style.display = '';
   status.style.display = '';
   status.innerHTML = '<div class="mix-count">Searching SoundCloud, YouTube, Mixcloud and hearthis.at…</div>';
   box.innerHTML = '<div class="skeleton" style="height:180px;"></div>';
@@ -1047,5 +1140,6 @@ export function resetSearchView() {
   if (_searchView.observer) { try { _searchView.observer.disconnect(); } catch {} _searchView.observer = null; }
   _searchView.last = null;
   _searchView.loading = false;
+  $('#mixSearchViewFilters').style.display = 'none';
   renderDjStrip(_searchView);
 }

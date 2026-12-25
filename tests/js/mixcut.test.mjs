@@ -269,3 +269,13 @@ test('saveMessage: says where the clip went, and never hides that the playlist p
   assert.match(M.saveMessage({ name: 'Drop', playlist: { name: 'Zouk', state: 'pending' } }), /will appear in Zouk/);
   assert.match(M.saveMessage({ name: 'Drop', playlist: { name: 'Zouk', state: 'failed' } }), /could not be added to Zouk/);
 });
+
+test('closing the editor asks only when something would be lost', () => {
+  const a = { start: 60, end: 120 };
+  assert.equal(M.unsavedWork(null, null), false, 'nothing selected');
+  assert.equal(M.unsavedWork(a, null), true, 'a passage never saved');
+  assert.equal(M.unsavedWork({ ...a }, a), false, 'as saved, or picked from the clips list');
+  assert.equal(M.unsavedWork({ start: 60, end: 121 }, a), true, 'moved since the save');
+  assert.equal(M.unsavedWork({ ...a }, a, 'My title'), true, 'a title typed since the save');
+  assert.equal(M.unsavedWork(null, null, '  '), false);
+});

@@ -389,6 +389,27 @@ def test_top_tags_from_the_users_world(monkeypatch, no_deezer):
     assert set(names) == {"semba", "zouk"}
 
 
+def test_the_cloud_folds_spellings_and_drops_non_genres(monkeypatch, no_deezer):
+    def tracks(n, *tags):
+        for i in range(n):
+            tagvec._cache[f"{tags[0]}{i}\x1fx"] = {"t": [[t, 50] for t in tags], "src": "track", "ts": 1}
+    tracks(5, "hip-hop", "american", "singer-songwriter", "female vocalists")
+    tracks(3, "hip hop", "rnb", "electronic")
+    tracks(2, "r&b", "electronica", "yandex music", "all")
+    monkeypatch.setitem(app_settings._settings, "discovery_genres", "")
+    tags = {t["name"]: t["count"] for t in run(musicmeta.get_top_tags(200))}
+    assert tags["hip-hop"] == 5 and "hip hop" not in tags
+    assert tags["rnb"] == 3 and "r&b" not in tags
+    assert {"electronic", "electronica"} <= set(tags), "two genres, not two spellings"
+    assert not {"american", "singer-songwriter", "female vocalists", "yandex music", "all"} & set(tags)
+    assert all(musicmeta.tag_may_mine(n) for n in tags), "every tile opens"
+    assert musicmeta.tag_may_mine("american"), "only the cloud leaves it out"
+    # What the user configured is always there, as typed, even a stop word.
+    monkeypatch.setitem(app_settings._settings, "discovery_genres", "hip hop, Cuban")
+    tags = {t["name"]: t["count"] for t in run(musicmeta.get_top_tags(200))}
+    assert "cuban" in tags and "hip hop" in tags and "hip-hop" not in tags
+
+
 # ── MusicBrainz ─────────────────────────────────────────────────────────────
 
 def test_musicbrainz_rejects_a_short_name_matched_to_the_wrong_artist():
@@ -634,6 +655,29 @@ def test_discover_with_a_locked_lastfm_falls_back(no_art, no_deezer, lastfm_http
     assert r.status_code == 200
     assert r.json()["results"][0]["name"] == "A1"
     assert lastfm_http.calls == 1
+
+
+def test_a_novelty_filtered_page_still_says_whether_more_follow(no_art, monkeypatch):
+    pages = {1: 20, 2: 20, 3: 7}
+
+    async def tag_tracks(tag, limit, page):
+        return [{"name": f"T{page}-{i}", "artist": "A", "type": "track"} for i in range(pages.get(page, 0))]
+
+    async def owned(items):
+        return [it["name"] == "T2-4" for it in items]
+    monkeypatch.setattr(musicmeta, "get_tag_tracks", tag_tracks)
+    from app.services import library
+    monkeypatch.setattr(library, "check_items", owned)
+    c = _discover_client()
+
+    def get(page, novelty):
+        r = c.get(f"/api/discover/tag/zouk?type=track&limit=20&page={page}&novelty={novelty}").json()
+        return len(r["results"]), r["has_more"]
+    assert get(1, "library") == (0, True)
+    assert get(2, "library") == (1, True)
+    assert get(2, "new") == (19, True)
+    assert get(3, "new") == (7, False)
+    assert get(4, "") == (0, False)
 
 
 def test_discover_never_500s_when_every_source_fails(no_art, monkeypatch, lastfm_http):

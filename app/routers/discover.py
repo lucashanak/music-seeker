@@ -68,6 +68,10 @@ async def discover_tag(
         logger.warning("Discover tag %r failed: %s", tag_name, e.__class__.__name__)  # `type` is a parameter here
         results = []
 
+    # Before the novelty filter: a filtered page is short because rows were taken out
+    # of it, which says nothing about the pages behind it.
+    has_more = len(results) >= limit
+
     # novelty filter: keep only new (not in library) or only owned tracks.
     # Degrades to no-filter if the library is unavailable / check fails.
     if novelty and results and type in ("track", "album"):
@@ -88,7 +92,7 @@ async def discover_tag(
     except Exception:
         pass
 
-    return {"results": results, "tag": tag_name, "type": type}
+    return {"results": results, "tag": tag_name, "type": type, "has_more": has_more}
 
 
 @router.post("/discover/resolve")

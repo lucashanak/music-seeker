@@ -47,7 +47,11 @@ async function openMixesTab(page) {
   await page.waitForTimeout(200);
 }
 
+/** Find | Following | Downloaded: one group of sections is on screen at a time. */
+const show = (page, name) => page.click(`#mixShow [data-mix-show="${name}"]`);
+
 async function setFilters(page, kbps, minutes) {
+  await show(page, 'find');
   await page.selectOption('#mixMinKbps', String(kbps));
   await page.selectOption('#mixMinMinutes', String(minutes));
   await page.waitForTimeout(200);
@@ -62,7 +66,7 @@ const readRows = (page) => page.evaluate(() => [...document.querySelectorAll('#m
     badge: q ? q.textContent.trim() : '',
     // The badge text is not parseable ("MP3 192typ." — the first number is the 3 of
     // MP3), so the row carries its link and kbps comes from the API answer by URL.
-    url: r.querySelector('.mix-title a')?.href || '',
+    url: r.dataset.url || '',
     hasBadge: !!q,
     actionsVisible: btns.length > 0 && btns.every((b) => {
       const rc = b.getBoundingClientRect();
@@ -80,16 +84,20 @@ async function searchOn(viewport) {
     // Výchozí filtry, ne to, co si stránka pamatuje z minulého běhu.
     await page.evaluate(() => { try { localStorage.removeItem('ms_mix_filters'); } catch {} });
     await openMixesTab(page);
-    const tab = await page.evaluate(() => {
+    const sections = [];
+    for (const [name, id] of [['following', '#mixFollowSection'], ['downloaded', '#mixLibrarySection'], ['find', '#mixSearchSection']]) {
+      await show(page, name);
+      sections.push(await page.evaluate((q) => document.querySelector(q)?.offsetParent !== null, id));
+    }
+    const tab = await page.evaluate((sections) => {
       const el = document.querySelector('#pageMixes');
       return {
         visible: !!el && el.offsetParent !== null,
-        sections: ['#mixSearchSection', '#mixFollowSection', '#mixLibrarySection']
-          .map((id) => document.querySelector(id)?.offsetParent !== null),
+        sections,
         kbps: document.querySelector('#mixMinKbps')?.value,
         minutes: document.querySelector('#mixMinMinutes')?.value,
       };
-    });
+    }, sections);
     check(`[${viewport}] záložka Mixes je vidět se třemi sekcemi`, tab.visible && tab.sections.every(Boolean), JSON.stringify(tab.sections));
     check(`[${viewport}] výchozí filtr ≥ 128 kbps a ≥ 20 min`, tab.kbps === '128' && tab.minutes === '20', `${tab.kbps} / ${tab.minutes}`);
 
@@ -151,6 +159,7 @@ async function followFlow(page, data) {
       return true;
     }, pick.title);
     check('tlačítko Follow DJ u výsledku', clicked, `${pick.source} · ${pick.uploader}`);
+    await show(page, 'following');
     await page.waitForFunction((n) => [...document.querySelectorAll('#mixFollows .mix-follow .mix-title')]
       .some((e) => e.textContent.trim() === n), pick.uploader, { timeout: 60000 });
     const f = (await api(page, '/api/mixes/follows')).body.follows.find((x) => x.user_id === pick.uploader_id);
@@ -194,7 +203,7 @@ async function downloadFlow(page, data) {
   await setFilters(page, 0, 0);
   const clicked = await page.evaluate((u) => {
     const row = [...document.querySelectorAll('#mixResults .mix-row')]
-      .find((r) => r.querySelector('.mix-title a')?.href === u);
+      .find((r) => r.dataset.url === u);
     const b = row && row.querySelector('[data-act="download"]');
     if (!b) return false;
     b.click();
@@ -206,7 +215,7 @@ async function downloadFlow(page, data) {
   await page.selectOption('#mixSort', 'relevance');
   const stillOff = await page.evaluate((u) => {
     const row = [...document.querySelectorAll('#mixResults .mix-row')]
-      .find((r) => r.querySelector('.mix-title a')?.href === u);
+      .find((r) => r.dataset.url === u);
     return row ? row.querySelector('[data-act="download"]').disabled : null;
   }, pick.url);
   check('spuštěné stažení zůstane po překreslení zakázané', stillOff === true, String(stillOff));
@@ -230,6 +239,7 @@ async function downloadFlow(page, data) {
     await page.click('#panelClose');
     await page.waitForTimeout(400);
   }
+  await show(page, 'downloaded');
   await page.click('#mixLibRefresh');
   let lib = null, mine = null;
   for (let i = 0; i < 10 && !mine; i++) {

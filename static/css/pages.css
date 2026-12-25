@@ -33,6 +33,8 @@
   font-family: inherit; font-weight: 500; transition: all var(--transition);
 }
 .tag-back-btn:hover { border-color: var(--accent); color: var(--accent); }
+.tag-more { padding: 28px 16px; }
+.tag-more-btns { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 14px; }
 
 /* ── Spotify Library Tabs ── */
 .sp-tabs {
@@ -275,6 +277,14 @@
    Every control is visible without hover: a tablet at 1024 px gets the desktop
    rules and has no hover. Rows wrap their actions under the text on a phone. */
 .mix-section { margin-bottom: 32px; }
+.mix-show { margin: 2px 0 16px; }
+#mixSearchSection .page-subtitle { margin-top: 0; }
+.mix-show .mix-chip { padding: 8px 18px; border-radius: 20px; font-size: 13px; font-weight: 600; }
+/* One group at a time (mixes.js showMixGroup). The feed's own inline display stays the
+   record of whether it has anything to show. */
+#pageMixes[data-show="find"] > section:not([data-group="find"]),
+#pageMixes[data-show="following"] > section:not([data-group="following"]),
+#pageMixes[data-show="downloaded"] > section:not([data-group="downloaded"]) { display: none !important; }
 .mix-section-head {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
   flex-wrap: wrap; margin: 0 0 12px;
@@ -302,6 +312,7 @@
   background: var(--bg-elevated); color: var(--text); border: 1px solid var(--border);
   border-radius: var(--radius-sm); padding: 5px 6px; font-size: 12px; font-family: inherit;
 }
+.mix-search-filters { margin: 14px 0 0; }
 .mix-status { margin-bottom: 10px; }
 .mix-count { font-size: 12px; color: var(--text-muted); }
 .mix-err { font-size: 12px; color: var(--red); margin-top: 4px; }
@@ -311,6 +322,7 @@
   background: none; border: none; padding: 0; margin-left: 6px; color: var(--accent);
   font-family: inherit; font-size: 12px; font-weight: 600; cursor: pointer; text-decoration: underline;
 }
+.mix-count > .mix-linkbtn:first-child { margin-left: 0; }
 .mix-list { display: flex; flex-direction: column; gap: 6px; }
 .mix-row {
   display: flex; align-items: center; gap: 12px; padding: 10px 12px;
@@ -322,6 +334,16 @@
   background: var(--bg-elevated); display: flex; align-items: center; justify-content: center;
   color: var(--text-muted); font-size: 22px;
 }
+.mix-thumb-play {
+  position: relative; flex-shrink: 0; padding: 0; border: none; background: none; border-radius: 8px;
+  cursor: pointer; line-height: 0;
+}
+.mix-thumb-ico {
+  position: absolute; right: 3px; bottom: 3px; width: 22px; height: 22px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center; padding-left: 2px; box-sizing: border-box;
+  background: rgba(0,0,0,.72); color: #fff; font-size: 10px; line-height: 1;
+}
+.mix-thumb-play:hover .mix-thumb-ico { background: var(--accent); color: #000; }
 .mix-avatar { width: 44px; height: 44px; border-radius: 50%; }
 .mix-thumb--empty, .mix-avatar--empty { border: 1px solid var(--border); }
 .mix-info { flex: 1; min-width: 0; }
@@ -329,8 +351,8 @@
   font-size: 14px; font-weight: 600; color: var(--text);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.mix-title a { color: inherit; text-decoration: none; }
-.mix-title a:hover { text-decoration: underline; }
+a.mix-src { text-decoration: none; }
+a.mix-src:hover { color: var(--accent); border-color: var(--accent); }
 .mix-meta { font-size: 12px; color: var(--text-muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mix-badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .mix-q, .mix-src, .mix-owned {
@@ -409,6 +431,23 @@
 .mix-dj-filters { margin-bottom: 10px; }
 .mix-master { margin: 2px 0 0; font-size: 13px; }
 
+/* A finger needs about 40 px. The manager shares .mix-chip and has no height to give
+   (its lists stand at their minimum on a small phone), so there only the ⋯ grows. */
+@media (hover: none), (pointer: coarse) {
+  #pageMixes .mix-chip, #pageMixes .mix-actions button, #pageMixes .btn-check-new, #pageMixes .mix-toggle,
+  #searchResults .mix-actions button, #pageMixDj .mix-actions button, .mix-dj-hero-actions .import-btn,
+  .mix-djcard .mix-follow-btn, .tag-more .btn-check-new, .mix-selects select, .mix-follow-opts select { min-height: 40px; }
+  .mix-chips, .mix-actions { gap: 8px; }
+  .mix-toggle input { width: 20px; height: 20px; }
+  .mix-linkbtn, .mix-count > .mix-linkbtn:first-child { padding: 12px 6px; margin: -12px -6px; }
+  /* The status lines stand right under each other: there the link makes its line taller
+     instead of reaching over the link of the next one. */
+  .mix-count > .mix-linkbtn, .mix-count > .mix-linkbtn:first-child { margin-block: 0; }
+  .mix-also .mix-linkbtn { margin-block: -6px; }   /* may wrap: the areas meet, the words stay free */
+  a.mix-src { position: relative; }
+  a.mix-src::after { content: ''; position: absolute; inset: -9px -4px; }
+}
+
 @media (max-width: 640px) {
   .mix-row, .mix-follow-main { flex-wrap: wrap; }
   .mix-row .mix-info, .mix-follow-main .mix-info { flex: 1 1 calc(100% - 80px); }
@@ -469,6 +508,7 @@
 .mixcut-readout label { display: inline-flex; align-items: center; gap: 6px; }
 .mixcut-time { width: 6.2em; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--border, #2a2a3a);
   background: var(--bg-input, #14141f); color: inherit; font: inherit; font-weight: 700; font-variant-numeric: tabular-nums; }
+.mixcut-time--bad { border-color: var(--red); }
 .mixcut-time:focus { outline: 2px solid var(--accent, #a3e635); outline-offset: 1px; }
 /* a source the server refuses (e.g. a track that is not in the user's own library) is final: say so plainly */
 .mixcut-status--bad { color: var(--danger, #ff6b6b); font-weight: 600; }
@@ -477,6 +517,7 @@
 .plm-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
 .plm-sub { margin: 4px 0 0; }
 .plm-mode { display: flex; gap: 6px; }
+.plm-hint-phone { display: none; margin: 0; font-size: 13px; color: var(--text-muted); }
 .plm-panes { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .plm-pane {
   min-width: 0; display: flex; flex-direction: column;
@@ -545,8 +586,9 @@
 .plm-ghost .plm-more { display: none; }
 body.plm-drag-active, body.plm-drag-active * { cursor: grabbing !important; }
 #pagePlManager.plm-busy .plm-count::after { content: ' · saving…'; color: var(--accent); }
-@media (hover: none) {
+@media (hover: none), (pointer: coarse) {
   .plm-handle { color: var(--text-muted); }
+  .plm-more { width: 40px; height: 40px; }
 }
 @media (max-width: 640px) {
   .plm-panes { grid-template-columns: 1fr; gap: 10px; }
@@ -554,7 +596,9 @@ body.plm-drag-active, body.plm-drag-active * { cursor: grabbing !important; }
   .plm-list { height: var(--plm-list-h, 34vh); min-height: 150px; }
   body.plm-active #feedbackFab { display: none; }
   .plm-head { margin-bottom: 10px; align-items: center; }
-  .plm-sub { display: none; }
+  /* The tab already says Manager; its line says what Move / Copy are about instead. */
+  .plm-head .page-title, .plm-sub { display: none; }
+  .plm-hint-phone { display: block; }
   .plm-pane-head { padding: 8px 8px 6px; }
   .plm-pane-tools { padding: 0 8px 6px; }
   .plm-select { padding: 7px 8px; }
