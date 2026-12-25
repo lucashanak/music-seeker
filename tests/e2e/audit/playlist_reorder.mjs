@@ -52,6 +52,9 @@ try {
   await page.waitForTimeout(1200);
   const shown = () => page.evaluate(() => [...document.querySelectorAll('#libraryTracks .card .song-title')].map(e => e.textContent.trim()));
   const drag = async (from, to) => {
+    // Clear of the player bar: at 900 px the last row lies under it and the press hits the bar.
+    await page.locator('#libraryTracks .card').nth(from).evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await page.waitForTimeout(200);
     const h = await page.locator('#libraryTracks .card .card-drag-handle').nth(from).boundingBox();
     const t = await page.locator('#libraryTracks .card').nth(to).boundingBox();
     await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);

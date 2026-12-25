@@ -23,7 +23,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 TREE=${2:-$(cd "$HERE/../../.." && pwd)}
 PORT=${MS_PORT:-18094}
 DIR=${MS_HARNESS_DIR:-${TMPDIR:-/tmp}/ms-remote-harness-$(id -u)}
-KEY=${MS_SSH_KEY:-$HOME/.ssh/yams_key}
+KEY=${MS_SSH_KEY:-}   # production is CT 126 (192.168.1.25) since 2026-12-11; the default key reaches it
 
 case "${1:-}" in
 start)
@@ -41,8 +41,8 @@ start)
   sed -i "s/__CACHE_BUST__/${STAMP}/g" "$DIR/app/static/index.html"
   for f in "$DIR"/app/static/js/*.js; do sed -i "s/\.js'/\.js?v=${STAMP}'/g" "$f"; done
   if [ ! -s "$DIR/data/users.json" ]; then
-    ssh -i "$KEY" -o ConnectTimeout=8 -o BatchMode=yes deploy@192.168.1.22 \
-      "sudo python3 -c \"import json;u=json.load(open('/home/yams/yams-server/config/music-seeker/users.json'));print(json.dumps({'claude_test':u['claude_test']}))\"" \
+    ssh ${KEY:+-i "$KEY"} -o ConnectTimeout=8 -o BatchMode=yes root@192.168.1.25 \
+      "python3 -c \"import json;u=json.load(open('/opt/music-seeker/data/users.json'));print(json.dumps({'claude_test':u['claude_test']}))\"" \
       > "$DIR/data/users.json.tmp" || { echo "could not read claude_test's record" >&2; rm -f "$DIR/data/users.json.tmp"; exit 2; }
     python3 -c "import json,sys;d=json.load(open(sys.argv[1]));assert list(d)==['claude_test']" "$DIR/data/users.json.tmp" \
       || { echo "record is not exactly claude_test" >&2; rm -f "$DIR/data/users.json.tmp"; exit 2; }

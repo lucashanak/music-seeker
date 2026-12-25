@@ -537,6 +537,18 @@ test('B6 v3 target: seek on a progressive stream reloads the finished file (seek
   assert.equal(a.currentTime, 42);
 });
 
+test('B6 v3 target: a progressive stream whose length the element already knows is reloaded too', async () => {
+  // Navidrome's MP3 transcode carries its frame count: a finite duration on a body with no Range.
+  const a = deck();
+  a._src = 'http://test.local/api/player/stream?name=L1&artist=x&progressive=1';
+  a.duration = 167;
+  V3.applyRemoteCommand('seek', 143);
+  assert.ok(!a.src.includes('progressive=1'), `reloaded without progressive: ${a.src}`);
+  assert.ok(a.log.some(l => l[0] === 'load'));
+  a.dispatchEvent(new Event('loadedmetadata'));
+  assert.equal(a.currentTime, 143);
+});
+
 test('B6 v3 target: seek on an ordinary deck sets the position', async () => {
   V3.applyRemoteCommand('seek', 42);
   assert.equal(deck().currentTime, 42);

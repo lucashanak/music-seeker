@@ -273,7 +273,7 @@ const scenarios = {
     };
     let nav = null, s = null, prog = false, t0 = 0, b = null, at = 40;
     const quick = [];
-    for (let tries = 0; tries < 5 && !prog; tries++) {
+    for (let tries = 0; tries < 12 && !prog; tries++) {   // 12: each run warms its pick in Navidrome's own transcode cache
       [nav, at] = await cold(at); at++;
       if (!nav) break;
       b = lib.find(t => t.artist !== nav.artist && styleOf(nav.camelot, t.camelot) === 'blend');
@@ -293,11 +293,23 @@ const scenarios = {
       while (Date.now() - t1 < 90000 && !learned) {
         const l = s.logs.map(x => x.t).find(x => x.startsWith('[DJ dur] learned'));
         if (l) learned = parseFloat(l.match(/learned ([\d.]+)s/)[1]);
+        // The element may know the length from the first bytes: Navidrome 0.65's MP3 transcode
+        // opens with an Info header that carries the frame count (seen 2026-12-11: flags 1,
+        // 4875 frames, in a body still being built). The engine then rightly asks nobody.
+        else if (Number.isFinite((await decks(s.page)).find(x => !x.paused)?.d)) break;
         else await sleep(500);
       }
       const d0 = await decks(s.page);
       const elDur = d0.find(x => !x.paused)?.d;
-      check('progressive: the deck learns the real length', learned > 30, `learned ${learned}s; element reports ${elDur}`);
+      const byElement = !learned && Number.isFinite(elDur);
+      if (byElement) {   // the truth to compare with is the server's finished file, not the element itself
+        const q = new URLSearchParams({ name: nav.name, artist: nav.artist });
+        let d = {};
+        for (const t2 = Date.now(); Date.now() - t2 < 90000 && !d.ready; d.ready || await sleep(1000))
+          d = await (await fetch(`${BASE}/api/player/stream-duration?${q}&token=${encodeURIComponent(tok)}`, { headers: { 'User-Agent': 'ms-review/1.0' } })).json().catch(() => ({}));
+        check('progressive: the element knows the real length from the stream\'s own header', d.ready && Math.abs(elDur - d.duration) <= 1, `element ${elDur}s, finished file ${d.duration}s`);
+        learned = d.ready ? d.duration : null;
+      } else check('progressive: the deck learns the real length', learned > 30, `learned ${learned}s; element reports ${elDur}`);
       // The point of learning it: the engine must be USING it while the element still
       // cannot tell (null here = Infinity through JSON). The total-time label is drawn
       // from the same value the transition trigger reads.
@@ -305,13 +317,20 @@ const scenarios = {
       const total = await s.page.evaluate(() => document.querySelector('#playerTimeTotal').textContent);
       const secs = (mmss) => { const [m, x] = String(mmss).split(':').map(Number); return m * 60 + x; };
       const want = `${Math.floor(learned / 60)}:${String(Math.floor(learned % 60)).padStart(2, '0')}`;
-      check('progressive: the engine uses it while the element still reports no duration', !Number.isFinite(elDur) && Math.abs(secs(total) - learned) <= 1,   // the log rounds to 0.1 s: 140.96 reads 2:21 there and 2:20 on screen
+      check(byElement ? 'progressive: the engine shows that length' : 'progressive: the engine uses it while the element still reports no duration', (byElement || !Number.isFinite(elDur)) && Math.abs(secs(total) - learned) <= 1,   // the log rounds to 0.1 s: 140.96 reads 2:21 there and 2:20 on screen
         `element=${elDur}, shown total=${total}, learned=${want}`);
       if (!learned) return;
       await waitCached(s.page, b);
       await s.page.evaluate(() => { window.__gain.length = 0; });
       await s.page.evaluate((to) => window.__m.eng.seekLocal(to), learned - 24); // the engine's seek: reloads the finished file
-      await s.page.waitForFunction(() => window.__gain.some(g => g.v < 1e-6 && g.m !== 'setValueAtTime'), null, { timeout: 45000 });
+      const seekAt = s.logs.length;
+      try {
+        await s.page.waitForFunction(() => window.__gain.some(g => g.v < 1e-6 && g.m !== 'setValueAtTime'), null, { timeout: 45000 });
+      } catch (e) {
+        e.diag = 'no fade-out within 45 s of the seek: ' + JSON.stringify({ seekTo: learned - 24, decks: await decks(s.page).catch(() => '?'),
+          title: await title(s.page).catch(() => '?'), logs: s.logs.slice(seekAt).map(l => l.t).slice(-12) });
+        throw e;
+      }
       await sleep(300);
       const trig = s.logs.map(l => l.t).filter(t => t.startsWith('[DJ auto]')).pop() || '';
       const rem = parseFloat((trig.match(/rem=([\d.]+)/) || [])[1]);

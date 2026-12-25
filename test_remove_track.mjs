@@ -1,7 +1,7 @@
 // test_remove_track.mjs — Reproduce remove/delete from playlist context menu bug
 import { chromium } from 'playwright';
 
-const BASE = 'http://192.168.1.22:8090';
+const BASE = 'http://192.168.1.25:8090';
 const USER = 'claude_test';
 const PASS = process.env.MS_TEST_PASS;
 if (!PASS) { console.error('Set MS_TEST_PASS before running this harness.'); process.exit(1); }
