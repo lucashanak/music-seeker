@@ -74,6 +74,7 @@ async function run(vp) {
       if (/^\/api\/artist\/.*\/top$/.test(p)) return json(r, { tracks: many(5, (i) => track(i)) });
       if (/^\/api\/album\/.*\/tracks$/.test(p)) return st.fail === 'album' ? json(r, { detail: 'boom' }, 502) : json(r, { tracks: many(20, (i) => track(i)) });
       if (/^\/api\/genre\//.test(p)) return st.fail === 'genre' ? json(r, { detail: 'boom' }, 502) : json(r, { tracks: many(20, (i) => track(i)) });
+      if (/show\/slow\//.test(p)) { await wait(1200); return json(r, { name: 'UX slow show', publisher: 'UX', episodes: [] }); }
       if (/^\/api\/spotify\/show\//.test(p)) return json(r, { name: 'UX show', publisher: 'UX', episodes: [{ type: 'episode', id: 'e1', name: 'One', artist: 'UX' }] });
       if (p === '/api/genres') return json(r, { genres: many(26, (i) => ({ id: `${i}`, name: `Genre ${i}` })) });
       return r.continue();
@@ -91,6 +92,8 @@ async function run(vp) {
 
     // ── the field and the type row ──
     await step('field', async () => {
+      const full = page.viewportSize();
+      if (vp === 'phone') await page.setViewportSize({ width: 360, height: 740 });
       const f = await page.evaluate(() => {
         const i = document.querySelector('#searchInput'); const c = document.querySelector('#searchClear');
         const cs = getComputedStyle(i); const g = document.createElement('canvas').getContext('2d'); g.font = `${cs.fontSize} ${cs.fontFamily}`;
@@ -99,6 +102,7 @@ async function run(vp) {
           label: i.getAttribute('aria-label'), key: i.getAttribute('enterkeyhint'), w: r.width, h: r.height, clear: c.getAttribute('aria-label') };
       });
       check('the hint fits the search field', f.need <= f.room, `${f.need} of ${f.room} px`);
+      await shot('field'); await page.setViewportSize(full);
       check('field and clear button have names, the keyboard a search key', f.label && f.clear && f.key === 'search', JSON.stringify(f));
       check('the clear button is 40 px', f.w >= 40 && f.h >= 40, `${f.w}x${f.h}`);
     });
@@ -248,6 +252,12 @@ async function run(vp) {
       await page.evaluate(() => window.__t.spotify.loadShowDetail('x', '', 'search'));
       const n = await text('#showDetailCount');
       check('one episode is "1 episode"', n === '1 episode', n);
+      await page.goBack(); await wait(400);
+      await page.evaluate(() => { window.__t.spotify.loadShowDetail('slow', '', 'search'); }); await wait(200);
+      await page.goBack(); await wait(300);
+      await page.evaluate(() => window.__t.spotify.loadShowDetail('x', '', 'search')); await wait(1300);
+      const late = await text('#showDetailName');
+      check('a slow podcast does not replace the one opened after it', late === 'UX show', late);
       await page.goBack(); await wait(400);
     });
 

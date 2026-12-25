@@ -108,7 +108,26 @@ async function run(vp) {
 
     // ── the hero and the first screen ──
     await page.evaluate(() => document.body.classList.add('player-active'));
-    await openBig();
+    if (phone) {
+      const full = page.viewportSize();
+      await openList(); await page.setViewportSize({ width: 360, height: 740 }); await wait(200);
+      const h = await page.evaluate(() => {
+        const t = document.querySelector('#libraryList .page-title'), b = document.querySelector('#newLibPlaylist');
+        const r = document.createRange(); r.selectNodeContents(t);
+        return { lines: new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size, text: Math.round(r.getBoundingClientRect().right),
+          first: Math.round(document.querySelector('#importPlaylistBtn').getBoundingClientRect().left), end: Math.round(b.getBoundingClientRect().right), page: document.documentElement.scrollWidth };
+      });
+      check('the page heading stays on one line beside its buttons at 360 px', h.lines === 1 && h.text < h.first && h.end <= 360 && h.page <= 361, JSON.stringify(h));
+      await shot('list-360'); await page.setViewportSize(full);
+    }
+    await openBig(); await tools();
+    const range = await page.evaluate(() => [...document.querySelectorAll('#libraryDetail .bpm-range-input')].map((i) => {
+      const cs = getComputedStyle(i), g = document.createElement('canvas').getContext('2d'); g.font = `${cs.fontSize} ${cs.fontFamily}`;
+      return { need: Math.ceil(g.measureText(i.placeholder).width), room: Math.floor(i.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - 15) };   // 15: the spin buttons
+    }));
+    check('Min and Max fit their tempo fields', range.length === 2 && range.every((r) => r.need <= r.room), JSON.stringify(range));
+    await shot('range');
+    if (phone && await vis('#libToolsBtn')) await js('#libToolsBtn');
     await shot('detail');
     if (phone) {
       const rows = () => page.evaluate(() => { const top = document.querySelector('.bottom-nav').getBoundingClientRect().top; return [...document.querySelectorAll('#libraryTracks .song-row')].filter((r) => { const b = r.getBoundingClientRect(); return b.top >= 0 && b.bottom <= top; }).length; });

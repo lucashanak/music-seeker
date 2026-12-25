@@ -232,7 +232,7 @@ export function getRemoteState() {
   }
   return {
     playing: _castField('playing', 'boolean') ?? _localPlaying(),
-    position_seconds: _castPosition() ?? (audio.currentTime || 0),
+    position_seconds: _castPosition() ?? _savePos(),
     duration: _castDuration() ?? (_getDuration() || 0),
     volume: store.playerVolume,
     index: i,
@@ -356,9 +356,12 @@ export function seekLocal(to) {
  *  the position Play starts from. A streamed mix may reload to seek, so it gets one seek
  *  after the last press; a cast goes to the receiver. */
 const _primedPending = () => audio.readyState === 0 && !!_primed.src && audio.src === _primed.src;   // until its metadata
+/** The position to save, report and paint: a primed track not played yet stands where it
+ *  will start, whatever the empty element says. */
+const _savePos = () => (_primedPending() ? _primed.pos : (audio.currentTime || 0));
 const _arrowSeek = createSeekNudger({
   position: () => store.castDevice ? cast.castPosition() : _primedPending() ? _primed.pos : _mixPos(),
-  clock: () => store.castDevice ? cast.castPosition() : _primedPending() ? _primed.pos : (audio.currentTime || 0),
+  clock: () => store.castDevice ? cast.castPosition() : _savePos(),
   duration: () => cast.castSeekDuration(_getDuration),
   cheap: () => !store.castDevice && (_primedPending() || !isMixStreamSrc(String(audio.src || ''))),
   seek: (t) => {
@@ -1002,7 +1005,7 @@ async function saveQueueNow(force, opts) {
     const body = {
       queue: store.playerQueue,
       current_index: store.playerIndex,
-      position_seconds: store.castDevice ? cast.castPosition() : (audio.currentTime || 0),
+      position_seconds: store.castDevice ? cast.castPosition() : _savePos(),
       volume: store.playerVolume,
       playlist_mode: store.playlistMode,
       shuffle_order: serializeShuffleOrder(),
@@ -1296,7 +1299,7 @@ export function init() {
     if (store.castDevice) return;   // the receiver's position is painted by cast.js
     const dur = _getDuration();
     if (!dur) return;
-    const cur = _arrowSeek.display() ?? audio.currentTime;   // a held arrow key: where it will land
+    const cur = _arrowSeek.display() ?? _savePos();   // a held arrow key: where it will land
     const pct = (cur / dur) * 100;
     $('#playerProgressFill').style.width = pct + '%';
     $('#playerTimeCurrent').textContent = fmtTime(cur);
@@ -1640,7 +1643,7 @@ export function init() {
         if (store.deviceId) xhr.setRequestHeader('X-Device-ID', store.deviceId);
         xhr.send(JSON.stringify({
           queue: store.playerQueue, current_index: store.playerIndex,
-          position_seconds: store.castDevice ? cast.castPosition() : (audio.currentTime || 0), volume: store.playerVolume,
+          position_seconds: store.castDevice ? cast.castPosition() : _savePos(), volume: store.playerVolume,
           playlist_mode: store.playlistMode,
           shuffle_order: serializeShuffleOrder(),
           radio_mode: !!store.radioMode,

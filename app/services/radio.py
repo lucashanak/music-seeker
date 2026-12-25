@@ -533,12 +533,13 @@ async def _gather_taste_tracks(user: dict | None) -> list[dict]:
     # (a) Spotify: liked + me/top/tracks (needs per-user OAuth or global token)
     creds = None
     have_spotify = False
-    if user is not None and spotify.SPOTIFY_CLIENT_ID and spotify.api_available():
+    if user is not None and spotify.SPOTIFY_CLIENT_ID:
         try:
             from app.dependencies import _user_spotify_creds
             creds = _user_spotify_creds(user)
             # creds is a dict (per-user) OR None with a global refresh token present
-            have_spotify = bool(creds) or bool(spotify._get_global_refresh_token())
+            have_spotify = (spotify.api_available(creds)
+                            and (bool(creds) or bool(spotify._get_global_refresh_token())))
         except Exception:
             have_spotify = False
 

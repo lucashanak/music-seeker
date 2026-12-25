@@ -4,7 +4,7 @@ import { store } from './store.js';
 import { $, $$, esc, showToast, showPlaylistPicker } from './utils.js';
 import { singleAddMessage } from './pladdmsg.js';
 import { apiJson } from './api.js';
-import { attachContextMenu, wasLongPress } from './contextmenu.js';
+import { attachContextMenu, wasLongPress, makeKebabButton } from './contextmenu.js';
 import { getPlayerModule } from './player_active.js';
 
 let recsCache = [];
@@ -665,15 +665,16 @@ function _attachRecsHandlers(el) {
       }
     });
   });
-  attachContextMenu(el, {
-    selector: '.rec-item',
-    getItem: (targetEl) => {
-      const idx = parseInt(targetEl.dataset.recIdx);
-      const item = recsCache[idx];
-      if (!item) return null;
-      return { item, type: 'recommendation', context: { recIndex: idx } };
-    },
+  const info = (row) => {
+    const idx = parseInt(row.dataset.recIdx);
+    const item = recsCache[idx];
+    return item ? { item, type: 'recommendation', context: { recIndex: idx } } : null;
+  };
+  // Shown on touch in place of the playlist icon and the ✕ (player.css): both are in the menu.
+  $$('.rec-item', el).forEach(row => {
+    $('.rec-actions', row).appendChild(makeKebabButton(() => info(row), { className: 'kebab-rec' }));
   });
+  attachContextMenu(el, { selector: '.rec-item', getItem: info });
 }
 
 function renderRecs() {

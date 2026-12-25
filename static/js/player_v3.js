@@ -498,8 +498,10 @@ function _takeOverHealthyWait(deck) {
 let _xfPrev = null;        // the DJ data _startCrossfade moved
 let _incomingWait = null;   // the wait of a mix that is to FADE IN: { mine() } while it is the one that counts
 /** The position to save/report: while a mix waits to fade in, the index is the mix's but the
- *  deck that plays is still the old track — its clock is not the mix's position. */
-const _savePos = () => (_incomingWait && _incomingWait.mine() ? 0 : (_activeDeckEl().currentTime || 0));
+ *  deck that plays is still the old track — its clock is not the mix's position. A primed
+ *  track not played yet stands where it will start. */
+const _savePos = () => (_incomingWait && _incomingWait.mine() ? 0
+  : _restoreLive() ? _restorePos : (_activeDeckEl().currentTime || 0));
 
 /** A mix loaded on the inactive deck while another track plays was refused before it could
  *  start (WebKit's bytes=0-1 probe gets 503 while the build runs). The track that plays is left
@@ -2979,7 +2981,7 @@ export function playingRec() { return _currentRecItem; }
  *  played yet: where it will start). */
 export function localPosition() {
   if (_currentRecItem) return 0;
-  return _restoreLive() ? _restorePos : _savePos();
+  return _savePos();
 }
 /** Undo of Clear (queue.js): the current row back on the bar and on the deck, paused at
  *  `pos`. While casting the deck stays out of it. */
@@ -3343,7 +3345,7 @@ export function init() {
       // its status). A local deck that still fires timeupdate — paused at the hand-over
       // position — painted its own time over it: the display flipped between the two.
       if (!store.castDevice) {
-        const cur = _arrowSeek.display() ?? deck.currentTime;   // a held arrow key: where it will land
+        const cur = _arrowSeek.display() ?? (_restoreLive() ? _restorePos : deck.currentTime);   // a held arrow key: where it will land
         const pct = (cur / dur) * 100;
         $('#playerProgressFill').style.width = pct + '%';
         $('#playerTimeCurrent').textContent = fmtTime(cur);

@@ -55,7 +55,11 @@ async function run(vp, engine) {
     // ── the fakes ──
     // The page casts only to the receiver chosen in the settings (cast.js _resolveRenderer).
     const receiver = (await page.evaluate(() => fetch('/api/settings', { headers: { Authorization: 'Bearer ' + localStorage.getItem('ms_token') } }).then((r) => r.json()))).dlna_renderer_url || 'http://192.0.2.1/';
-    await context.route('**/api/player/queue**', (r) => (r.request().method() === 'GET' ? json(r, { queue: [] }) : json(r, { status: 'ok' })));
+    await context.route('**/api/player/queue**', (r) => {
+      if (r.request().method() === 'GET') return json(r, { queue: [] });
+      calls.push({ op: 'player/queue', body: r.request().postDataJSON() });
+      return json(r, { status: 'ok' });
+    });
     await context.route('**/api/player/stream?**', (r) => {
       const m = /^bytes=(\d+)-(\d*)/.exec(r.request().headers().range || '');
       const from = m ? +m[1] : 0, to = m && m[2] ? Math.min(+m[2], SOUND.length - 1) : SOUND.length - 1;
@@ -292,6 +296,16 @@ async function run(vp, engine) {
         return out;
       }, list);
       check(`${tag}: recommendation, device and queue header buttons fit a finger`, !small.length, small.join(' | '));
+      const more = await page.evaluate(async (l) => {
+        const b = [...document.querySelectorAll(`${l} .rec-item .rec-actions button`)].filter((x) => x.offsetParent);
+        const k = b.find((x) => x.matches('.kebab-btn')); if (!k) return { row: b.length };
+        const row = k.closest('.rec-item'), name = row.querySelector('.rec-name'); k.scrollIntoView({ block: 'center' }); k.click();
+        const items = [...document.querySelectorAll('.ctx-menu .ctx-menu-item')];
+        const labels = items.map((x) => x.textContent.trim()), was = name.textContent;
+        items.find((x) => /Dismiss/.test(x.textContent))?.click(); await new Promise((d) => setTimeout(d, 300));
+        return { labels, was, room: name.clientWidth, still: [...document.querySelectorAll(`${l} .rec-name`)].some((x) => x.textContent === was) };
+      }, list);
+      check(`${tag}: a recommendation can be dismissed from its ⋯`, more.labels && more.labels.some((x) => /playlist/i.test(x)) && more.still === false, JSON.stringify(more));
       await page.evaluate((l) => { const e = document.querySelector(l); e.scrollTop = e.scrollHeight; }, list); await wait(200);
       await shot('recs');
       if (vp === 'phone') { await page.evaluate(() => document.querySelector('#fpQueuePanelClose').click()); await wait(600); }
@@ -339,6 +353,7 @@ async function run(vp, engine) {
 
     // ── Clear, and back ──
     await play(3); await until(async () => (await st()).t > 1);
+    await page.evaluate(() => window.__t.eng.seekToFraction(0.4)); await until(async () => (await st()).t > 72.5);
     await openFull();
     await page.evaluate(() => { window.__q = window.__t.store.playerQueue; });
     if (vp === 'phone') { await page.evaluate(() => document.querySelector('#fpQueueTop').click()); await wait(500); }
@@ -355,9 +370,14 @@ async function run(vp, engine) {
     const st2 = await st();
     const writes = since(n1, /replace-by-name/).map((c) => c.body.tracks.length);
     check(`${tag}: Undo puts the queue back, paused, on the server too`, back.same && back.bar && st2.i === 3 && !st2.playing && back.title === 'Queue track number 3' && writes.at(-1) === 14, `${JSON.stringify(back)} index ${st2.i}, Up Next writes ${writes}`);
+    await wait(1500);   // the queue is saved two seconds after the change
+    const where = await page.evaluate(() => ({ t: document.querySelector('#playerTimeCurrent').textContent, fill: parseFloat(document.querySelector('#playerProgressFill').style.width) }));
+    const saved = since(n1, /^player\/queue/).map((c) => c.body.position_seconds);
+    check(`${tag}: … where it was, on the bar and in the saved queue`, /^1:1\d$/.test(where.t) && where.fill > 39 && where.fill < 45 && saved.at(-1) > 71 && saved.at(-1) < 80, `${JSON.stringify(where)}, saved ${saved}`);
     if (undo) {
       await page.evaluate(() => document.querySelector('#playerPlayPause').click());
-      check(`${tag}: … and it plays on from there`, await until(async () => (await st()).t > 1, 8000));
+      const on = await until(async () => { const x = await st(); return x.playing && x.t > 1 && x; }, 8000);
+      check(`${tag}: … and it plays on from there`, on && on.t > 71 && on.t < 85, JSON.stringify(on));
     }
     // ── a recommendation playing outside the queue ──
     const rec = (empty) => page.evaluate(async (e) => {
@@ -404,6 +424,37 @@ async function run(vp, engine) {
     await down(0.4); await up(); await wait(500);
     const rc = since(n0, /remote\/command/), local = await page.evaluate(() => { const { store } = window.__t; const n = window.__sets.length; store.remoteTarget = null; store.remoteDevices = {}; return n; });
     check(`${tag}: remote control: one seek command, nothing here`, rc.length === 1 && /seek/.test(rc[0].body.action) && local === 0, `${rc.map((c) => c.body.action)}, ${local} local`);
+
+    // ── Back with the DJ controls open; "Show artist" from inside the player ──
+    await play(3); await until(async () => (await st()).t > 0.3);
+    const flags = () => page.evaluate(() => { const { store } = window.__t; return { full: !!store.fullPlayerOpen, queue: !!(store.fpQueuePanelOpen || store.queuePanelOpen), page: store.currentPage,
+      drawer: document.querySelector('#fpDjPanel').classList.contains('open'), at: (history.state || {}).layer || (history.state || {}).page }; });
+    if (engine === 'dj') {
+      await openFull(); await page.click('#fpDjPanelBtn'); await wait(400);
+      await page.goBack(); await wait(600);
+      let f = await flags();
+      check(`${tag}: Back closes the DJ controls, not the player`, f.full && !f.drawer && f.at === 'fullPlayer', JSON.stringify(f));
+      await openFull();
+      if (!(await flags()).drawer) await page.click('#fpDjPanelBtn');
+      await wait(400);
+      await page.evaluate(() => document.querySelector('#fpClose').click()); await wait(600);
+      await openFull(); f = await flags();
+      check(`${tag}: … and a closed player does not reopen under them`, f.full && !f.drawer, JSON.stringify(f));
+      if (f.drawer) await page.evaluate(() => document.querySelector('#fpDjPanelClose').click());
+    }
+    if ((await flags()).full) { await page.evaluate(() => document.querySelector('#fpClose').click()); await wait(600); }
+    await context.route('**/api/search?**', (r) => json(r, { results: [] }));
+    await page.evaluate(() => document.querySelector('.bnav-btn[data-page="discover"], .nav-btn[data-page="discover"]').click()); await wait(500);
+    const from = (await flags()).page;
+    await openFull();
+    if (vp === 'phone') { await page.evaluate(() => document.querySelector('#fpQueueTop').click()); await wait(500); }
+    await page.evaluate((l) => { document.querySelectorAll(`${l} .queue-item .kebab-btn`)[4].click(); [...document.querySelectorAll('.ctx-menu .ctx-menu-item')].find((x) => /Show artist/.test(x.textContent)).click(); }, vp === 'phone' ? '#fpQueuePanelList' : '#fpQueueList');
+    await wait(1000);
+    const there = await flags();
+    check(`${tag}: "Show artist" on a queue row uncovers the results`, from === 'discover' && there.page === 'search' && !there.full && !there.queue && there.at === 'search', JSON.stringify(there));
+    await page.goBack(); await wait(600);
+    const again = await flags();
+    check(`${tag}: … and one Back returns to the page it came from`, again.page === 'discover' && !again.full && !again.queue, JSON.stringify(again));
 
     check(`${tag}: no page errors`, !s.errors.length, s.errors.slice(0, 2).join(' | '));
   } catch (e) {

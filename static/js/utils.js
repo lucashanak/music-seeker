@@ -159,6 +159,13 @@ export function scrollTopAfterBack() {
   _topWhenSettled = store._ignorePopstate;
 }
 
+// Resolves once no historyBack() is on its way: a pushState made earlier would land
+// under the traversal and be lost.
+let _onSettled = [];
+export function historySettled() {
+  return store._ignorePopstate ? new Promise((done) => _onSettled.push(done)) : Promise.resolve();
+}
+
 // For the router's popstate handler: true when the event answers historyBack().
 export function ownPopstate() {
   if (!store._ignorePopstate) return false;
@@ -168,11 +175,14 @@ export function ownPopstate() {
     _backsWaiting = 0;
     store._ignorePopstate = true;
     history.go(-n);
-  } else if (_topWhenSettled) {
+    return true;
+  }
+  if (_topWhenSettled) {
     _topWhenSettled = false;
     window.scrollTo(0, 0);
     requestAnimationFrame(() => window.scrollTo(0, 0));
   }
+  _onSettled.splice(0).forEach((done) => done());
   return true;
 }
 

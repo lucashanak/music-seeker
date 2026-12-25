@@ -314,7 +314,7 @@ async def import_from_url(url: str, creds: dict | None = None) -> dict:
             raise _upstream_error(e, "Deezer") from e
     else:
         result = None
-        if spotify.api_available():
+        if spotify.api_available(creds):
             try:
                 result = await _spotify_api_import(kind, item_id, creds)
             except Exception as e:
@@ -498,7 +498,7 @@ async def import_from_text(text: str, creds: dict | None = None) -> dict:
     async def resolve_all() -> None:
         if spotify_ids:
             unique_ids = list(dict.fromkeys(spotify_ids))
-            if spotify.api_available():
+            if spotify.api_available(creds):
                 try:
                     await _resolve_spotify_ids_api(unique_ids, creds, spotify_map)
                     sources.add("api")

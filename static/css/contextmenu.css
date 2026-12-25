@@ -16,7 +16,7 @@
   -webkit-user-select: none;
   max-height: calc(100vh - 16px);
   max-height: calc(100dvh - 16px);
-  overflow: hidden auto;
+  overflow-x: hidden; overflow-y: auto;   /* the two-value shorthand is dropped by WebKit before 16 */
   overscroll-behavior: contain;
 }
 

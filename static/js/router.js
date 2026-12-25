@@ -184,6 +184,11 @@ function handlePopstate(e) {
   // The Devices popover has no history entry of its own, so this press has taken the one
   // of the layer or page under it: step forward onto it again.
   if (closeDevicesPopover()) { store._ignorePopstate = true; history.forward(); return; }
+  // The DJ controls drawer has none either; left open it would cover the reopened player.
+  if (window.__djPanelOpen) {
+    import('./djpanel.js').then(m => m.closeDjPanelFromRouter());
+    store._ignorePopstate = true; history.forward(); return;
+  }
   // Close overlays next
   if (store.fpQueuePanelOpen) { closeFpQueuePanel(true); return; }
   if (store.queuePanelOpen) { closeQueuePanel(true); return; }

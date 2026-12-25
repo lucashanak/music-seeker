@@ -9,7 +9,7 @@
 // The getItem callback receives the deepest element with `data-ctx-item` (or a
 // fallback selector). Returning null cancels the menu.
 
-import { $, esc, showToast, showPlaylistPicker } from './utils.js';
+import { $, esc, showToast, showPlaylistPicker, historySettled } from './utils.js';
 import { singleAddMessage, batchAddMessage } from './pladdmsg.js';
 import { apiJson } from './api.js';
 import { openModal } from './downloads.js';
@@ -684,9 +684,18 @@ async function _addAlbumToNavidromePlaylist(album) {
   }
 }
 
-function _searchFor(searchType, q) {
+async function _searchFor(searchType, q) {
   const input = $('#searchInput');
   if (!input) return;
+  // The results are on a page: whatever covers it goes first, top layer first, and its
+  // history entries with it.
+  if (store.queuePanelOpen || store.fullPlayerOpen) {
+    const [queue, player] = await Promise.all([import('./queue.js'), import('./fullplayer.js')]);
+    queue.closeFpQueuePanel();
+    queue.closeQueuePanel();
+    player.closeFullPlayer();
+  }
+  await historySettled();
   input.value = q;
   store.searchType = searchType;
   document.querySelectorAll('.type-btn').forEach(b => b.classList.toggle('active', b.dataset.type === searchType));

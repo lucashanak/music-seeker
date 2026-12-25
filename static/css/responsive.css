@@ -143,6 +143,7 @@
   .page-title { font-size: 22px; }
 
   .search-input { padding: 14px 44px 14px 46px; font-size: 15px; }
+  .search-input:placeholder-shown { padding-right: 12px; }
   .btn-mic { width: 48px; height: 48px; }
 
   /* Playlist hero stacks on mobile */

@@ -78,7 +78,7 @@ async def get_app_token(creds: dict | None = None) -> str:
             headers={"Content-Type": "application/x-www-form-urlencoded"},
         )
         # A 400 without a user's own client id is about this app: no request can work.
-        _check_token_response(resp, app_level=not (creds or {}).get("client_id"))
+        _check_token_response(resp, cid, app_level=not (creds or {}).get("client_id"))
         data = resp.json()
 
     _token_cache[key] = {"access_token": data["access_token"], "expires_at": time.time() + data.get("expires_in", 3600)}
@@ -118,7 +118,7 @@ async def get_user_token(creds: dict | None = None) -> str:
             headers={"Content-Type": "application/x-www-form-urlencoded"},
         )
         # Here a 400 may be one user's revoked token: only the account wording latches.
-        _check_token_response(resp, app_level=False)
+        _check_token_response(resp, cid, app_level=False)
         data = resp.json()
 
     _token_cache[key] = {"access_token": data["access_token"], "expires_at": time.time() + data.get("expires_in", 3600)}
@@ -146,52 +146,66 @@ class SpotifyUnavailable(RuntimeError):
 # short because the condition is externally recoverable — Spotify's own message
 # says a subscription change takes a few hours to propagate — so the latch must
 # expire and retry rather than require a restart.
+#
+# The refusal is about ONE Spotify app, so the latch is held per client id: a user may
+# have connected an app of their own, and neither side may switch the other off.
 _API_DISABLED_TTL = 900  # 15 min
-_api_disabled_until = 0.0
-_api_disabled_reason = ""
+_api_disabled: dict[str, tuple[float, str]] = {}  # client id -> (until, reason)
 
 # 403s that are about the app/account, not about this particular request.
 _ACCOUNT_403_MARKERS = ("premium subscription", "subscription required")
 
 
-def api_available() -> bool:
-    """False while the account-level failure latch is held."""
-    return time.time() >= _api_disabled_until
+def _client_id(creds: dict | None) -> str:
+    return (creds or {}).get("client_id") or SPOTIFY_CLIENT_ID
+
+
+def _latched(cid: str) -> tuple[float, str]:
+    return _api_disabled.get(cid, (0.0, ""))
+
+
+def api_available(creds: dict | None = None) -> bool:
+    """False while the failure latch is held for the app `creds` use (default: the server's)."""
+    return time.time() >= _latched(_client_id(creds))[0]
 
 
 def api_status() -> dict:
-    """Health for the version endpoint and diagnostics."""
+    """Health of the server's own app, for the version endpoint and diagnostics."""
+    until, reason = _latched(SPOTIFY_CLIENT_ID)
     return {
         "available": api_available(),
-        "reason": "" if api_available() else _api_disabled_reason,
-        "retry_in": max(0, int(_api_disabled_until - time.time())),
+        "reason": "" if api_available() else reason,
+        "retry_in": max(0, int(until - time.time())),
     }
 
 
-def _latch_unavailable(reason: str) -> None:
-    global _api_disabled_until, _api_disabled_reason
-    if api_available():  # log the transition once, not once per call
-        logger.warning("Spotify API disabled for %ds: %s", _API_DISABLED_TTL, reason)
-    _api_disabled_until = time.time() + _API_DISABLED_TTL
-    _api_disabled_reason = reason
+def _latch_unavailable(cid: str, reason: str) -> None:
+    now = time.time()
+    if now >= _latched(cid)[0]:  # log the transition once, not once per call
+        logger.warning("Spotify API disabled for %ds (%s app): %s", _API_DISABLED_TTL,
+                       "server's" if cid == SPOTIFY_CLIENT_ID else "a user's own", reason)
+    for old in [c for c, (until, _) in _api_disabled.items() if now >= until]:
+        del _api_disabled[old]
+    _api_disabled[cid] = (now + _API_DISABLED_TTL, reason)
 
 
-def _check_token_response(resp: httpx.Response, app_level: bool) -> None:
-    """Raise for a refused token request, latching the API off when the refusal is
+def _check_token_response(resp: httpx.Response, cid: str, app_level: bool) -> None:
+    """Raise for a refused token request, latching that app off when the refusal is
     about the app itself. The body is logged: the status alone never said why."""
     if resp.status_code < 400:
         return
     body = (resp.text or "")[:300].strip()
     logger.warning("Spotify token request refused: HTTP %d %s", resp.status_code, body)
     if (app_level and resp.status_code == 400) or any(m in body.lower() for m in _ACCOUNT_403_MARKERS):
-        _latch_unavailable(body or f"token HTTP {resp.status_code}")
+        _latch_unavailable(cid, body or f"token HTTP {resp.status_code}")
         raise SpotifyUnavailable(f"Spotify API unavailable: {body}")
     resp.raise_for_status()
 
 
 async def spotify_get(endpoint: str, params: dict | None = None, user: bool = False, creds: dict | None = None) -> dict:
-    if not api_available():
-        raise SpotifyUnavailable(f"Spotify API unavailable: {_api_disabled_reason}")
+    cid = _client_id(creds)
+    if not api_available(creds):
+        raise SpotifyUnavailable(f"Spotify API unavailable: {_latched(cid)[1]}")
     token = await (get_user_token(creds) if user else get_app_token(creds))
     async with httpx.AsyncClient() as client:
         resp = await client.get(
@@ -202,7 +216,7 @@ async def spotify_get(endpoint: str, params: dict | None = None, user: bool = Fa
         if resp.status_code == 403:
             body = (resp.text or "")[:300]
             if any(m in body.lower() for m in _ACCOUNT_403_MARKERS):
-                _latch_unavailable(body.strip())
+                _latch_unavailable(cid, body.strip())
                 raise SpotifyUnavailable(f"Spotify API unavailable: {body.strip()}")
         resp.raise_for_status()
         return resp.json()

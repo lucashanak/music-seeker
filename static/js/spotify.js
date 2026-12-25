@@ -436,7 +436,9 @@ export async function loadShowDetail(id, url, fromPage, feedUrl) {
   });
 }
 
+let _episodesAsk = 0;   // the podcast asked for last: a late answer for another one is dropped
 async function _loadEpisodes(id) {
+  const ask = ++_episodesAsk;
   const episodesEl = $('#showEpisodes');
   episodesEl.innerHTML = Array(8).fill('<div class="skeleton skeleton-card"></div>').join('');
   const subBtn = $('#subscribeShow');
@@ -445,6 +447,7 @@ async function _loadEpisodes(id) {
   subBtn.style.opacity = '1';
   try {
     const data = await apiJson(`/api/spotify/show/${id}/episodes`);
+    if (ask !== _episodesAsk) return;
     if (data.feed_url) store.currentShowFeedUrl = data.feed_url;
     store.currentShowEpisodes = data.episodes.map(e => ({ name: e.name, artist: e.artist, album: e.artist, image: e.image || '', url: e.url, type: 'episode' }));
     setArt($('#showDetailImg'), data.image);
@@ -455,13 +458,14 @@ async function _loadEpisodes(id) {
     // Check if already subscribed
     try {
       const subsData = await apiJson('/api/podcasts/subs');
-      if (subsData.subs.some(s => s.spotify_id === id)) {
+      if (ask === _episodesAsk && subsData.subs.some(s => s.spotify_id === id)) {
         subBtn.textContent = 'Subscribed';
         subBtn.disabled = true;
         subBtn.style.opacity = '0.5';
       }
     } catch {}
   } catch (e) {
+    if (ask !== _episodesAsk) return;
     showErrorWithRetry(episodesEl, `Failed to load episodes: ${e.message}`, () => _loadEpisodes(id));
   }
 }

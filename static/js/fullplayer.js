@@ -462,6 +462,7 @@ export function closeFullPlayer(fromPopstate) {
   if (!store.fullPlayerOpen) return;
   // Close fp queue panel first if open
   if (store.fpQueuePanelOpen) closeFpQueuePanel(true);
+  if (window.__djPanelOpen) djPanel.closeDjPanelFromRouter();
   const fp = $('#fullPlayer');
   fp.classList.remove('open');
   fp.style.transform = '';

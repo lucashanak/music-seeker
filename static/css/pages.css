@@ -211,6 +211,7 @@
   background: none; border: 1px solid var(--accent); border-radius: var(--radius-sm);
   color: var(--accent); font-size: 12px; padding: 4px 10px; cursor: pointer; white-space: nowrap;
 }
+@media (max-width: 400px) { .btn-check-new .long { display: none; } }
 .btn-check-new:hover, .btn-dl-missing:hover { background: var(--accent); color: #000; }
 .missing-ep-row {
   display: flex; align-items: center; gap: 12px;
