@@ -3,11 +3,13 @@
   position: fixed; right: 0; top: 0; bottom: 0; width: 400px; z-index: 150;
   background: var(--bg-card);
   border-left: 1px solid var(--border);
-  transform: translateX(100%); transition: transform .3s cubic-bezier(.4,0,.2,1);
+  /* visibility: a closed panel must not take Tab stops (modal.css has the pattern). */
+  transform: translateX(100%); visibility: hidden;
+  transition: transform .3s cubic-bezier(.4,0,.2,1), visibility 0s .3s;
   display: flex; flex-direction: column;
   box-shadow: -8px 0 40px rgba(0,0,0,.4);
 }
-.downloads-panel.open { transform: translateX(0); }
+.downloads-panel.open { transform: translateX(0); visibility: visible; transition-delay: 0s; }
 
 .panel-header {
   padding: 20px 24px; border-bottom: 1px solid var(--border);

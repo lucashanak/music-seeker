@@ -1,7 +1,7 @@
 // fullplayer.js — Full player UI, open/close, sync, volume, desktop split
 
 import { store } from './store.js';
-import { $, fmtTime, showToast, historyBack, setArt} from './utils.js';
+import { $, fmtTime, showToast, historyBack, setArt, rememberFocus, returnFocus } from './utils.js';
 import { apiJson } from './api.js';
 import { castDuration, castToggle } from './cast.js';
 import { renderQueueInto, renderQueue, openFpQueuePanel, closeFpQueuePanel, closeQueuePanel, scrollToNowPlaying, resetShuffleOrder } from './queue.js';
@@ -431,6 +431,7 @@ export function openFullPlayer() {
     $('#fpTimeTotal').textContent = fmtTime(_a.duration);
   }
   if (updatePlayPauseIcon && !store.remoteTarget) updatePlayPauseIcon(store.playerPlaying);
+  rememberFocus($('#fullPlayer'));
   $('#fullPlayer').classList.add('open');
   store.fullPlayerOpen = true;
   // Populate desktop inline queue
@@ -459,6 +460,10 @@ export function closeFullPlayer(fromPopstate) {
   fp.style.transform = '';
   fp.style.transition = '';
   store.fullPlayerOpen = false;
+  returnFocus(fp);
+  // The Devices popover may have been opened from in here; do not leave it floating.
+  const devices = $('#remoteDevicesPanel');
+  if (devices) devices.style.display = 'none';
   if (!fromPopstate) historyBack();
 }
 

@@ -1,7 +1,7 @@
 // downloads.js — Download modal (openModal/closeModal), downloads panel (openPanel/closePanel), refreshJobs, job management
 
 import { store } from './store.js';
-import { $, $$, esc, showToast, historyBack, setArt, showConfirmModal } from './utils.js';
+import { $, $$, esc, showToast, historyBack, setArt, showConfirmModal, rememberFocus, returnFocus } from './utils.js';
 import { apiFetch, apiJson } from './api.js';
 import { getPlayerModule } from './player_active.js';
 import { forgetBpmUnavailable } from './bpm.js';
@@ -59,6 +59,7 @@ export function openModal(item) {
     delBtn.disabled = false;
     delBtn.textContent = type === 'album' ? 'Delete Album from Library' : 'Delete from Library';
   }
+  rememberFocus($('#downloadModal'));
   $('#downloadModal').classList.add('open');
 
   _syncModalTrackActions(item, type);
@@ -123,6 +124,7 @@ export function closeModal(fromPopstate) {
   if (!store.modalItem) return;
   $('#downloadModal').classList.remove('open');
   store.modalItem = null;
+  returnFocus($('#downloadModal'));
   if (!fromPopstate) historyBack();
 }
 
@@ -211,6 +213,7 @@ function _markNavActive(on) {
 
 export function openPanel() {
   store.panelOpen = true;
+  rememberFocus($('#downloadsPanel'));
   $('#downloadsPanel').classList.add('open');
   _markNavActive(true);
   history.pushState({ layer: 'panel' }, '');
@@ -220,6 +223,7 @@ export function closePanel(fromPopstate) {
   if (!store.panelOpen) return;
   store.panelOpen = false;
   $('#downloadsPanel').classList.remove('open');
+  returnFocus($('#downloadsPanel'));
   _markNavActive(false);
   if (!fromPopstate) historyBack();
 }

@@ -1,7 +1,7 @@
 // search.js — doSearch, renderResults, checkLibrary, renderCards, infinite scroll, card helpers
 
 import { store } from './store.js';
-import { $, $$, esc, escAttr, formatDuration, autoFocus, historyBack, showToast } from './utils.js';
+import { $, $$, esc, escAttr, formatDuration, autoFocus, historyBack, keyActivate, showToast } from './utils.js';
 import { apiJson } from './api.js';
 import { openModal } from './downloads.js';
 // The cycle with spotify.js is deliberate and already load-bearing (it imports
@@ -167,6 +167,7 @@ export function buildCardElement(item, fromPage) {
     _playOrRoute(card, it, fromPage);
   });
   _wireAddPlBtn(card);
+  keyActivate(card.querySelector('.card-title'));
   return card;
 }
 
@@ -904,6 +905,7 @@ function buildTopResultCard(item, fromPage) {
     _playOrRoute(card, it, fromPage);
   });
   _wireAddPlBtn(card);
+  keyActivate(card.querySelector('.top-result-name'));
   if (type === 'artist') _wireHeroArtistPlay(card, item);
   // The shared .card-radio-btn / .card-addpl-btn rules pin these to a card's
   // bottom-LEFT, which on the tall hero lands on the name/type labels rather

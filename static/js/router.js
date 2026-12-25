@@ -1,7 +1,7 @@
 // router.js — Page switching, searchFor, historyBack, popstate handler
 
 import { store } from './store.js';
-import { $, $$, historyBack } from './utils.js';
+import { $, $$, ownPopstate } from './utils.js';
 import { closeModal, closePanel, openPanel } from './downloads.js';
 import { closeFullPlayer } from './fullplayer.js';
 import { closeQueuePanel, closeFpQueuePanel } from './queue.js';
@@ -159,8 +159,17 @@ let layerHops = 0;
 // Back press meant for the page the user was looking at.
 const onScreen = (sel) => { const el = $(sel); return !!el && el.offsetParent !== null; };
 
+// The Devices popover (remote.js) floats over the mini bar and the full player. True when
+// it was open. It is position: fixed and has no flag, so its own display is the record.
+function closeDevicesPopover() {
+  const panel = $('#remoteDevicesPanel');
+  if (!panel || panel.style.display === 'none') return false;
+  panel.style.display = 'none';
+  return true;
+}
+
 function handlePopstate(e) {
-  if (store._ignorePopstate) { store._ignorePopstate = false; return; }
+  if (ownPopstate()) return;
   const hops = layerHops;  // consumed here; only the spent-entry branch re-arms it
   layerHops = 0;
   const state = e.state;
@@ -171,6 +180,9 @@ function handlePopstate(e) {
   if (dialogs && dialogs.length) { dialogs[dialogs.length - 1].cancel(true); return; }
   // The DJ desk covers the full player and both queue panels (z-index 260).
   if (store.deskOpen) { closeDesk(true); return; }
+  // The Devices popover has no history entry of its own, so this press has taken the one
+  // of the layer or page under it: step forward onto it again.
+  if (closeDevicesPopover()) { store._ignorePopstate = true; history.forward(); return; }
   // Close overlays next
   if (store.fpQueuePanelOpen) { closeFpQueuePanel(true); return; }
   if (store.queuePanelOpen) { closeQueuePanel(true); return; }
@@ -231,12 +243,17 @@ function handleKeydown(e) {
     import('./utils.js').then(m => m.requestNotificationPermission());
   }
   if (e.key === 'Escape') {
+    // An open context menu closes itself (contextmenu.js, a listener added after this
+    // one) and is the only thing this press closes.
+    if (document.querySelector('.ctx-menu')) return;
     // A dialog on the stack owns Escape (each one has its own document listener): without
     // this the clip editor opened from the queue / full player closed that layer too, and
     // Escape in its time field — which only leaves the field — closed the panel underneath.
     if (store.dialogStack && store.dialogStack.length) return;
+    if (store.partyOpen) { closeParty(); return; }
     // The desk sits over the full player; its help popover handles its own Escape first.
     if (store.deskOpen) { closeDesk(); return; }
+    if (closeDevicesPopover()) return;
     if (store.queuePanelOpen) { closeQueuePanel(); return; }
     if (store.fullPlayerOpen) {
       // Synchronous flag check — decided before any microtask can flip it.

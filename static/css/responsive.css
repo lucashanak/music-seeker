@@ -136,6 +136,19 @@
   .bottom-nav { display: none; }
 }
 
+/* Room under the content for #feedbackFab (44px + 12px gap): without it the ⋯ of the
+   last row ends up under the button and cannot be scrolled clear. An extra block, so
+   it adds to whichever bottom padding main has. Not in the playlist manager, which
+   sizes its own lists. Above 640px the button sits on the content only while main
+   reaches the right edge, and only clears the rows once the player bar is up. */
+@media (max-width: 640px) {
+  body:not(.plm-active) main::after { content: ''; display: block; height: 56px; }
+  body.player-active:not(.plm-active) main::after { height: calc(56px + env(safe-area-inset-bottom, 0)); }
+}
+@media (min-width: 641px) and (max-width: 1264px) {
+  body.player-active:not(.plm-active) main::after { content: ''; display: block; height: 44px; }
+}
+
 /* Touch devices have no hover: reveal card controls permanently so the
    quick-add "+", download/radio/play and the drag handle are discoverable. */
 @media (hover: none) {

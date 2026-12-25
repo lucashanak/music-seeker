@@ -10,6 +10,13 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
+/* Form controls do not inherit the font by themselves; without this every class has to
+   remember to ask for it, and the ones that forgot rendered in Arial. */
+button, input, select, textarea { font-family: inherit; }
+
+/* ── Keyboard focus ── */
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
 /* ── Scrollbar ── */
 ::-webkit-scrollbar { width: 6px; }
 ::-webkit-scrollbar-track { background: transparent; }
@@ -30,4 +37,14 @@ main { max-width: 1200px; margin: 0 auto; padding: 28px; }
 img:not([src]) {
   background: var(--bg-elevated);
   border: 0;
+}
+
+/* ── Reduced motion ──
+   Near-zero rather than none, so transitionend / animationend still fire. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important; animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important; transition-delay: 0s !important;
+    scroll-behavior: auto !important;
+  }
 }

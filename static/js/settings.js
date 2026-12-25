@@ -1,7 +1,7 @@
 // settings.js — Settings page, user management, disk usage
 
 import { store } from './store.js';
-import { $, $$, esc, escAttr, formatSize, showToast, showConfirmModal, autoFocus, searchPlaceholder} from './utils.js';
+import { $, $$, esc, escAttr, formatSize, showToast, showConfirmModal, autoFocus, trapFocus, searchPlaceholder} from './utils.js';
 import { apiJson, apiFetch } from './api.js';
 import { switchPage } from './router.js';
 import { getPlayerModule } from './player_active.js';
@@ -493,9 +493,11 @@ function confirmDeleteTypeName(name) {
   return new Promise(resolve => {
     const overlay = document.createElement('div');
     overlay.className = 'modal-overlay open';
+    overlay.setAttribute('aria-label', 'Delete folder');
     const s = esc(name);
     overlay.innerHTML = '<div class="modal-content" style="max-width:420px"><button class="modal-close" style="position:absolute;top:12px;right:12px">&times;</button><div style="display:flex;flex-direction:column;gap:12px"><div style="font-weight:700;font-size:15px;color:#e74c3c">Delete "'+s+'"?</div><div style="font-size:13px;color:var(--text-muted)">This will permanently delete all files in this folder. This cannot be undone.</div><div style="font-size:13px;color:var(--text-muted)">Type <strong style="color:var(--text)">'+s+'</strong> to confirm:</div><input type="text" autocomplete="off" style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:8px 12px;color:var(--text);font-size:14px" placeholder="Type folder name..."><div style="display:flex;gap:8px;justify-content:flex-end"><button class="cd-cancel" style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:8px 16px;color:var(--text);cursor:pointer">Cancel</button><button class="cd-confirm" disabled style="background:var(--border);color:var(--text-muted);border:none;border-radius:var(--radius);padding:8px 16px;font-weight:600;cursor:not-allowed;transition:all .2s">Delete</button></div></div></div>';
     document.body.appendChild(overlay);
+    trapFocus(overlay);
     const input = overlay.querySelector('input');
     const btn = overlay.querySelector('.cd-confirm');
     const close = () => { overlay.remove(); resolve(false); };
@@ -516,8 +518,10 @@ function confirmDeleteSimple(name, parent) {
   return new Promise(resolve => {
     const overlay = document.createElement('div');
     overlay.className = 'modal-overlay open';
+    overlay.setAttribute('aria-label', 'Delete folder');
     overlay.innerHTML = '<div class="modal-content" style="max-width:400px"><button class="modal-close" style="position:absolute;top:12px;right:12px">&times;</button><div style="display:flex;flex-direction:column;gap:12px"><div style="font-weight:700;font-size:15px;color:#e74c3c">Delete "'+esc(name)+'"?</div><div style="font-size:13px;color:var(--text-muted)">from <strong>'+esc(parent)+'</strong></div><div style="font-size:13px;color:var(--text-muted)">This will permanently delete all files in this subfolder.</div><div style="display:flex;gap:8px;justify-content:flex-end"><button class="cd-cancel" style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:8px 16px;color:var(--text);cursor:pointer">No</button><button class="cd-confirm" style="background:#e74c3c;color:#fff;border:none;border-radius:var(--radius);padding:8px 16px;font-weight:600;cursor:pointer">Yes, delete</button></div></div></div>';
     document.body.appendChild(overlay);
+    trapFocus(overlay);
     const close = () => { overlay.remove(); resolve(false); };
     overlay.querySelector('.modal-close').onclick = close;
     overlay.querySelector('.cd-cancel').onclick = close;
@@ -695,12 +699,14 @@ export async function editPerms(username) {
   </div>`;
   const dialog = document.createElement('div');
   dialog.className = 'modal-overlay open';
+  dialog.setAttribute('aria-label', 'Edit permissions');
   dialog.innerHTML = `<div class="modal" style="max-width:340px;position:relative;">
     <button class="btn-close" style="position:absolute;top:12px;right:12px;">&times;</button>
     ${html}
     <button class="btn-save" style="margin-top:16px;width:100%;" id="epSave">Save</button>
   </div>`;
   document.body.appendChild(dialog);
+  trapFocus(dialog);
   dialog.querySelector('.btn-close').onclick = () => dialog.remove();
   dialog.addEventListener('click', e => { if (e.target === dialog) dialog.remove(); });
   dialog.querySelector('#epSave').onclick = async () => {

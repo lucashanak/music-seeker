@@ -76,7 +76,7 @@ export function formatSize(bytes) {
 // ── Toast Notification ──
 // Optional opts: { actionLabel, onAction, duration } — when actionLabel + onAction
 // are given, render an inline action button (e.g. "Undo") and keep the toast up
-// for `duration` ms (default 2000). Clicking the action fires onAction and hides.
+// for `duration` ms (default 2000, errors 5000). Clicking the action fires onAction and hides.
 export function showToast(msg, isError = false, opts = {}) {
   const { actionLabel, onAction, duration } = opts;
   let toast = $('#toastMsg');
@@ -102,18 +102,25 @@ export function showToast(msg, isError = false, opts = {}) {
     toast.style.border = '1px solid var(--border)';
   }
   clearTimeout(toast._timer);
+  // The box outlives its message with opacity 0, so hiding also has to switch the
+  // action off: an invisible Undo must not take a tap or a Tab stop.
+  let btn = null;
+  const hide = () => {
+    toast.style.opacity = '0';
+    if (btn) { btn.disabled = true; btn.style.pointerEvents = 'none'; }
+  };
   if (actionLabel && typeof onAction === 'function') {
     toast.textContent = '';
     toast.style.display = 'flex';
     toast.style.alignItems = 'center';
     const span = document.createElement('span');
     span.textContent = msg;
-    const btn = document.createElement('button');
+    btn = document.createElement('button');
     btn.textContent = actionLabel;
-    btn.style.cssText = 'margin-left:16px;background:none;border:none;color:var(--accent);font-weight:600;font-size:13px;cursor:pointer;padding:0;';
+    btn.style.cssText = 'margin-left:16px;background:none;border:none;color:var(--accent);font-weight:600;font-size:13px;cursor:pointer;padding:0;pointer-events:auto;';
     btn.addEventListener('click', () => {
       clearTimeout(toast._timer);
-      toast.style.opacity = '0';
+      hide();
       onAction();
     });
     toast.appendChild(span);
@@ -123,7 +130,7 @@ export function showToast(msg, isError = false, opts = {}) {
     toast.textContent = msg;
   }
   toast.style.opacity = '1';
-  toast._timer = setTimeout(() => { toast.style.opacity = '0'; }, duration || 2000);
+  toast._timer = setTimeout(hide, duration || (isError ? 5000 : 2000));
 }
 
 // ── Browser Notifications ──
@@ -137,9 +144,29 @@ export function requestNotificationPermission() {
 }
 
 // ── History Navigation Helper ──
+// Every history.back() answers with its own popstate, later. Two layers closed in one
+// go used to share a single "ignore the next one" flag, so the second popstate was taken
+// for a user's Back and closed whatever lay underneath. Only one traversal is therefore
+// in flight at a time; the closes that arrive meanwhile are added up and go out together
+// once it lands (engines differ in whether they merge back-to-back calls, go(-n) is one).
+let _backsWaiting = 0;
 export function historyBack() {
+  if (store._ignorePopstate) { _backsWaiting++; return; }
   store._ignorePopstate = true;
   history.back();
+}
+
+// For the router's popstate handler: true when the event answers historyBack().
+export function ownPopstate() {
+  if (!store._ignorePopstate) return false;
+  store._ignorePopstate = false;
+  if (_backsWaiting) {
+    const n = _backsWaiting;
+    _backsWaiting = 0;
+    store._ignorePopstate = true;
+    history.go(-n);
+  }
+  return true;
 }
 
 // ── Dialog layers ──
@@ -158,9 +185,18 @@ export function dialogOpen(kind) {
   return dialogStack.some(d => d.kind === kind);
 }
 
-export function pushDialog(entry) {
+// `root` (optional) is the dialog's element: it gets the dialog semantics, keeps Tab
+// inside and hands focus back when it is removed (trapFocus).
+export function pushDialog(entry, root) {
   dialogStack.push(entry);
   history.pushState({ layer: 'dialog' }, '');
+  if (root) trapFocus(root, () => isTopDialog(entry));
+}
+
+// A dialog's document-level key handler must act only while the dialog is on top:
+// Escape in a name prompt used to close the picker underneath it as well.
+export function isTopDialog(entry) {
+  return dialogStack[dialogStack.length - 1] === entry;
 }
 
 // Returns false when the entry is already gone, which is what makes every close
@@ -191,6 +227,83 @@ export function autoFocus(el, { select = false } = {}) {
   try { el.focus(); if (select && typeof el.select === 'function') el.select(); } catch (e) {}
 }
 
+// Give focus back to where it was before a layer opened. A text field is left alone on
+// touch, where focusing it would raise the keyboard.
+function _focusBack(el) {
+  if (!el || el === document.body || !el.isConnected || typeof el.focus !== 'function') return;
+  if (/^(INPUT|TEXTAREA)$/.test(el.tagName) && !isFinePointer()) return;
+  try { el.focus({ preventScroll: true }); } catch {}
+}
+
+const _FOCUSABLE = 'a[href], button, input, select, textarea, summary, [tabindex]';
+function _tabStops(root) {
+  return [...root.querySelectorAll(_FOCUSABLE)].filter(el => !el.disabled && el.tabIndex >= 0
+    && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden');
+}
+
+// Keep Tab inside a modal element for as long as it is in the page, then return focus to
+// the element that had it. It watches for the removal itself, so it also covers dialogs
+// with several close paths and the router removing an overlay on Back. Call it after the
+// element is in the document and before moving focus into it. pushDialog does it for
+// dialogs on the stack; `isTop` defaults to "nothing on the stack is above me".
+export function trapFocus(root, isTop = () => !dialogStack.length) {
+  if (!root || typeof root.querySelectorAll !== 'function' || typeof MutationObserver === 'undefined') return;
+  if (!root.getAttribute('role')) root.setAttribute('role', 'dialog');
+  root.setAttribute('aria-modal', 'true');
+  const opener = document.activeElement;
+  const onKey = (e) => {
+    if (e.key !== 'Tab' || !isTop()) return;
+    const stops = _tabStops(root);
+    if (!stops.length) { e.preventDefault(); return; }
+    const at = document.activeElement;
+    const edge = e.shiftKey ? stops[0] : stops[stops.length - 1];
+    if (at !== edge && root.contains(at)) return;
+    e.preventDefault();
+    (e.shiftKey ? stops[stops.length - 1] : stops[0]).focus();
+  };
+  document.addEventListener('keydown', onKey, true);
+  const gone = new MutationObserver(() => {
+    if (root.isConnected) return;
+    gone.disconnect();
+    document.removeEventListener('keydown', onKey, true);
+    // Only when removal dropped focus on <body>: the closer may have placed it already.
+    if (!document.activeElement || document.activeElement === document.body) _focusBack(opener);
+  });
+  gone.observe(document.body, { childList: true });
+}
+
+// The same for panels that stay in the page and only slide away: call rememberFocus as
+// the panel opens and returnFocus as it closes.
+export function rememberFocus(panel) {
+  if (!panel || (typeof panel.contains === 'function' && panel.contains(document.activeElement))) return;
+  panel._opener = document.activeElement;
+}
+export function returnFocus(panel) {
+  if (!panel) return;
+  const opener = panel._opener;
+  panel._opener = null;
+  if (typeof panel.contains === 'function' && panel.contains(document.activeElement)) _focusBack(opener);
+}
+
+// ── Clickable things that are not buttons ──
+// Make `el` a Tab stop that Enter and Space activate (default: click it). Put it on the
+// text part of a row or card, not on the row: the row holds real buttons, and a button
+// must not contain buttons; the click bubbles to the row's own handler. Space has to stop
+// here because both player engines take it on document as play / pause.
+export function keyActivate(el, onActivate) {
+  if (!el) return;
+  el.tabIndex = 0;
+  el.setAttribute('role', 'button');
+  el.addEventListener('keydown', (e) => {
+    if (e.target !== el || (e.key !== 'Enter' && e.key !== ' ')) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.repeat) return;
+    if (onActivate) onActivate(e); else el.click();
+  });
+}
+
 // ── Virtual keyboard: hide bottom nav + player bar when keyboard is open ──
 export function initVirtualKeyboard() {
   const inputTags = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
@@ -209,6 +322,14 @@ export function initVirtualKeyboard() {
   }
 }
 
+// Enter on a button of the dialog is that button's own click (Cancel cancels, Delete
+// deletes). Only buttons inside: Enter pressed before focus has moved in would otherwise
+// click the opener behind the dialog again.
+function _isOwnButtonEnter(e, overlay) {
+  const b = e.key === 'Enter' && e.target.closest && e.target.closest('button');
+  return !!b && overlay.contains(b);
+}
+
 // ── Playlist Picker Modal ──
 export function showPlaylistPicker(playlists, { multi = true } = {}) {
   if (dialogOpen('playlistPicker')) return Promise.resolve(multi ? [] : null);
@@ -220,6 +341,7 @@ export function showPlaylistPicker(playlists, { multi = true } = {}) {
     const isEmpty = !playlists.length;
     const overlay = document.createElement('div');
     overlay.className = 'modal-overlay open';
+    overlay.setAttribute('aria-label', 'Add to playlist');
     overlay.style.cssText = 'position:fixed;inset:0;z-index:999;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;backdrop-filter:blur(8px);';
     const modal = document.createElement('div');
     modal.style.cssText = 'background:var(--bg-card);border-radius:16px;padding:20px;min-width:280px;max-width:400px;max-height:70vh;display:flex;flex-direction:column;box-shadow:0 16px 48px rgba(0,0,0,.5);';
@@ -261,7 +383,7 @@ export function showPlaylistPicker(playlists, { multi = true } = {}) {
       resolve(val);
     };
     const entry = { kind: 'playlistPicker', cancel: (fromPopstate) => done(multi ? [] : null, fromPopstate) };
-    const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); done(multi ? [] : null); } };
+    const onKey = (e) => { if (e.key === 'Escape' && isTopDialog(entry)) { e.preventDefault(); done(multi ? [] : null); } };
     document.addEventListener('keydown', onKey);
 
     // "+ New playlist" row — create-and-pick-immediately in both modes. A
@@ -313,7 +435,7 @@ export function showPlaylistPicker(playlists, { multi = true } = {}) {
       b.addEventListener('mouseenter', () => b.style.background = 'rgba(255,255,255,.06)');
       b.addEventListener('mouseleave', () => b.style.background = 'none');
     });
-    pushDialog(entry);
+    pushDialog(entry, overlay);
   });
 }
 
@@ -325,12 +447,13 @@ export function showInputModal(title, defaultValue = '', { okLabel = 'OK', place
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
     overlay.className = 'modal-overlay open';
+    overlay.setAttribute('aria-label', title);
     overlay.style.cssText = 'position:fixed;inset:0;z-index:1000;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;backdrop-filter:blur(8px);';
     const modal = document.createElement('div');
     modal.style.cssText = 'background:var(--bg-card);border-radius:16px;padding:20px;min-width:280px;max-width:420px;display:flex;flex-direction:column;box-shadow:0 16px 48px rgba(0,0,0,.5);';
     modal.innerHTML = `
       <div style="font-size:15px;font-weight:600;margin-bottom:14px;">${esc(title)}</div>
-      <input type="text" class="input-modal-field" placeholder="${esc(placeholder)}" style="padding:11px 12px;border:1px solid var(--border);background:var(--bg-elevated);color:var(--text);border-radius:10px;font-size:14px;outline:none;">
+      <input type="text" class="input-modal-field" placeholder="${esc(placeholder)}" aria-label="${escAttr(placeholder || title)}" style="padding:11px 12px;border:1px solid var(--border);background:var(--bg-elevated);color:var(--text);border-radius:10px;font-size:14px;outline:none;">
       <div style="display:flex;gap:8px;margin-top:14px;">
         <button class="input-modal-ok" style="flex:1;padding:10px;border:none;background:var(--accent);color:#000;border-radius:10px;cursor:pointer;font-size:13px;font-weight:600;">${esc(okLabel)}</button>
         <button class="input-modal-cancel" style="flex:1;padding:10px;border:1px solid var(--border);background:none;color:var(--text-muted);border-radius:10px;cursor:pointer;font-size:13px;">Cancel</button>
@@ -348,6 +471,7 @@ export function showInputModal(title, defaultValue = '', { okLabel = 'OK', place
     const entry = { kind: 'input', cancel: (fromPopstate) => done(null, fromPopstate) };
     const submit = () => { const v = input.value.trim(); done(v || null); };
     const onKey = (e) => {
+      if (!isTopDialog(entry) || _isOwnButtonEnter(e, overlay)) return;
       if (e.key === 'Enter') { e.preventDefault(); submit(); }
       else if (e.key === 'Escape') { e.preventDefault(); done(null); }
     };
@@ -355,7 +479,7 @@ export function showInputModal(title, defaultValue = '', { okLabel = 'OK', place
     modal.querySelector('.input-modal-ok').addEventListener('click', submit);
     modal.querySelector('.input-modal-cancel').addEventListener('click', () => done(null));
     overlay.addEventListener('click', (e) => { if (e.target === overlay) done(null); });
-    pushDialog(entry);
+    pushDialog(entry, overlay);
     setTimeout(() => autoFocus(input, { select: true }), 30);
   });
 }
@@ -368,13 +492,14 @@ export function showPlaylistFormModal({ title = 'Playlist', name = '', descripti
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
     overlay.className = 'modal-overlay open';
+    overlay.setAttribute('aria-label', title);
     overlay.style.cssText = 'position:fixed;inset:0;z-index:1000;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;backdrop-filter:blur(8px);';
     const modal = document.createElement('div');
     modal.style.cssText = 'background:var(--bg-card);border-radius:16px;padding:20px;min-width:280px;max-width:420px;display:flex;flex-direction:column;box-shadow:0 16px 48px rgba(0,0,0,.5);';
     modal.innerHTML = `
       <div style="font-size:15px;font-weight:600;margin-bottom:14px;">${esc(title)}</div>
-      <input type="text" class="pl-form-name" placeholder="Playlist name" style="padding:11px 12px;border:1px solid var(--border);background:var(--bg-elevated);color:var(--text);border-radius:10px;font-size:14px;outline:none;">
-      <textarea class="pl-form-desc" rows="3" placeholder="Description (optional)" style="margin-top:10px;padding:11px 12px;border:1px solid var(--border);background:var(--bg-elevated);color:var(--text);border-radius:10px;font-size:14px;outline:none;resize:vertical;font-family:inherit;"></textarea>
+      <input type="text" class="pl-form-name" placeholder="Playlist name" aria-label="Playlist name" style="padding:11px 12px;border:1px solid var(--border);background:var(--bg-elevated);color:var(--text);border-radius:10px;font-size:14px;outline:none;">
+      <textarea class="pl-form-desc" rows="3" placeholder="Description (optional)" aria-label="Description (optional)" style="margin-top:10px;padding:11px 12px;border:1px solid var(--border);background:var(--bg-elevated);color:var(--text);border-radius:10px;font-size:14px;outline:none;resize:vertical;font-family:inherit;"></textarea>
       <div style="display:flex;gap:8px;margin-top:14px;">
         <button class="pl-form-ok" style="flex:1;padding:10px;border:none;background:var(--accent);color:#000;border-radius:10px;cursor:pointer;font-size:13px;font-weight:600;">${esc(okLabel)}</button>
         <button class="pl-form-cancel" style="flex:1;padding:10px;border:1px solid var(--border);background:none;color:var(--text-muted);border-radius:10px;cursor:pointer;font-size:13px;">Cancel</button>
@@ -398,6 +523,7 @@ export function showPlaylistFormModal({ title = 'Playlist', name = '', descripti
       done({ name: n, description: descEl.value.trim() });
     };
     const onKey = (e) => {
+      if (!isTopDialog(entry)) return;
       if (e.key === 'Escape') { e.preventDefault(); done(null); }
       else if (e.key === 'Enter' && e.target === nameEl) { e.preventDefault(); submit(); }
     };
@@ -405,7 +531,7 @@ export function showPlaylistFormModal({ title = 'Playlist', name = '', descripti
     modal.querySelector('.pl-form-ok').addEventListener('click', submit);
     modal.querySelector('.pl-form-cancel').addEventListener('click', () => done(null));
     overlay.addEventListener('click', (e) => { if (e.target === overlay) done(null); });
-    pushDialog(entry);
+    pushDialog(entry, overlay);
     setTimeout(() => autoFocus(nameEl, { select: true }), 30);
   });
 }
@@ -417,6 +543,7 @@ export function showConfirmModal(title, message = '', { okLabel = 'Delete', dang
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
     overlay.className = 'modal-overlay open';
+    overlay.setAttribute('aria-label', title);
     overlay.style.cssText = 'position:fixed;inset:0;z-index:1000;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;backdrop-filter:blur(8px);';
     const modal = document.createElement('div');
     modal.style.cssText = 'background:var(--bg-card);border-radius:16px;padding:20px;min-width:280px;max-width:420px;display:flex;flex-direction:column;box-shadow:0 16px 48px rgba(0,0,0,.5);';
@@ -442,6 +569,7 @@ export function showConfirmModal(title, message = '', { okLabel = 'Delete', dang
     // playlist), so neither the resting focus nor a stray Enter may be the
     // destructive answer. The harmless dialogs keep Enter as OK.
     const onKey = (e) => {
+      if (!isTopDialog(entry) || _isOwnButtonEnter(e, overlay)) return;
       if (e.key === 'Escape') { e.preventDefault(); done(false); }
       else if (e.key === 'Enter') { e.preventDefault(); done(!danger); }
     };
@@ -449,7 +577,7 @@ export function showConfirmModal(title, message = '', { okLabel = 'Delete', dang
     modal.querySelector('.confirm-ok').addEventListener('click', () => done(true));
     modal.querySelector('.confirm-cancel').addEventListener('click', () => done(false));
     overlay.addEventListener('click', (e) => { if (e.target === overlay) done(false); });
-    pushDialog(entry);
+    pushDialog(entry, overlay);
     setTimeout(() => { modal.querySelector(danger ? '.confirm-cancel' : '.confirm-ok').focus(); }, 30);
   });
 }

@@ -4,7 +4,7 @@
 
 import { store } from './store.js';
 import { apiJson } from './api.js';
-import { $, showToast, autoFocus, dialogOpen, historyBack } from './utils.js';
+import { $, showToast, autoFocus, dialogOpen, pushDialog, popDialog } from './utils.js';
 
 let _lastScreenshot = ''; // data:image/jpeg;base64,... or '' if capture failed/unchecked
 let _busy = false; // re-entrancy guard — capture can take seconds; ignore taps while in flight
@@ -139,6 +139,7 @@ function _openModal({ captureFailed = false } = {}) {
   if (dialogOpen('feedback')) return;  // one report form at a time, one history entry
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay open';
+  overlay.setAttribute('aria-label', 'Feedback');
   // position/inset/display/align-items/justify-content/backdrop-filter all
   // match .modal-overlay's own rules already, so they're not repeated here.
   // z-index is NOT set inline: .modal-overlay is 200 (modal.css), which sits
@@ -216,17 +217,12 @@ function _openModal({ captureFailed = false } = {}) {
   // Registered on the shared dialog stack so hardware Back closes this form
   // instead of navigating the page it was reporting about.
   const done = (fromPopstate) => {
-    const stack = store.dialogStack || [];
-    const i = stack.lastIndexOf(entry);
-    if (i === -1) return;
-    stack.splice(i, 1);
-    if (!fromPopstate) historyBack();
+    if (!popDialog(entry, fromPopstate)) return;
     document.removeEventListener('keydown', onKey);
     overlay.remove();
   };
   const entry = { kind: 'feedback', cancel: (fromPopstate) => done(fromPopstate) };
-  (store.dialogStack || (store.dialogStack = [])).push(entry);
-  history.pushState({ layer: 'dialog' }, '');
+  pushDialog(entry, overlay);
   const onKey = (e) => {
     if (e.key === 'Escape') { e.preventDefault(); done(); }
     else if (e.key === 'Enter' && e.target === titleEl) { e.preventDefault(); submit(); }

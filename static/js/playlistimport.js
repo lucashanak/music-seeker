@@ -8,7 +8,7 @@
 // through the existing download job (the hero's "Download All" / a track's ⋮).
 
 import { store } from './store.js';
-import { $, esc, escAttr, showToast, autoFocus } from './utils.js';
+import { $, esc, escAttr, showToast, autoFocus, trapFocus } from './utils.js';
 import { apiFetch, apiJson } from './api.js';
 import { openModal } from './downloads.js';
 import { getPlayerModule } from './player_active.js';
@@ -737,6 +737,7 @@ function showImportModal({ hint = '', prefill = '' } = {}) {
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
     overlay.className = 'modal-overlay open';
+    overlay.setAttribute('aria-label', 'Import playlist');
     overlay.style.cssText = 'position:fixed;inset:0;z-index:1000;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;backdrop-filter:blur(8px);';
     const modal = document.createElement('div');
     modal.style.cssText = 'background:var(--bg-card);border-radius:16px;padding:20px;min-width:280px;max-width:460px;width:calc(100vw - 32px);display:flex;flex-direction:column;box-shadow:0 16px 48px rgba(0,0,0,.5);';
@@ -768,6 +769,7 @@ function showImportModal({ hint = '', prefill = '' } = {}) {
     modal.querySelector('.import-modal-ok').addEventListener('click', submit);
     modal.querySelector('.import-modal-cancel').addEventListener('click', () => done(null));
     overlay.addEventListener('click', (e) => { if (e.target === overlay) done(null); });
+    trapFocus(overlay);
     setTimeout(() => autoFocus(field), 30);
   });
 }

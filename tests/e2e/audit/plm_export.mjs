@@ -82,7 +82,9 @@ async function run(vpName) {
       const t = document.getElementById('toastMsg');
       if (!t || !t.getClientRects().length) return 'no toast';
       const r = t.getBoundingClientRect();
+      t.style.pointerEvents = 'auto';   // a toast lets taps through; the question here is only what is painted on top
       const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      t.style.pointerEvents = '';
       return t.contains(hit) ? 'ok' : (hit && hit.className) || 'nothing';
     });
     check(tag('the "copied" toast shows above the dialog'), toastOnTop === 'ok', toastOnTop);

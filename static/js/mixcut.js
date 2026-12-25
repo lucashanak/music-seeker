@@ -9,7 +9,7 @@
 // Back/popstate closes it through entry.cancel(true), the audio is stopped and every
 // listener / RAF removed on close.
 
-import { $$, esc, escAttr, showToast, showConfirmModal, dialogOpen, historyBack } from './utils.js';
+import { $$, esc, escAttr, showToast, showConfirmModal, dialogOpen, pushDialog, popDialog } from './utils.js';
 import { apiJson, streamToken } from './api.js';
 import { store } from './store.js';
 
@@ -407,11 +407,7 @@ export async function openCutter(source, opener) {
 
   // ── overlay contract ──
   const close = (fromPopstate) => {
-    const stack = store.dialogStack || [];
-    const i = stack.lastIndexOf(entry);
-    if (i === -1) return;
-    stack.splice(i, 1);
-    if (!fromPopstate) historyBack();
+    if (!popDialog(entry, fromPopstate)) return;
     closed = true;
     cancelAnimationFrame(raf);
     document.removeEventListener('keydown', onKey);
@@ -428,8 +424,7 @@ export async function openCutter(source, opener) {
   const entry = { kind: 'mixcut', cancel: (fromPopstate) => close(fromPopstate) };
   const inst = { close };
   _open = inst;
-  (store.dialogStack || (store.dialogStack = [])).push(entry);
-  history.pushState({ layer: 'dialog' }, '');
+  pushDialog(entry, root);
   try { R.close.focus(); } catch {}   // keyboard and screen-reader users land inside the dialog
 
   // Two things must never play at once.

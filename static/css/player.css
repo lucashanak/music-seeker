@@ -53,10 +53,12 @@ body.player-active .player-bar { display: flex; }
   position: fixed; inset: 0; z-index: 201; display: flex; flex-direction: column;
   background-color: var(--bg);
   background-image: linear-gradient(180deg, rgb(28,28,40) 0%, rgb(10,10,16) 100%);
-  transform: translateY(100%); transition: transform .35s cubic-bezier(.32,.72,0,1);
+  transform: translateY(100%); visibility: hidden; transition: transform .35s cubic-bezier(.32,.72,0,1), visibility 0s .35s;
   overflow: hidden;
 }
-.full-player.open { transform: translateY(0); }
+/* Closed panels are only moved off screen, so visibility is what keeps their buttons out
+   of the Tab order. The swipe-to-close handlers drop .open after their own animation. */
+.full-player.open { transform: translateY(0); visibility: visible; transition-delay: 0s; }
 .fp-drag-handle { width: 40px; height: 4px; border-radius: 2px; background: rgba(255,255,255,.25); margin: 10px auto 0; flex-shrink: 0; }
 .fp-player-side { flex: 1; display: flex; flex-direction: column; align-items: center; min-height: 0; overflow: hidden; }
 .fp-queue-side { display: none; flex-direction: column; min-height: 0; border-left: 1px solid var(--border); background: rgba(10,10,16,0.6); }
@@ -149,10 +151,11 @@ body.player-active .player-bar { display: flex; }
   box-sizing: border-box;
   max-height: 78%;
   display: flex; flex-direction: column;
-  transition: transform .32s cubic-bezier(.32,.72,0,1);
+  transition: transform .32s cubic-bezier(.32,.72,0,1), visibility 0s .32s;
   visibility: hidden;
 }
-.fp-dj-panel.open { transform: translate(-50%, 0); visibility: visible; }
+/* inherit, not visible: Back can close the full player with this drawer still open. */
+.fp-dj-panel.open { transform: translate(-50%, 0); visibility: inherit; transition-delay: 0s; }
 
 .fp-dj-handle { width: 40px; height: 4px; border-radius: 2px; background: rgba(255,255,255,.22); margin: 4px auto 14px; flex-shrink: 0; }
 .fp-dj-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; flex-shrink: 0; }
@@ -181,10 +184,10 @@ body.player-active .player-bar { display: flex; }
 /* ── Queue Panels ── */
 .queue-backdrop { position: fixed; inset: 0; z-index: 249; background: rgba(0,0,0,.5); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); opacity: 0; pointer-events: none; transition: opacity .3s; }
 .queue-backdrop.open { opacity: 1; pointer-events: auto; }
-.queue-panel { position: fixed; left: 0; right: 0; top: 0; height: 70vh; max-height: 600px; z-index: 250; background: var(--bg-card); border-radius: 0 0 20px 20px; transform: translateY(-100%); transition: transform .35s cubic-bezier(.32,.72,0,1); display: flex; flex-direction: column; box-shadow: 0 8px 40px rgba(0,0,0,.5); }
-.queue-panel.open { transform: translateY(0); }
-.fp-queue-panel { position: fixed; left: 0; right: 0; bottom: 0; height: 75vh; max-height: 700px; z-index: 250; background: var(--bg-card); border-radius: 20px 20px 0 0; transform: translateY(100%); transition: transform .35s cubic-bezier(.32,.72,0,1); display: flex; flex-direction: column; box-shadow: 0 -8px 40px rgba(0,0,0,.5); }
-.fp-queue-panel.open { transform: translateY(0); }
+.queue-panel { position: fixed; left: 0; right: 0; top: 0; height: 70vh; max-height: 600px; z-index: 250; background: var(--bg-card); border-radius: 0 0 20px 20px; transform: translateY(-100%); visibility: hidden; transition: transform .35s cubic-bezier(.32,.72,0,1), visibility 0s .35s; display: flex; flex-direction: column; box-shadow: 0 8px 40px rgba(0,0,0,.5); }
+.queue-panel.open { transform: translateY(0); visibility: visible; transition-delay: 0s; }
+.fp-queue-panel { position: fixed; left: 0; right: 0; bottom: 0; height: 75vh; max-height: 700px; z-index: 250; background: var(--bg-card); border-radius: 20px 20px 0 0; transform: translateY(100%); visibility: hidden; transition: transform .35s cubic-bezier(.32,.72,0,1), visibility 0s .35s; display: flex; flex-direction: column; box-shadow: 0 -8px 40px rgba(0,0,0,.5); }
+.fp-queue-panel.open { transform: translateY(0); visibility: visible; transition-delay: 0s; }
 .fp-queue-panel .queue-drag-handle { order: -1; margin: 8px auto 0; }
 .fp-queue-panel .panel-header { order: 0; }
 .queue-drag-handle { width: 40px; height: 4px; border-radius: 2px; background: rgba(255,255,255,.25); margin: 8px auto 0; flex-shrink: 0; }

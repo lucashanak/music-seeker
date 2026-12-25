@@ -9,7 +9,7 @@
 // přehrávací kontext, srdce, BPM a délku. Tenhle je pro sbírky: náhled, jméno,
 // jeden řádek metadat a ⋯ menu.
 
-import { $, $$, esc, escAttr } from './utils.js';
+import { $, $$, esc, escAttr, keyActivate } from './utils.js';
 import { attachContextMenu, wasLongPress, makeKebabButton } from './contextmenu.js';
 
 /**
@@ -62,6 +62,7 @@ export function renderCollRows(container, items, opts = {}) {
         if (wasLongPress(row)) return;
         opts.onClick(it, row);
       });
+      keyActivate(row.querySelector('.coll-info'));
     }
     if (opts.menu) row.appendChild(makeKebabButton(() => opts.menu(it)));
     list.appendChild(row);

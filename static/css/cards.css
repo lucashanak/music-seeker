@@ -3,13 +3,8 @@
    top-right   = like (heart)
    bottom-right = play
    bottom-left  = download / add
-   Library-detail cards (#libraryTracks) deviate from this on purpose: the
-   bulk-select checkbox needs top-left, so the kebab moves to the mid-right
-   edge (.kebab-lib, defined in index.html's inline <style> block) and the
-   heart shifts to right:52px to clear both the kebab and the "remove"
-   control. Those per-context offsets are load-bearing for bulk-select layout
-   — left unchanged here; see index.html's kebab-btn/like-btn rules for the
-   actual offsets. Hit targets stay >=40px in all contexts (kebab/like/
+   Library-detail tracks (#libraryTracks) are flat rows, where all of these sit
+   inline (search.css). Hit targets stay >=40px in all contexts (kebab/like/
    card-fav-btn are all 40x40). */
 .grid {
   display: grid;

@@ -114,7 +114,7 @@ export function showPlaylistExport(name, tracks) {
   modal.querySelector('.plexport-copy').addEventListener('click', () => _copy(text, field));
   modal.querySelector('.plexport-close').addEventListener('click', () => done());
   overlay.addEventListener('click', (e) => { if (e.target === overlay) done(); });
-  pushDialog(entry);
+  pushDialog(entry, modal);
   setTimeout(() => (csvBtn || shareBtn || modal.querySelector('.plexport-copy')).focus(), 30);
 }
 

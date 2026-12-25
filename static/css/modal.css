@@ -3,9 +3,12 @@
   position: fixed; inset: 0; z-index: 200;
   background: rgba(0,0,0,.75); backdrop-filter: blur(8px);
   display: flex; align-items: center; justify-content: center;
-  opacity: 0; pointer-events: none; transition: opacity .25s;
+  opacity: 0; pointer-events: none;
+  /* visibility takes the closed dialog out of the Tab order; the delay keeps it
+     on screen until the fade is over. */
+  visibility: hidden; transition: opacity .25s, visibility 0s .25s;
 }
-.modal-overlay.open { opacity: 1; pointer-events: auto; }
+.modal-overlay.open { opacity: 1; pointer-events: auto; visibility: visible; transition-delay: 0s; }
 
 .modal {
   background: var(--bg-elevated); border: 1px solid var(--border);
@@ -37,6 +40,8 @@
 .option-btn:hover { border-color: var(--border-hover); }
 .option-btn.selected { border-color: var(--accent); color: var(--accent); background: var(--accent-dim); }
 .option-btn small { display: block; font-size: 11px; color: var(--text-dim); margin-top: 3px; font-weight: 400; }
+/* The accent tint of a selected option takes --text-dim below 4.5:1. */
+.option-btn.selected small { color: var(--text-muted); }
 
 /* Explains the currently-selected download method (also covers why Format
    disappears for Soulseek/Lidarr — those hints don't mention quality). */

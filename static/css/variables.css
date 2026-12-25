@@ -6,8 +6,11 @@
   --border: #2a2a3d;
   --border-hover: #3a3a55;
   --text: #eeeef5;
-  --text-muted: #8888a0;
-  --text-dim: #555568;
+  /* Both text levels hold WCAG AA (4.5:1) on every surface they are printed on:
+     muted 7.7 / 7.1 / 6.6 and dim 5.4 / 5.0 / 4.6 on --bg / --bg-card / --bg-elevated.
+     Dim is still text (labels, durations, the ✕ of a row), so do not darken it. */
+  --text-muted: #a0a0b8;
+  --text-dim: #84849e;
   --accent: #A2E640;
   --accent-dim: rgba(162, 230, 64, 0.12);
   --accent-glow: rgba(162, 230, 64, 0.25);

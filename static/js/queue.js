@@ -1,7 +1,7 @@
 // queue.js — Queue panel rendering (renderQueue), small player queue panel
 
 import { store } from './store.js';
-import { $, $$, esc, historyBack, showToast, showInputModal } from './utils.js';
+import { $, $$, esc, historyBack, showToast, showInputModal, rememberFocus, returnFocus } from './utils.js';
 import { getCachedBpm, isBpmUnavailable, energyBadgeFor, displayBpm } from './bpm.js';
 import { attachContextMenu, wasLongPress, makeKebabButton } from './contextmenu.js';
 import { makeHeartButton } from './likes.js';
@@ -1042,6 +1042,7 @@ export function scrollToNowPlaying(el) {
 export function openQueuePanel() {
   renderQueue();
   $('#queueBackdrop').classList.add('open');
+  rememberFocus($('#queuePanel'));
   $('#queuePanel').classList.add('open');
   // Lift the bar over the backdrop for as long as THIS panel is open. The class is
   // set here and cleared in closeQueuePanel only — #queueBackdrop is shared with the
@@ -1062,6 +1063,7 @@ export function closeQueuePanel(fromPopstate) {
   qp.style.transform = '';
   qp.style.transition = '';
   store.queuePanelOpen = false;
+  returnFocus(qp);
   if (!fromPopstate) historyBack();
 }
 
@@ -1248,6 +1250,7 @@ export function openFpQueuePanel() {
   store.fpQueuePanelOpen = true;
   renderQueue();
   $('#queueBackdrop').classList.add('open');
+  rememberFocus($('#fpQueuePanel'));
   $('#fpQueuePanel').classList.add('open');
   history.pushState({ layer: 'fpQueuePanel' }, '');
   scrollToNowPlaying($('#fpQueuePanelList'));
@@ -1262,6 +1265,7 @@ export function closeFpQueuePanel(fromPopstate) {
   qp.style.transform = '';
   qp.style.transition = '';
   store.fpQueuePanelOpen = false;
+  returnFocus(qp);
   if (!fromPopstate) historyBack();
 }
 

@@ -8,7 +8,7 @@
 // Escape close it, and the Promise resolves on every close path exactly once.
 
 import { store } from './store.js';
-import { historyBack, esc, escAttr } from './utils.js';
+import { pushDialog, popDialog, esc, escAttr } from './utils.js';
 import {
   cueSupport, cueSettings, setCueSettings, listOutputs, cueGraph, isBluetoothLabel,
 } from './cuebus.js';
@@ -64,12 +64,8 @@ async function _build(resolve) {
   let closed = false;
   const close = (saved, fromPopstate) => {
     if (closed) return;
-    const stack = store.dialogStack || [];
-    const i = stack.lastIndexOf(entry);
-    if (i === -1) return;
+    if (!popDialog(entry, fromPopstate)) return;
     closed = true;
-    stack.splice(i, 1);
-    if (!fromPopstate) historyBack();
     document.removeEventListener('keydown', onKey, true);
     if (!saved) setCueSettings({ volume: orig.volume, mix: orig.mix });   // live edits undone
     ov.remove();
@@ -187,8 +183,7 @@ async function _build(resolve) {
   ov.addEventListener('click', (e) => { if (e.target === ov) close(false); });
   document.addEventListener('keydown', onKey, true);
   document.body.appendChild(ov);
-  (store.dialogStack || (store.dialogStack = [])).push(entry);
-  history.pushState({ layer: 'dialog' }, '');
+  pushDialog(entry, ov.querySelector('.cuesetup'));
   try { R.x.focus(); } catch {}   // keyboard users land inside the dialog
 }
 
