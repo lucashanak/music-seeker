@@ -142,6 +142,8 @@ export function createSeekNudger(io) {
       if (track() !== owner) return null;
       return pending !== null ? pending : waiting();
     },
+    /** The seek that went out was refused: its target is not coming. */
+    refused() { sticky = null; },
     /** Forget a waiting target (the track changed under it). */
     cancel() { if (timer !== null) clearT(timer); timer = null; pending = null; sticky = null; },
   };

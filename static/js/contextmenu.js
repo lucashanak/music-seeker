@@ -14,7 +14,7 @@ import { singleAddMessage, batchAddMessage } from './pladdmsg.js';
 import { apiJson } from './api.js';
 import { openModal } from './downloads.js';
 import { store } from './store.js';
-import { getPlayerModule } from './player_active.js';
+import { getPlayerModule, playerModuleNow } from './player_active.js';
 import { isLiked, toggleLike } from './likes.js';
 import { cueAvailable, previewFromUi } from './cuemini.js';
 
@@ -255,9 +255,11 @@ export function buildActionsFor(item, type, context = {}) {
   if (type === 'queue-track') {
     // context.remote: the row belongs to the queue of the device being controlled
     // (queue.js draws it under store.remoteTarget); its edits go there.
-    // On the row that is playing both are dead entries.
+    // On the row that is playing both are dead entries. While a recommendation plays
+    // outside the queue the current row is not playing: Play now goes back to it.
     const current = !context.remote && context.queueIndex === store.playerIndex;
-    if (!current) actions.push({
+    const eng = playerModuleNow();
+    if (!current || (eng && eng.playingRec())) actions.push({
       label: 'Play now', icon: '&#9654;',
       onClick: () => (context.remote ? _remoteRow('jump', context.queueIndex, it) : _playQueueIndex(context.queueIndex)),
     });

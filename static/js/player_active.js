@@ -13,6 +13,7 @@
 // shares the exact module instance app.js initialized.
 
 let _modPromise = null;
+let _mod = null;
 
 export function getPlayerEngine() {
   let engine = localStorage.getItem('ms_player_engine') || 'classic';
@@ -31,6 +32,10 @@ export function getPlayerModule() {
       console.error('Player engine load failed, falling back to classic:', e);
       return import('./player.js');
     });
+    _modPromise.then((m) => { _mod = m; }, () => {});
   }
   return _modPromise;
 }
+
+/** The engine if it is loaded already, else null: for code that cannot wait (a menu being built). */
+export function playerModuleNow() { return _mod; }

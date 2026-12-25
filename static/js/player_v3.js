@@ -1604,7 +1604,12 @@ export function seekLocal(to) {
       }
       if (plan === 'direct') { try { d.currentTime = to; } catch {} }
       else if (plan === 'reload') _reloadFinishedAndSeek(d, to);
-      else toastSeekBeyondBuilt();
+      else {
+        toastSeekBeyondBuilt();
+        // The bars show the target already, and a paused deck sends no timeupdate to correct them.
+        _arrowSeek.refused();
+        paintPosition(_arrowSeek.display() ?? _mixPos(d), _getDuration(), fmtTime);
+      }
     });
     return;
   }
@@ -2967,6 +2972,9 @@ function _primeDeck(item, pos) {
   }
 }
 
+/** The recommendation playing outside the queue, or null (the queue row is what plays). */
+export function playingRec() { return _currentRecItem; }
+
 /** Where the current queue row stands on this device (a restored one that was not
  *  played yet: where it will start). */
 export function localPosition() {
@@ -2976,13 +2984,14 @@ export function localPosition() {
 /** Undo of Clear (queue.js): the current row back on the bar and on the deck, paused at
  *  `pos`. While casting the deck stays out of it. */
 export function showCurrentPaused(pos) {
+  if (store.castDevice && _currentRecItem) { showPlayerBar(); return; }   // the speaker plays that, not the row
   const item = store.playerQueue[store.playerIndex];
   if (!item) return;
   _currentRecItem = null;
   if (!store.castDevice) _primeDeck(item, pos);
   repaintLocal();
   showPlayerBar();
-  if (!store.castDevice) paintPosition(pos, _getDuration(), fmtTime);
+  paintPosition(store.castDevice ? cast.castPosition() : pos, seekDuration(), fmtTime);
 }
 
 // The server's cast follower played queue[idx] after the track that ended while this

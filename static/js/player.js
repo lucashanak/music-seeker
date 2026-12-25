@@ -340,7 +340,12 @@ export function seekLocal(to) {
       }
       if (plan === 'direct') { try { audio.currentTime = to; } catch {} }
       else if (plan === 'reload') _reloadFinishedAndSeek(to);
-      else toastSeekBeyondBuilt();
+      else {
+        toastSeekBeyondBuilt();
+        // The bars show the target already, and a paused element sends no timeupdate to correct them.
+        _arrowSeek.refused();
+        paintPosition(_arrowSeek.display() ?? _mixPos(), _getDuration(), fmtTime);
+      }
     });
     return;
   }
@@ -1055,6 +1060,9 @@ function _primeAudio(item, pos) {
   }
 }
 
+/** The recommendation playing outside the queue, or null (the queue row is what plays). */
+export function playingRec() { return _currentRecItem; }
+
 /** Where the current queue row stands on this device. A restored queue that was never
  *  played sits at 0 with its seek still pending. */
 export function localPosition() {
@@ -1064,13 +1072,14 @@ export function localPosition() {
 /** Undo of Clear (queue.js): the current row back on the bar and on the element, paused
  *  at `pos`. While casting the element stays out of it. */
 export function showCurrentPaused(pos) {
+  if (store.castDevice && _currentRecItem) { showPlayerBar(); return; }   // the speaker plays that, not the row
   const item = store.playerQueue[store.playerIndex];
   if (!item) return;
   _currentRecItem = null;
   if (!store.castDevice) _primeAudio(item, pos);
   repaintLocal();
   showPlayerBar();
-  if (!store.castDevice) paintPosition(pos, _getDuration(), fmtTime);
+  paintPosition(store.castDevice ? cast.castPosition() : pos, seekDuration(), fmtTime);
 }
 
 // What the classic engine plays after the current track (cast.js next-hint).

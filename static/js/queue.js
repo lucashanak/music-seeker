@@ -884,8 +884,10 @@ async function _clearLocalQueue() {
  *  hiding the player bar would hide the remote now-playing. */
 export async function clearQueueAction() {
   if (store.remoteTarget) { sendQueueOp({ op: 'clear' }); return; }
-  const undo = store.playerQueue.length ? await _undoableClear() : null;
-  if (undo) showToast('Queue cleared', false, { actionLabel: 'Undo', duration: 6000, onAction: undo });
+  // Nothing to put back, but a recommendation may be playing outside the queue: it stops.
+  if (!store.playerQueue.length) { await _clearLocalQueue(); return; }
+  const undo = await _undoableClear();
+  showToast('Queue cleared', false, { actionLabel: 'Undo', duration: 6000, onAction: undo });
 }
 
 // Clear, and return what puts everything back. The queue ARRAY itself is kept, not a
@@ -896,12 +898,15 @@ async function _undoableClear() {
     queue: store.playerQueue, index: store.playerIndex, mode: store.playlistMode,
     played: _shufPlayed.slice(), tail: _shufTail.slice(), auto: _autoFirst,
     pos: m.localPosition ? m.localPosition() : 0,
+    rec: m.playingRec(),
   };
   await _clearLocalQueue();
   const cleared = store.playerQueue, n = cleared.length;
   return async () => {
-    // Something else was started or queued since: that is what the user wants now.
-    if (store.remoteTarget || store.playerQueue !== cleared || cleared.length !== n || store.playerPlaying) {
+    // Something else was started or queued since: that is what the user wants now. (Clear
+    // does not stop the speaker of a cast: playing there says nothing.)
+    if (store.remoteTarget || store.playerQueue !== cleared || cleared.length !== n
+        || m.playingRec() !== was.rec || (store.playerPlaying && !store.castDevice)) {
       showToast('The queue has changed since — nothing restored');
       return;
     }

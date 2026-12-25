@@ -242,9 +242,9 @@ body.player-active .player-bar { display: flex; }
   .queue-item .qi-bpm, .queue-item .qi-remove { display: none; }
 }
 /* The inline queue of a tablet is no wider than a phone, and its titles were down to
-   nothing (768 px) or a few letters (1024 px). Same choice, and the heart goes too: like
+   nothing (768 px) or a few letters (1024–1200 px). Same choice, and the heart goes too: like
    and remove are both in the kebab. */
-@media (min-width: 641px) and (max-width: 1100px) {
+@media (min-width: 641px) and (max-width: 1279px) {
   .fp-queue-side .queue-item { gap: 8px; padding: 10px 8px; }
   .fp-queue-side .queue-item .qi-bpm, .fp-queue-side .queue-item .qi-remove,
   .fp-queue-side .queue-item .like-btn { display: none; }

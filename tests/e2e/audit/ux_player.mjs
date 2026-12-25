@@ -67,6 +67,10 @@ async function run(vp, engine) {
     await context.route('**/api/player/recommendations', (r) => json(r, { tracks: Array.from({ length: 8 }, (_, i) => ({ name: `Suggested track number ${i}`, artist: 'Somebody' })) }));
     await context.route('**/api/library/upnext', (r) => json(r, { id: 'zz-ux-upnext', name: '__upnext_ux', tracks: [] }));
     await context.route('**/api/library/playlist/**', (r) => { calls.push({ op: r.request().url().split('/api/')[1], body: r.request().postDataJSON?.() }); return json(r, { matched: 0, missing: [] }); });
+    // A streamed mix the server is still fetching.
+    await context.route('**/api/player/mix-stream?**', (r) => r.fulfill({ status: 200, body: SOUND, headers: { 'Content-Type': 'audio/wav' } }));
+    await context.route('**/api/player/mix-stream-status**', (r) => json(r, { ok: true, cached: false, building: true }));
+    await context.route('**/api/player/client-log', (r) => json(r, {}));
     await context.route('**/api/bpm/track**', (r) => json(r, { owned: false }));
     await context.route('**/api/remote/**', (r) => {
       const op = r.request().url().split('/api/')[1];
@@ -168,7 +172,7 @@ async function run(vp, engine) {
       const cut = rows.some((r) => [...r.children].some((c) => c.getBoundingClientRect().right > r.getBoundingClientRect().right + 1));
       return { min: Math.min(...w), cut };
     });
-    const widths = { phone: [[390, 844], [360, 740]], tablet: [[1024, 768], [768, 1024], [641, 900]], desktop: [[1280, 900], [1110, 800]] }[vp];
+    const widths = { phone: [[390, 844], [360, 740]], tablet: [[1024, 768], [768, 1024], [641, 900]], desktop: [[1280, 900], [1200, 800], [1110, 800]] }[vp];
     const size = page.viewportSize();
     const rows = [], tw = [];
     for (const [w, h] of widths) {
@@ -179,7 +183,7 @@ async function run(vp, engine) {
     }
     await page.setViewportSize(size); await wait(300);
     check(`${tag}: every action button is on screen, none over another`, rows.every((r) => r.n >= 12 && !r.out.length && !r.over), JSON.stringify(rows));
-    if (vp === 'tablet') check(`${tag}: queue titles are readable`, tw.every((r) => r.min >= 85 && !r.cut), JSON.stringify(tw));
+    if (vp !== 'phone') check(`${tag}: queue titles are readable`, tw.every((r) => r.min >= 85 && !r.cut), JSON.stringify(tw));
 
     // ── dragging the seek bar ──
     let box, y;
@@ -315,6 +319,19 @@ async function run(vp, engine) {
       const c = await st();
       check(`${tag}: a tap on the art pauses the speaker and stays silent here`, since(n1, /dlna\/pause/).length === 1 && !c.playing, `${since(n1, /pause|play$/).map((x) => x.op)}, local ${c.playing}`);
     }
+    // Clear leaves the speaker playing: Undo must still work, and not touch the speaker.
+    rx.state = 'PLAYING';
+    await until(() => page.evaluate(() => window.__t.store.playerPlaying), 8000);
+    const before = await page.evaluate(() => { const { store } = window.__t; window.__q = store.playerQueue; return store.playerIndex; });
+    n1 = calls.length;
+    await page.evaluate(() => document.querySelector('#fpClearQueue').click());
+    await wait(800);
+    const gone = (await st()).n;
+    await page.evaluate(() => document.querySelector('#toastMsg button')?.click());
+    await wait(800);
+    const cu = await page.evaluate(() => { const { store } = window.__t; return { same: store.playerQueue === window.__q, i: store.playerIndex, playing: store.playerPlaying, bar: document.body.classList.contains('player-active'), cast: !!store.castDevice, t: document.querySelector('#playerTimeCurrent').textContent }; });
+    check(`${tag}: Undo of Clear works during a cast, and the speaker plays on`, gone === 0 && cu.same && cu.i === before && cu.playing && cu.bar && cu.cast && cu.t !== '0:00' && !since(n1, /dlna\/(cast|stop|pause|play|seek)$/).length, `${gone}, ${JSON.stringify(cu)}, ${since(n1, /dlna/).map((c) => c.op)}`);
+    await openFull();
     await page.evaluate(() => document.querySelector('#fpCastBtn').click());
     await until(async () => !(await st()).cast, 8000);
     const after = await page.evaluate(() => ({ label: document.querySelector('.fp-source').textContent, title: document.querySelector('#fpCastBtn').title }));
@@ -342,6 +359,39 @@ async function run(vp, engine) {
       await page.evaluate(() => document.querySelector('#playerPlayPause').click());
       check(`${tag}: … and it plays on from there`, await until(async () => (await st()).t > 1, 8000));
     }
+    // ── a recommendation playing outside the queue ──
+    const rec = (empty) => page.evaluate(async (e) => {
+      const { eng, store } = window.__t;
+      if (e) { store.playerQueue = []; store.playerIndex = -1; }
+      eng.playRecTrack({ name: 'Rec virtual', artist: 'Somebody', type: 'track', duration_ms: 180000 });
+    }, empty);
+    const recPlays = () => until(async () => { const x = await st(); return x.t > 0.5 && x.t < 30 && await page.evaluate(() => document.querySelector('#playerTitle').textContent === 'Rec virtual'); });
+    await rec(false); await recPlays();
+    const recMenu = await page.evaluate(() => { const { ctx, store } = window.__t; return ctx.buildActionsFor(store.playerQueue[store.playerIndex], 'queue-track', { queueIndex: store.playerIndex }).map((a) => a.label); });
+    check(`${tag}: while it plays, the current queue row can be played from its menu`, recMenu[0] === 'Play now', JSON.stringify(recMenu.slice(0, 3)));
+    await rec(true); const heard = await recPlays();
+    await page.evaluate(() => document.querySelector('#fpClearQueue').click()); await wait(1000);
+    const rc0 = await st();
+    check(`${tag}: Clear with an empty queue stops it`, heard && !rc0.playing && !(await page.evaluate(() => document.body.classList.contains('player-active'))), JSON.stringify(rc0));
+
+    // ── a paused mix still being fetched: a refused seek leaves the bar where the music is ──
+    await page.evaluate(async () => {
+      const d = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'buffered');
+      Object.defineProperty(HTMLMediaElement.prototype, 'buffered', { ...d, get() { return String(this.src).includes('mix-stream') ? { length: 1, start: () => 0, end: () => 20 } : d.get.call(this); } });
+      await window.__t.upnext.playTracks([{ name: 'Mix', artist: 'DJ', type: 'track', mix_url: 'https://example.invalid/zz-ux', duration_ms: 180000 }], 0);
+    });
+    const mixPlays = await until(async () => { const x = await st(); return x.t > 1.5 && x.t < 15; });
+    await page.evaluate(() => document.querySelector('#playerPlayPause').click()); await wait(400);
+    await openFull();
+    await down(0.7); await up(); await wait(1200);
+    const ref = { ...(await view()), toast: await page.evaluate(() => document.querySelector('#toastMsg').textContent) };
+    check(`${tag}: a seek refused in a paused mix puts the bar back`, mixPlays && /once it has been fetched/.test(ref.toast) && ref.t < 15 && ref.fill < 0.1, JSON.stringify(ref));
+    await page.evaluate(() => { document.activeElement?.blur(); });
+    for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowRight');
+    await wait(1500);
+    const keys = await view();
+    check(`${tag}: … and so does an arrow key's`, keys.t < 15 && keys.fill < 0.1, JSON.stringify(keys));
+
     // ── under remote control the same drag stays one command, and no local seek (last: it is faked
     // through the store, which leaves the page painted as a remote) ──
     await openFull();
