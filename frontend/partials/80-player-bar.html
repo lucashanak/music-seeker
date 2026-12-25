@@ -1,6 +1,6 @@
 <!-- ── Player Bar ── -->
 <div class="player-bar" id="playerBar">
-  <img class="player-img" id="playerImg" alt="">
+  <img class="player-img" id="playerImg" alt="" aria-label="Open the full player">
   <div class="player-text">
     <div class="player-title" id="playerTitle"></div>
     <div class="player-artist-row"><span class="player-artist" id="playerArtist"></span><span class="source-badge" id="playerSourceBadge"></span><span class="prefetch-status" id="prefetchStatus"></span></div>
@@ -12,7 +12,7 @@
   </div>
   <div class="player-progress-wrap">
     <span class="player-time" id="playerTimeCurrent">0:00</span>
-    <div class="player-progress-bar" id="playerProgressBar">
+    <div class="player-progress-bar" id="playerProgressBar" role="slider" tabindex="0" aria-label="Seek" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
       <div class="player-progress-fill" id="playerProgressFill"></div>
     </div>
     <span class="player-time" id="playerTimeTotal">0:00</span>

@@ -13,6 +13,12 @@
   .fp-title { font-size: 18px; }
   .fp-artist { font-size: 13px; }
   .fp-actions .fp-vol-wrap { display: none; }
+  /* Eight 40px buttons fit one line at 360px only without the spacing and dividers. The
+     ninth, Remove from playlist, is in the kebab next to it (the engines show it inline). */
+  .fp-actions { padding: 0 12px 20px; gap: 6px; }
+  .fp-actions-group { gap: 0; }
+  .fp-actions-divider { display: none; }
+  #fpRemoveFromPlaylist { display: none !important; }
 }
 /* Desktop full player — split layout */
 @media (min-width: 641px) {
@@ -22,7 +28,28 @@
   .fp-art { max-width: 280px; }
 }
 
+/* The player side is 60 % of the window at most: the row of up to nine buttons and the
+   volume ran off both edges. Compact, and wrapping where even that is too wide. */
+@media (min-width: 641px) and (max-width: 1279px) {
+  .fp-actions { padding: 0 12px 24px; gap: 4px 8px; flex-wrap: wrap; }
+  .fp-actions-group { gap: 0; }
+  .fp-actions-divider { display: none; }
+  .fp-vol-wrap { max-width: 130px; margin-left: 8px; }
+}
+
 /* ── Responsive ── */
+/* Between the phone bar and the full one: every control was shown in a bar too narrow
+   for them, which left no room for the title and pushed the volume off the edge. What is
+   hidden here is in the full player. */
+@media (min-width: 641px) and (max-width: 960px) {
+  #playerVolume, #playerMute, #playerShuffle, #playerRepeat,
+  #playerRemoveFromPlaylist, #playerDownloadBtn { display: none !important; }
+  .player-bar .player-text { min-width: 120px; }
+}
+@media (min-width: 641px) and (max-width: 767px) {
+  .player-bar { gap: 8px; padding: 0 12px; }
+  .fp-controls { gap: 10px; }
+}
 @media (max-width: 640px) {
   :root { --nav-height: 52px; }
 
@@ -70,6 +97,9 @@
   .player-bar { padding: 0 12px; padding-bottom: env(safe-area-inset-bottom, 0); gap: 10px; height: calc(68px + env(safe-area-inset-bottom, 0)); }
   .player-progress-wrap { display: none; }
   .player-volume { display: none !important; }
+  /* Both badges are in the full player; here they covered the artist and Previous. Previous
+     itself gives its place to the title (the full player and a swipe on its art have it). */
+  .player-bar .source-badge, .player-bar .prefetch-status, #playerPrev { display: none; }
   /* Declutter the mini-bar: keep only play/pause + like + queue. All hidden
      controls remain available in the full player, so nothing is lost. */
   #playerCastBtn, #playerDevicesBtn, #playerShuffle, #playerRepeat,

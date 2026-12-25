@@ -881,8 +881,13 @@ export function castMaySaveOnUnload() {
 export function syncCastButtons(color) {
   ['#playerCastBtn', '#fpCastBtn'].forEach(sel => {
     const btn = $(sel);
-    if (btn) btn.style.color = color;
+    if (!btn) return;
+    btn.style.color = color;
+    // One press on the lit button ends the cast; say so, and where the music is.
+    btn.title = color && store.castDevice ? `Stop casting to ${store.castDevice.name || 'the speaker'}` : 'Cast to speaker';
+    btn.setAttribute?.('aria-label', btn.title);
   });
+  _call(_ctx.onCastUi);
   // Toggle volume sliders: show DLNA volume in cast mode, local volume otherwise
   const isCasting = color && color !== '';
   // While casting, the volume controls talk to the renderer and the local element keeps

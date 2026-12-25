@@ -219,6 +219,11 @@ export function mirrorAdd(tracks) {
   }).catch(() => {});
 }
 
+let _clearWrite = null;
+/** Settles once the last Clear has reached Up Next: an undo written before it would be
+ *  emptied again by it. */
+export function clearWritten() { return _clearWrite || Promise.resolve(); }
+
 // Clear the local playback queue. If Up Next is the active context, also clear
 // its Navidrome contents (so the mirror stays in sync). Named playlists are
 // never destructively cleared — we just switch back to a fresh Up Next.
@@ -232,7 +237,7 @@ export async function clearActiveQueue() {
   store.playerIndex = -1;
   clearPrefetch(); // revoke cached blob URLs so they don't leak when the queue is emptied
   if (isUpNextActive() && activePlaylistId()) {
-    replaceByName(activePlaylistId(), []).catch(() => {});
+    _clearWrite = replaceByName(activePlaylistId(), []).catch(() => {});
   } else {
     // Named playlist active — leave its contents alone, just go back to Up Next
     store.playlistMode = null;

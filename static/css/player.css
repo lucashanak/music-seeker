@@ -26,7 +26,7 @@ body.player-active .player-bar { display: flex; }
 .player-bar.queue-open { z-index: 250; }
 .player-bar .player-img { width: 46px; height: 46px; border-radius: 10px; object-fit: cover; flex-shrink: 0; background: var(--bg-elevated); cursor: pointer; transition: box-shadow .2s; }
 .player-bar .player-img:hover { box-shadow: 0 0 16px rgba(162,230,64,.15); }
-.player-bar .player-text { min-width: 0; flex: 1; cursor: pointer; }
+.player-bar .player-text { min-width: 0; flex: 1; cursor: pointer; overflow: hidden; }
 .player-bar .player-title { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .player-bar .player-artist-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .player-bar .player-artist { font-size: 11px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -67,7 +67,7 @@ body.player-active .player-bar { display: flex; }
 .fp-header { width: 100%; display: flex; align-items: center; justify-content: space-between; padding: 16px 20px; flex-shrink: 0; }
 .fp-header button { background: none; border: none; color: var(--text-muted); cursor: pointer; width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; border-radius: 50%; transition: all var(--transition); }
 .fp-header button:hover { color: var(--text); background: rgba(255,255,255,.05); }
-.fp-header .fp-source { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 1px; color: var(--text-dim); }
+.fp-header .fp-source { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 1px; color: var(--text-dim); }
 .fp-art-wrap { flex: 1; display: flex; align-items: center; justify-content: center; padding: 0 32px; min-height: 0; overflow: hidden; }
 .fp-art { width: 100%; max-width: 340px; aspect-ratio: 1; border-radius: 14px; object-fit: cover; box-shadow: 0 12px 48px rgba(0,0,0,.6); background: var(--bg-elevated); user-select: none; -webkit-user-drag: none; }
 .fp-art.swiping { transition: none; }
@@ -78,10 +78,18 @@ body.player-active .player-bar { display: flex; }
 .fp-title { font-size: 20px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 4px; }
 .fp-artist { font-size: 14px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fp-progress { width: 100%; padding: 20px 32px 0; flex-shrink: 0; }
-.fp-progress-bar { width: 100%; height: 24px; cursor: pointer; position: relative; -webkit-tap-highlight-color: transparent; touch-action: manipulation; display: flex; align-items: center; }
+.fp-progress-bar { width: 100%; height: 24px; cursor: pointer; position: relative; -webkit-tap-highlight-color: transparent; touch-action: none; display: flex; align-items: center; }
 .fp-progress-bar::after { content: ''; position: absolute; left: 0; right: 0; height: 4px; background: rgba(255,255,255,.1); border-radius: 2px; top: 50%; transform: translateY(-50%); pointer-events: none; }
 .fp-progress-bar:hover::after { height: 6px; }
 .fp-progress-fill { position: absolute; left: 0; height: 4px; top: 50%; transform: translateY(-50%); background: var(--accent); border-radius: 2px; width: 0%; transition: width .1s linear; z-index: 1; pointer-events: none; }
+/* While the bar is dragged (seekdrag.js) the finger's position stands in for the played
+   one: its own fill, thumb and time, so repaints of the real ones do not interfere. */
+#fpProgressDrag, #fpTimeDrag { display: none; }
+.fp-progress.dragging #fpProgressFill, .fp-progress.dragging #fpTimeCurrent { display: none; }
+.fp-progress.dragging #fpProgressDrag { display: block; transition: none; }
+.fp-progress.dragging #fpTimeDrag { display: inline; color: var(--text); font-weight: 700; }
+.fp-progress.dragging .fp-progress-bar::after, .fp-progress.dragging #fpProgressDrag { height: 6px; }
+#fpProgressDrag::after { content: ''; position: absolute; right: -7px; top: 50%; width: 14px; height: 14px; border-radius: 50%; background: var(--accent); transform: translateY(-50%); box-shadow: 0 0 0 4px var(--accent-dim); }
 .fp-times { display: flex; justify-content: space-between; margin-top: 8px; font-size: 11px; color: var(--text-dim); }
 .fp-controls { display: flex; align-items: center; justify-content: center; gap: 24px; padding: 20px 0; flex-shrink: 0; }
 .fp-controls button { background: none; border: none; color: var(--text); cursor: pointer; width: 48px; height: 48px; display: flex; align-items: center; justify-content: center; border-radius: 50%; transition: all var(--transition); }
@@ -123,8 +131,9 @@ body.player-active .player-bar { display: flex; }
 }
 .fp-vol-wrap { display: flex; align-items: center; gap: 6px; flex: 1; max-width: 200px; }
 .fp-vol-wrap svg { width: 18px; height: 18px; color: var(--text-muted); flex-shrink: 0; }
-.fp-vol { flex: 1; height: 4px; accent-color: var(--accent); cursor: pointer; }
-.fp-cast-vol { display: flex; align-items: center; gap: 10px; padding: 0 24px; margin-top: 8px; width: 100%; box-sizing: border-box; }
+.fp-vol { flex: 1; min-width: 0; height: 4px; accent-color: var(--accent); cursor: pointer; }
+/* Clear of the screen edge: the system gesture area is there. */
+.fp-cast-vol { display: flex; align-items: center; gap: 10px; padding: 0 24px calc(20px + env(safe-area-inset-bottom, 0px)); flex-shrink: 0; width: 100%; box-sizing: border-box; }
 .fp-cast-vol svg { flex-shrink: 0; color: var(--accent); }
 .fp-cast-vol .fp-vol { flex: 1; }
 
@@ -231,6 +240,18 @@ body.player-active .player-bar { display: flex; }
    information rather than an action. Above 640 px there is room for both. */
 @media (max-width: 640px) {
   .queue-item .qi-bpm, .queue-item .qi-remove { display: none; }
+}
+/* The inline queue of a tablet is no wider than a phone, and its titles were down to
+   nothing (768 px) or a few letters (1024–1200 px). Same choice, and the heart goes too: like
+   and remove are both in the kebab. */
+@media (min-width: 641px) and (max-width: 1279px) {
+  .fp-queue-side .queue-item { gap: 8px; padding: 10px 8px; }
+  .fp-queue-side .queue-item .qi-bpm, .fp-queue-side .queue-item .qi-remove,
+  .fp-queue-side .queue-item .like-btn { display: none; }
+  .fp-queue-side .panel-header { padding: 16px; gap: 8px; }
+}
+@media (min-width: 641px) and (max-width: 900px) {
+  .fp-queue-side .queue-item .cue-btn:not(.active) { display: none; }   /* in the kebab too */
 }
 .queue-item.qi-dragging { opacity: 0.4; }
 .queue-item.qi-drag-over { border-top: 2px solid var(--accent); margin-top: -2px; }
@@ -378,3 +399,16 @@ body.remote-active #playerDownloadBtn, body.remote-active #fpDownload, body.remo
 }
 .dj-energy-dir button[aria-checked="true"] { background: var(--accent); color: #000; border-color: transparent; font-weight: 700; }
 .dj-energy-dir button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ── Touch: controls a finger can hit ── */
+@media (hover: none) {
+  /* Three 26px circles 4px apart, one of which throws the track out. Dismiss moves to
+     the row's long-press menu; the two that stay take the room it leaves. */
+  .rec-dismiss { display: none; }
+  .rec-actions { gap: 2px; }
+  .rec-add-queue, .rec-add-playlist, .recs-refresh { width: 40px; height: 40px; }
+  .recs-mood { min-height: 36px; }
+  .remote-device-row .rdr-btn { min-height: 40px; padding: 0 12px; }
+  .queue-panel .btn-logout, .fp-queue-panel .btn-logout, .fp-queue-side .btn-logout { min-height: 40px; }
+  .queue-panel .panel-close, .fp-queue-panel .panel-close { width: 40px; height: 40px; }
+}

@@ -7,11 +7,11 @@ import { mixLog, watchMixSrc, watchMixEvents } from './mixlog.js';
 import { isMixStreamSrc, isPrematureMixEnd, mixKnownDuration, mixStatus, awaitFinished, keepMixAlive, planMixSeek, toastSeekBeyondBuilt, explainMixFailure, resumeWhenBuilt, streamTokenExpired, streamTokenExp, tokenExpired, withStreamToken, finishedMixSrc, isHlsSrc } from './mixstream.js';
 import { openModal } from './downloads.js';
 import { renderQueue, shuffleNext, shufflePrev, peekShuffleNext, adoptShuffleIndex, resetShuffleOrder, serializeShuffleOrder, restoreShuffleOrder, autoplayStart, markAutoplayStart, appendAutoplayRows, capAutoplayTail, snapshotPlayingPlaylist } from './queue.js';
-import { syncFullPlayer, syncMuteUI } from './fullplayer.js';
+import { syncFullPlayer, syncMuteUI, syncSourceLabel } from './fullplayer.js';
 import { getCachedUrl, waitForCache, prefetchUpcoming, cleanup as prefetchCleanup, pausePrefetch, resumePrefetch, streamQuality } from './prefetch.js';
 import * as cast from './cast.js';
 import { ab as _ab, abPlay, abPause, abStop } from './androidbridge.js';
-import { createSeekNudger, arrowIntent, remoteKeyCommand, paintPosition } from './seekkeys.js';
+import { createSeekNudger, arrowIntent, remoteKeyCommand, paintPosition, spaceForFocused } from './seekkeys.js';
 
 const audio = $('#audioElement');
 let _lastAbUpdate = 0;
@@ -340,7 +340,12 @@ export function seekLocal(to) {
       }
       if (plan === 'direct') { try { audio.currentTime = to; } catch {} }
       else if (plan === 'reload') _reloadFinishedAndSeek(to);
-      else toastSeekBeyondBuilt();
+      else {
+        toastSeekBeyondBuilt();
+        // The bars show the target already, and a paused element sends no timeupdate to correct them.
+        _arrowSeek.refused();
+        paintPosition(_arrowSeek.display() ?? _mixPos(), _getDuration(), fmtTime);
+      }
     });
     return;
   }
@@ -367,10 +372,21 @@ const _arrowSeek = createSeekNudger({
   track: () => `${store.playerIndex}|${(_currentRecItem || store.playerQueue[store.playerIndex] || {}).name || ''}`,
 });
 
+/** The length a full-player seek spans: the receiver's while casting, else the engine's
+ *  own (a learned or catalogue length included). */
+export function seekDuration() { return cast.castSeekDuration(_getDuration) || 0; }
+
 /** Fraction → seconds with this engine's idea of the duration. */
 export function seekToFraction(pct) {
   const dur = _getDuration();
-  if (dur) seekLocal(pct * dur);
+  if (!dur) return;
+  const to = pct * dur;
+  _arrowSeek.cancel();   // a key press still waiting would land on top of this one
+  // The same two cases the arrow keys know: not played since the restore, and a reload
+  // for an earlier seek still loading (it would put its own position over this one).
+  if (_primedPending()) { _primed.pos = to; return; }
+  if (audio.readyState === 0 && audio._mixTarget && audio._mixTarget.src === audio.src) { audio._mixTarget.pos = to; return; }
+  seekLocal(to);
 }
 
 // ── Play Track ──
@@ -877,9 +893,10 @@ function updateMediaSessionWith(item) {
   navigator.mediaSession.setActionHandler('nexttrack', () => { if (store.remoteTarget) { document.dispatchEvent(new CustomEvent('remote:cmd', { detail: { action: 'next' } })); return; } nextTrack(); });
 }
 
-export function prevTrack() {
+/** `skipRestart`: always go back, also more than 3 s into the track (the art swipe). */
+export function prevTrack(opts = {}) {
   if (store.remoteTarget) return; // see nextTrack
-  if (cast.deferUntilFresh(() => prevTrack())) return; // see nextTrack
+  if (cast.deferUntilFresh(() => prevTrack(opts))) return; // see nextTrack
   if (store.castDevice) {
     cast.markCastTransition();
   }
@@ -897,7 +914,7 @@ export function prevTrack() {
     if (store.playerIndex >= 0) loadAndPlay();
     return;
   }
-  if (!store.castDevice && audio.currentTime > 3) {
+  if (!store.castDevice && audio.currentTime > 3 && !opts.skipRestart) {
     audio.currentTime = 0;
     return;
   }
@@ -1041,6 +1058,28 @@ function _primeAudio(item, pos) {
       else audio.currentTime = _primed.pos;
     }, { once: true });
   }
+}
+
+/** The recommendation playing outside the queue, or null (the queue row is what plays). */
+export function playingRec() { return _currentRecItem; }
+
+/** Where the current queue row stands on this device. A restored queue that was never
+ *  played sits at 0 with its seek still pending. */
+export function localPosition() {
+  if (_currentRecItem) return 0;
+  return !audio.currentTime && _primed.src && audio.src === _primed.src ? _primed.pos : (audio.currentTime || 0);
+}
+/** Undo of Clear (queue.js): the current row back on the bar and on the element, paused
+ *  at `pos`. While casting the element stays out of it. */
+export function showCurrentPaused(pos) {
+  if (store.castDevice && _currentRecItem) { showPlayerBar(); return; }   // the speaker plays that, not the row
+  const item = store.playerQueue[store.playerIndex];
+  if (!item) return;
+  _currentRecItem = null;
+  if (!store.castDevice) _primeAudio(item, pos);
+  repaintLocal();
+  showPlayerBar();
+  paintPosition(store.castDevice ? cast.castPosition() : pos, seekDuration(), fmtTime);
 }
 
 // What the classic engine plays after the current track (cast.js next-hint).
@@ -1486,10 +1525,8 @@ export function init() {
     pauseLocal,
     resumeLocal: _resumeLocalPlayback,
     flushQueue,
-    onCastPlaying: updatePlayPauseIcon,
-    // A restored queue that was never played sits at 0 with its seek still pending.
-    localPosition: () => (_currentRecItem ? 0
-      : (!audio.currentTime && _primed.src && audio.src === _primed.src ? _primed.pos : (audio.currentTime || 0))),
+    onCastPlaying: updatePlayPauseIcon, onCastUi: syncSourceLabel,
+    localPosition,
     primeLocal: (idx, pos) => { const it = _currentRecItem || store.playerQueue[idx]; if (it) _primeAudio(it, pos); },
   });
   cast.wireControls();
@@ -1529,6 +1566,7 @@ export function init() {
   // Keyboard controls (when not in input)
   document.addEventListener('keydown', (e) => {
     if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
+    if (spaceForFocused(e, !!(store.dialogStack && store.dialogStack.length))) return;
     // Under remote control every key drives the target (B21), whatever this device holds.
     if (store.remoteTarget) {
       const cmd = remoteKeyCommand(e, !!(store.dialogStack && store.dialogStack.length));

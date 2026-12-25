@@ -884,7 +884,45 @@ async function _clearLocalQueue() {
  *  hiding the player bar would hide the remote now-playing. */
 export async function clearQueueAction() {
   if (store.remoteTarget) { sendQueueOp({ op: 'clear' }); return; }
+  // Nothing to put back, but a recommendation may be playing outside the queue: it stops.
+  if (!store.playerQueue.length) { await _clearLocalQueue(); return; }
+  const undo = await _undoableClear();
+  showToast('Queue cleared', false, { actionLabel: 'Undo', duration: 6000, onAction: undo });
+}
+
+// Clear, and return what puts everything back. The queue ARRAY itself is kept, not a
+// copy: search.js grows it through the marks upnext._queueCopy put on it.
+async function _undoableClear() {
+  const m = await getPlayerModule();
+  const was = {
+    queue: store.playerQueue, index: store.playerIndex, mode: store.playlistMode,
+    played: _shufPlayed.slice(), tail: _shufTail.slice(), auto: _autoFirst,
+    pos: m.localPosition ? m.localPosition() : 0,
+    rec: m.playingRec(),
+  };
   await _clearLocalQueue();
+  const cleared = store.playerQueue, n = cleared.length;
+  return async () => {
+    // Something else was started or queued since: that is what the user wants now. (Clear
+    // does not stop the speaker of a cast: playing there says nothing.)
+    if (store.remoteTarget || store.playerQueue !== cleared || cleared.length !== n
+        || m.playingRec() !== was.rec || (store.playerPlaying && !store.castDevice)) {
+      showToast('The queue has changed since — nothing restored');
+      return;
+    }
+    store.playerQueue = was.queue;
+    store.playerIndex = was.index;
+    store.playlistMode = was.mode;
+    _shufPlayed = was.played; _shufTail = was.tail; _autoFirst = was.auto;
+    if (m.updatePlaylistBadge) m.updatePlaylistBadge();
+    if (m.showCurrentPaused) m.showCurrentPaused(was.pos);
+    renderQueue();
+    saveQueueDebounced();
+    if (!was.mode || was.mode.name !== _UPNEXT) return;   // Clear never touched a named playlist
+    const u = await import('./upnext.js');
+    await u.clearWritten();
+    _mirrorOrderToTemp();
+  };
 }
 
 // ── Target side: a queue edit sent by the controlling device ──
@@ -1370,8 +1408,11 @@ export function init() {
   });
   $('#fpQueuePanelClose').addEventListener('click', () => closeFpQueuePanel());
   $('#fpQueueClear').addEventListener('click', async () => {
+    const local = !store.remoteTarget;
     await clearQueueAction();
     closeFpQueuePanel();
+    // Nothing is left to play: the big player underneath would show a dead track.
+    if (local) (await import('./fullplayer.js')).closeFullPlayer();
   });
 
   // ── Swipe down from top edge to open queue (not inside full player) ──

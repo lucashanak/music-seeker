@@ -1,9 +1,11 @@
 // fullplayer.js — Full player UI, open/close, sync, volume, desktop split
 
 import { store } from './store.js';
-import { $, fmtTime, showToast, historyBack, setArt, rememberFocus, returnFocus } from './utils.js';
+import { $, fmtTime, showToast, historyBack, setArt, rememberFocus, returnFocus, keyActivate } from './utils.js';
 import { apiJson } from './api.js';
-import { castDuration, castToggle } from './cast.js';
+import { castToggle } from './cast.js';
+import { attachSeekDrag, barFraction } from './seekdrag.js';
+import { paintPosition } from './seekkeys.js';
 import { renderQueueInto, renderQueue, openFpQueuePanel, closeFpQueuePanel, closeQueuePanel, scrollToNowPlaying, resetShuffleOrder } from './queue.js';
 import { toggleLike, isLiked } from './likes.js';
 import * as djPanel from './djpanel.js';
@@ -12,9 +14,10 @@ import * as djPanel from './djpanel.js';
 import * as queueMod from './queue.js';
 
 // Forward references set during init to avoid circular imports
-let nextTrack, prevTrack, loadAndPlay, hidePlayerBar, saveQueueDebounced, updatePlayPauseIcon;
+let nextTrack, prevTrack, hidePlayerBar, saveQueueDebounced, updatePlayPauseIcon;
 let _audioRef = null;    // static ref (classic player)
 let _engineSeek = null;
+let _engineDuration = null; // the length the seek bar spans (the receiver's while casting)
 let _engineResume = null; // the engine's own resume: renews a stale stream token first
 let _engineVolume = null; // DJ engine: sets both decks, not just the one playing
 let _audioGetter = null; // dynamic getter (crossfade player — returns active deck)
@@ -26,13 +29,13 @@ function audio() {
 export function setPlayerRefs(refs) {
   nextTrack = refs.nextTrack;
   prevTrack = refs.prevTrack;
-  loadAndPlay = refs.loadAndPlay;
   hidePlayerBar = refs.hidePlayerBar;
   saveQueueDebounced = refs.saveQueueDebounced;
   updatePlayPauseIcon = refs.updatePlayPauseIcon;
   _audioRef = refs.audio;
   _audioGetter = refs.getAudio || null;
-  _engineSeek = refs.seekToFraction || null; // DJ engine only; classic leaves it unset
+  _engineSeek = refs.seekToFraction || null;
+  _engineDuration = refs.seekDuration || null;
   _engineVolume = refs.setVolume || null;
   _engineResume = refs.resumePlayback || null;
 }
@@ -335,6 +338,10 @@ export function syncSourceLabel() {
     return;
   }
   const name = store.playlistMode && store.playlistMode.name;
+  if (store.castDevice) {
+    el.textContent = `Playing on ${store.castDevice.name || 'the speaker'}` + (name ? ` · ${name}` : '');
+    return;
+  }
   el.textContent = name ? `Playing from ${name}` : 'Now Playing';
 }
 
@@ -509,6 +516,7 @@ export function currentItem() { return _currentItem(); }
 export function init() {
   // Open full player by clicking mini player img/text
   $('#playerImg').addEventListener('click', openFullPlayer);
+  keyActivate($('#playerImg'));
   $('.player-text').addEventListener('click', openFullPlayer);
 
   // ── Now-playing navigation (clickable artist/art) ──
@@ -607,14 +615,17 @@ export function init() {
   // Under remote control remote.js intercepts these in the capture phase and calls
   // preventDefault(); the branches here only send when that did not happen, so a
   // press is never sent twice and never plays this device's own deck.
+  // One toggle for the button and for a tap on the art: the art used to know nothing of
+  // a cast and started this device's own deck next to the speaker.
+  function _togglePlay() {
+    if (store.remoteTarget) { _remoteCmd('toggle'); return; }
+    if (store.castDevice) { castToggle(); return; }
+    const a = audio();
+    if (a.paused) { if (_engineResume) _engineResume(); else a.play().catch(() => {}); } else a.pause();
+  }
   $('#fpPlayPause').addEventListener('click', (e) => {
-    if (store.remoteTarget) { if (!e.defaultPrevented) _remoteCmd('toggle'); return; }
-    if (store.castDevice) {
-      castToggle();
-    } else {
-      const a = audio();
-      if (a.paused) { if (_engineResume) _engineResume(); else a.play().catch(() => {}); } else a.pause();
-    }
+    if (store.remoteTarget && e.defaultPrevented) return;
+    _togglePlay();
   });
   $('#fpPrev').addEventListener('click', (e) => {
     if (store.remoteTarget) { if (!e.defaultPrevented) _remoteCmd('prev'); return; }
@@ -625,45 +636,62 @@ export function init() {
     nextTrack();
   });
 
-  // Full player seek
-  function _fpPct(e) {
-    const rect = $('#fpProgressBar').getBoundingClientRect();
-    const x = e.clientX ?? e.touches?.[0]?.clientX ?? 0;
-    return rect.width > 0 ? Math.max(0, Math.min(1, (x - rect.left) / rect.width)) : 0;
-  }
-  function _fpSeek(e) {
-    const a = audio();
-    const pct = _fpPct(e);
-    // The DJ engine knows durations this element does not (a stream served while its
-    // file is still being built reports Infinity) and how to seek in such a stream.
-    if (!store.castDevice && _engineSeek) { _engineSeek(pct); return; }
-    // While casting, the element holds another track (or nothing): the length is the
-    // receiver's — a 50 % tap on a 2 h mix used to land at ~2:00.
-    const dur = store.castDevice ? (castDuration() || null) : a.duration && isFinite(a.duration) && a.duration > 0
-      ? a.duration
-      : (() => { const item = store.playerQueue[store.playerIndex]; return item?.duration_ms > 0 ? item.duration_ms / 1000 : null; })();
-    if (!dur) return;
-    if (store.castDevice) {
-      apiJson('/api/dlna/seek', { method: 'POST', body: { position_seconds: pct * dur } }).catch(() => {});
-    } else {
-      try { a.currentTime = pct * dur; } catch {}
-    }
-  }
+  // Full player seek: drag or tap, one seek on release (seekdrag.js). The preview has its
+  // own elements, so whatever repaints the bar meanwhile (timeupdate of either engine, a
+  // cast status, a track change) cannot pull it from under the finger.
+  const fpBar = $('#fpProgressBar');
+  const fpProgress = fpBar.parentElement;
+  const _dragLength = () => (_engineDuration && _engineDuration()) || 0;
+  attachSeekDrag(fpBar, {
+    // Under remote control remote.js answers the bar's click and touchstart itself.
+    blocked: () => !!store.remoteTarget,
+    duration: _dragLength,
+    key: () => [store.playerIndex, $('#playerTitle').textContent, store.castDevice ? store.castDevice.id : ''].join('\u0001'),
+    preview: (frac, dur) => {
+      fpProgress.classList.toggle('dragging', frac !== null);
+      if (frac === null) return;
+      $('#fpProgressDrag').style.width = frac * 100 + '%';
+      $('#fpTimeDrag').textContent = fmtTime(frac * dur);
+    },
+    seek: (frac, dur) => {
+      paintPosition(frac * dur, dur, fmtTime);
+      // While casting, the element holds another track (or nothing): the receiver seeks.
+      if (store.castDevice) apiJson('/api/dlna/seek', { method: 'POST', body: { position_seconds: frac * dur } }).catch(() => {});
+      else if (_engineSeek) _engineSeek(frac);
+    },
+  });
   // Under remote control a seek must reach the target and never this device's own
   // paused deck. remote.js has capture-phase interceptors for click AND touchstart
   // that preventDefault(); these handlers send `seek_pct` only when no interceptor
   // did (remote.js converts it with the TARGET's duration and refuses an unknown one).
-  $('#fpProgressBar').addEventListener('click', (e) => {
-    if (store.remoteTarget) { if (!e.defaultPrevented) _remoteCmd('seek_pct', _fpPct(e)); return; }
-    _fpSeek(e);
-  });
-  $('#fpProgressBar').addEventListener('touchstart', (e) => {
-    if (store.remoteTarget) {
-      if (!e.defaultPrevented) { e.preventDefault(); _remoteCmd('seek_pct', _fpPct(e)); }
-      return;
+  const _remoteSeekPct = (e, x) => {
+    if (!store.remoteTarget || e.defaultPrevented) return;
+    e.preventDefault();
+    _remoteCmd('seek_pct', barFraction(fpBar.getBoundingClientRect(), x));
+  };
+  fpBar.addEventListener('click', (e) => _remoteSeekPct(e, e.clientX ?? 0));
+  fpBar.addEventListener('touchstart', (e) => _remoteSeekPct(e, e.touches?.[0]?.clientX ?? 0), { passive: false });
+
+  // Both bars are sliders for the keyboard and screen readers. The arrow keys already
+  // seek wherever the focus is (seekkeys.js); this only says where the playhead stands.
+  // Read off the painted text, because five different places paint it.
+  if (typeof MutationObserver !== 'undefined') {
+    for (const [bar, fill, cur, total] of [
+      ['#playerProgressBar', '#playerProgressFill', '#playerTimeCurrent', '#playerTimeTotal'],
+      ['#fpProgressBar', '#fpProgressFill', '#fpTimeCurrent', '#fpTimeTotal'],
+    ]) {
+      const sync = () => {
+        const text = `${$(cur).textContent} of ${$(total).textContent}`;
+        const el = $(bar);
+        if (el.getAttribute('aria-valuetext') === text) return;
+        el.setAttribute('aria-valuetext', text);
+        el.setAttribute('aria-valuenow', String(Math.round(parseFloat($(fill).style.width) || 0)));
+      };
+      const seen = new MutationObserver(sync);
+      seen.observe($(cur), { childList: true, characterData: true, subtree: true });
+      seen.observe($(total), { childList: true, characterData: true, subtree: true });
     }
-    e.preventDefault(); _fpSeek(e);
-  }, { passive: false });
+  }
 
   // Full player volume
   $('#fpVolume').addEventListener('input', (e) => {
@@ -829,9 +857,7 @@ export function init() {
         art.style.opacity = '';
         // Under remote control a tap toggles the TARGET; this device's deck still
         // holds its old track and must stay silent.
-        if (store.remoteTarget) { _remoteCmd('toggle'); return; }
-        const a = audio();
-        if (a.paused) a.play().catch(() => {}); else a.pause();
+        _togglePlay();
         return;
       }
       if (Math.abs(dx) >= THRESHOLD) {
@@ -849,9 +875,10 @@ export function init() {
             _remoteCmd(goNext ? 'next' : 'prev');
           } else if (goNext) {
             nextTrack();
-          } else if (store.playerIndex > 0) {
-            store.playerIndex--;
-            loadAndPlay();
+          } else {
+            // The engine's own Previous (shuffle history, the advance latch, a cast). The
+            // art has already slid away, so never just restart the same track.
+            prevTrack({ skipRestart: true });
           }
           requestAnimationFrame(() => {
             requestAnimationFrame(() => {
