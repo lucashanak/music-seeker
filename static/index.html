@@ -370,7 +370,7 @@
       </div>
       <div class="playlist-hero-actions">
         <button class="btn-download btn-hero-primary" id="playLikedSongs">&#9654; Play All</button>
-        <button class="btn-download btn-hero-secondary" id="shuffleLikedSongs">&#128256; Shuffle</button>
+        <button class="btn-download btn-hero-secondary" id="shuffleLikedSongs"><svg class="hero-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>Shuffle</button>
       </div>
     </div>
     <div id="likedSongsTracks" class="grid"></div>
@@ -378,7 +378,8 @@
   <div id="libraryDetail" style="display:none; margin-top:24px;">
     <button id="backToLibrary" class="tag-back-btn" style="margin-bottom:18px;">&larr; Back</button>
     <div class="playlist-hero">
-      <img id="libDetailImg" class="playlist-hero-img">
+      <img id="libDetailImg" class="playlist-hero-img" alt="" onerror="this.removeAttribute('src')">
+      <div class="playlist-hero-img hero-img-empty" aria-hidden="true">&#9835;</div>
       <div class="playlist-hero-info">
         <h2 id="libDetailName"></h2>
         <p id="libDetailDesc" class="playlist-hero-desc" style="display:none;"></p>
@@ -390,11 +391,13 @@
              there is ADDITIVE; Shuffle, which throws the queue away, sits
              after it so a reached-for click cannot discard a built-up queue. -->
         <button class="btn-download btn-hero-secondary" id="queueLibPlaylist">+ Add All</button>
-        <button class="btn-download btn-hero-secondary" id="shuffleLibPlaylist">&#128256; Shuffle</button>
+        <button class="btn-download btn-hero-secondary" id="shuffleLibPlaylist" aria-label="Shuffle"><svg class="hero-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg><span>Shuffle</span></button>
       </div>
     </div>
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
-      <label style="font-size:12px;color:var(--text-muted);cursor:pointer;user-select:none;display:flex;align-items:center;gap:6px;">
+      <!-- Phones only: the tempo filter and the order bar wait behind this. -->
+      <button type="button" class="es-btn lib-tools-btn" id="libToolsBtn" aria-expanded="false">Filter &amp; order</button>
+      <label class="lib-select-all">
         <input type="checkbox" id="libBulkToggle" style="width:14px;height:14px;accent-color:var(--accent);">
         Select all
       </label>
@@ -449,7 +452,7 @@
       </div>
       <div class="playlist-hero-actions">
         <button class="btn-download btn-hero-primary" id="playPlaylist">&#9654; Play All</button>
-        <button class="btn-download btn-hero-secondary" id="shufflePlaylist">&#128256; Shuffle</button>
+        <button class="btn-download btn-hero-secondary" id="shufflePlaylist"><svg class="hero-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>Shuffle</button>
         <button class="btn-download btn-hero-secondary" id="queuePlaylist">+ Add All</button>
         <button class="btn-download btn-hero-secondary" id="addPlaylistToPlaylist">Add to playlist…</button>
         <button class="btn-download" id="downloadPlaylist" style="width:auto; padding:12px 28px;">Download All</button>

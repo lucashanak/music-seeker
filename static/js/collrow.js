@@ -64,7 +64,8 @@ export function renderCollRows(container, items, opts = {}) {
       });
       keyActivate(row.querySelector('.coll-info'));
     }
-    if (opts.menu) row.appendChild(makeKebabButton(() => opts.menu(it)));
+    if (opts.menu) row.appendChild(makeKebabButton(() => opts.menu(it),
+      { label: opts.title ? `More actions for ${opts.title(it)}` : '' }));
     list.appendChild(row);
     return row;
   });

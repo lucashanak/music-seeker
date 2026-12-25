@@ -52,9 +52,23 @@ function loadSpTab(tab) {
         renderSpGrid('podcasts', data.shows, grid);
       }
     } catch (e) {
-      grid.innerHTML = `<div class="empty-state"><p>Failed to load ${tab}</p></div>`;
+      _spUnavailable(tab, grid);
     }
   })();
+}
+
+// Any failure here ends the same way for the user: the account cannot be read now. A
+// playlist can still come in by its link, which does not use the Spotify API.
+function _spUnavailable(tab, grid) {
+  grid.innerHTML = `<div class="empty-state">
+    <p>Spotify is not available right now. You can still import a playlist by its link.</p>
+    <div class="empty-state-actions">
+      <button type="button" class="btn-check-new" data-act="import">Import playlist</button>
+      <button type="button" class="btn-check-new" data-act="retry">Try again</button>
+    </div>
+  </div>`;
+  grid.querySelector('[data-act="import"]').addEventListener('click', () => import('./playlistimport.js').then(m => m.openImportModal()));
+  grid.querySelector('[data-act="retry"]').addEventListener('click', () => loadSpTab(tab));
 }
 
 function renderSpGrid(tab, items, grid) {

@@ -970,7 +970,8 @@ export function renderSongRows(tracks, sink, opts = {}) {
     // Album detail numbers its rows and drops the art (every row shares one
     // cover); a playlist shows both, the way Spotify does — the covers are how
     // you recognise a track in a list that spans a hundred different albums.
-    const art = `<img class="song-thumb" ${item.image ? `src="${escAttr(item.image)}"` : ''} alt="" loading="lazy" onerror="this.style.background='var(--bg-elevated)'">`;
+    const noArt = '<div class="song-thumb song-thumb-empty" aria-hidden="true">&#9835;</div>';
+    const art = item.image ? `<img class="song-thumb" src="${escAttr(item.image)}" alt="" loading="lazy">` : noArt;
     const lead = opts.numbered
       ? `<div class="song-num">${esc(String(item.track_number || (idx + 1)))}</div>` + (opts.withArt ? art : '')
       : art;
@@ -984,6 +985,8 @@ export function renderSongRows(tracks, sink, opts = {}) {
       <span class="song-duration">${item.duration_ms ? formatDuration(item.duration_ms) : ''}</span>
       ${opts.numbered ? '' : cardAddPlBtn(item)}${cardPlayBtn(item)}
     `;
+    const thumb = row.querySelector('img.song-thumb');
+    if (thumb) thumb.addEventListener('error', () => { thumb.outerHTML = noArt; });
     // Quick-add "+" on the flat song rows (parity with track cards). Skipped in
     // `numbered` mode (album/playlist detail): at 360px the extra 44px truncates
     // those titles, which is why search.css already drops the heart there.

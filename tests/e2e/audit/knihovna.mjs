@@ -435,9 +435,7 @@ async function runPlaylistMenus(viewport, rep) {
       } else {
         await boxes.nth(0).check();
         await boxes.nth(1).check();
-        // Right-click, not the kebab: a plain click anywhere on a row clears the
-        // selection (the capture handler in library.js), so the kebab can only
-        // ever show the single-track menu.
+        // Right-click; the ⋯ of a selected row opens the same menu (ux_library.mjs).
         await page.locator('#libraryTracks .card').nth(1).click({ button: 'right' });
         await page.waitForTimeout(600);
         const labels = await menuLabels(page);

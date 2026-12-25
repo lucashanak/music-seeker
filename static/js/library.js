@@ -1,7 +1,7 @@
 // library.js — Navidrome library playlists management
 
 import { store } from './store.js';
-import { $, $$, esc, escAttr, showToast, historyBack, showPlaylistPicker, showInputModal, showPlaylistFormModal, showConfirmModal, setArt} from './utils.js';
+import { $, $$, esc, escAttr, showToast, historyBack, showPlaylistPicker, showInputModal, showPlaylistFormModal, showConfirmModal, setArt, keyActivate} from './utils.js';
 import { batchAddMessage } from './pladdmsg.js';
 import { apiJson, libraryWritesInFlight } from './api.js';
 import { renderSongList } from './search.js';
@@ -61,8 +61,11 @@ function _setActiveLibTab(name, bypassGate = false) {
   if (!_LIB_TABS[name]) name = 'downloaded';
   if (!bypassGate && name === 'spotify' && _spotifyHidden()) name = 'downloaded';
   _activeLibTab = name;
-  $$('#libraryTabs .sp-tab').forEach(t =>
-    t.classList.toggle('active', t.dataset.libTab === name));
+  $$('#libraryTabs .sp-tab').forEach(t => {
+    const on = t.dataset.libTab === name;
+    t.classList.toggle('active', on);
+    if (on) t.setAttribute('aria-current', 'page'); else t.removeAttribute('aria-current');
+  });
   Object.entries(_LIB_TABS).forEach(([key, sel]) => {
     const el = $(sel);
     if (el) el.style.display = key === name ? '' : 'none';
@@ -435,15 +438,29 @@ async function _deleteLibraryPlaylist(pl) {
     const grid = $('#libraryGrid');
     if (grid) renderLibraryGrid(libraryCache, grid);
   }
-  _schedulePlaylistDelete(pl.id, pl.name, () => { libraryCache = null; loadLibrary(); });
+  _schedulePlaylistDelete(pl.id, pl.name, _restoreLibraryGrid);
+}
+
+// Undo, or a delete that failed, up to 5 s later: another playlist may be open by now,
+// and loadLibrary would close it.
+function _restoreLibraryGrid() {
+  libraryCache = null;
+  _quietReloadGrid();
 }
 
 // ── Playlist Detail ──
 async function loadLibraryDetail(id) {
   currentLibPlaylistId = id;
+  // A reload of the open detail keeps its history entry: a second one is a dead Back.
+  const reload = _visible('#libraryDetail');
   $('#libraryList').style.display = 'none';
   $('#libraryDetail').style.display = '';
-  history.pushState({ layer: 'libraryDetail' }, '');
+  if (!reload) {
+    history.pushState({ layer: 'libraryDetail' }, '');
+    _openLibTools(false);
+  }
+  const noMatch = $('#libraryDetail .bpm-empty');
+  if (noMatch) noMatch.remove();
   const tracksEl = $('#libraryTracks');
   tracksEl.classList.remove('grid');
   tracksEl.innerHTML = Array(10).fill('<div class="skeleton skeleton-row"></div>').join('');
@@ -459,11 +476,6 @@ async function loadLibraryDetail(id) {
       descEl.style.display = currentLibPlaylistDesc ? '' : 'none';
     }
     setArt($('#libDetailImg'), data.image);
-    if (!data.image) {
-      $('#libDetailImg').style.background = 'linear-gradient(135deg,var(--accent),#1a1a2e)';
-    } else {
-      $('#libDetailImg').style.background = '';
-    }
     _setLibDetailCount();
     clearEnergySummary('#libDetailCount');
     energySortFor(id);
@@ -471,6 +483,7 @@ async function loadLibraryDetail(id) {
     // BPM: filter bar with scan button, fetch cached BPM, add badges
     const bpmFilter = _initBpmFilter(id);
     mountEnergySort('#libraryTracks', id, () => _refreshEnergyView(id));
+    _syncLibTools();
     fetchPlaylistBpm(id).then(() => {
       addBpmBadges('#libraryTracks');
       if (bpmFilter && bpmFilter._refreshCoverage) bpmFilter._refreshCoverage();
@@ -587,6 +600,8 @@ async function _commitLibReorder(playlistId, from, to) {
   currentLibPlaylistTracks.splice(to, 0, movedTrack);
   // Re-render locally so index-based checkbox/remove handlers resync to new order.
   _renderLibDetailTracks(playlistId);
+  const filter = $('#libraryDetail .bpm-filter');   // fresh rows: hide the filtered ones again
+  if (filter) filter._refreshCoverage();
   _setLibDetailCount();
   const songIds = currentLibPlaylistTracks.map(t => t.id).filter(Boolean);
   try {
@@ -741,6 +756,8 @@ function _addSelectListeners() {
     card.addEventListener('click', (e) => {
       // Checkbox clicks are handled by their own change handler — don't interfere
       if (e.target.classList.contains('lib-bulk-cb')) return;
+      // So are the row's own buttons: the ⋯ of a selected row opens the menu for the selection.
+      if (!e.shiftKey && !e.metaKey && !e.ctrlKey && e.target.closest('button, .card-drag-handle')) return;
       if (e.shiftKey || e.metaKey || e.ctrlKey) {
         // Modifier click → select only, never open modal
         e.preventDefault();
@@ -990,10 +1007,31 @@ function _detailBusy() {
   if (_selectSet.size > 0) return true;
   if ($('#libraryTracks .lib-dragging')) return true;
   if (store.dialogStack && store.dialogStack.length) return true;
-  const preset = $('#libraryDetail .bpm-filter .bpm-preset.active');
-  if (preset && !(preset.dataset.min === '0' && preset.dataset.max === '999')) return true;
-  if ($('#libraryDetail .bpm-filter') && !preset) return true;   // a custom range
-  return false;
+  return _tempoFilterOn();
+}
+
+function _tempoFilterOn() {
+  const bar = $('#libraryDetail .bpm-filter');
+  if (!bar) return false;
+  const preset = bar.querySelector('.bpm-preset.active');   // none = a custom range
+  return !(preset && preset.dataset.min === '0' && preset.dataset.max === '999');
+}
+
+// ── Phone: the tempo filter and the order bar behind one button ──
+// The class sits on #libraryDetail because both bars are rebuilt with every reload.
+function _openLibTools(open) {
+  $('#libraryDetail').classList.toggle('tools-open', open);
+  const btn = $('#libToolsBtn');
+  if (btn) btn.setAttribute('aria-expanded', String(open));
+}
+
+// A folded filter or order must not go unnoticed: the button is lit while one is on.
+function _syncLibTools() {
+  const btn = $('#libToolsBtn');
+  if (!btn) return;
+  const on = _tempoFilterOn() || energySortMode() !== 'playlist';
+  btn.classList.toggle('active', on);
+  btn.title = on ? 'A filter or an order is on' : '';
 }
 
 async function _applyLibraryChange() {
@@ -1050,13 +1088,13 @@ async function _quietReloadDetail(id) {
       descEl.style.display = currentLibPlaylistDesc ? '' : 'none';
     }
     setArt($('#libDetailImg'), data.image);
-    $('#libDetailImg').style.background = data.image ? '' : 'linear-gradient(135deg,var(--accent),#1a1a2e)';
     _setLibDetailCount();
     _renderLibDetailTracks(id);
     // Same as loadLibraryDetail: a fresh filter bar over the fresh rows (the
     // old one was "All" — _detailBusy saw to that) and BPM for new tracks.
     const bpmFilter = _initBpmFilter(id);
     mountEnergySort('#libraryTracks', id, () => _refreshEnergyView(id));   // same playlist: keeps the chosen order
+    _syncLibTools();
     fetchPlaylistBpm(id).then(() => {
       if (currentLibPlaylistId !== id) return;
       addBpmBadges('#libraryTracks');
@@ -1214,7 +1252,7 @@ async function _deleteOpenLibPlaylist() {
   } else {
     loadLibrary();
   }
-  _schedulePlaylistDelete(id, name, () => { libraryCache = null; loadLibrary(); });
+  _schedulePlaylistDelete(id, name, _restoreLibraryGrid);
 }
 
 async function _editLibPlaylist() {
@@ -1235,9 +1273,8 @@ async function _editLibPlaylist() {
     if (store.playlistMode && store.playlistMode.id === currentLibPlaylistId) {
       store.playlistMode.name = result.name;
     }
-    libraryCache = null;
+    libraryCache = null;   // the list is read again on the way back (librarychange)
     loadLibraryDetail(currentLibPlaylistId);
-    loadLibrary();
     showToast('Playlist updated');
   } catch (e) {
     showToast('Failed to update');
@@ -1253,9 +1290,8 @@ async function _changeLibCover() {
       method: 'POST',
       body: { image_url: url },
     });
-    libraryCache = null;
+    libraryCache = null;   // the list is read again on the way back (librarychange)
     loadLibraryDetail(currentLibPlaylistId);
-    loadLibrary();
     showToast('Cover updated');
   } catch (e) {
     showToast('Failed to set cover');
@@ -1330,8 +1366,19 @@ export function init() {
   window.addEventListener('librarychange', _onLibraryChange);
   // Library sub-tab strip (Downloaded / Spotify / Podcasts / Mixes / Favorites)
   $$('#libraryTabs .sp-tab').forEach(tab => {
-    tab.addEventListener('click', () => switchLibraryTab(tab.dataset.libTab));
+    tab.addEventListener('click', () => {
+      // A tab leads to its list: an open playlist closes, history entry included.
+      if (_visible('#libraryDetail')) closeLibraryDetail();
+      else if (_visible('#likedSongsDetail')) closeLikedSongs();
+      switchLibraryTab(tab.dataset.libTab);
+    });
   });
+
+  const toolsBtn = $('#libToolsBtn');
+  if (toolsBtn) {
+    toolsBtn.addEventListener('click', () => _openLibTools(!$('#libraryDetail').classList.contains('tools-open')));
+    ['click', 'input'].forEach(ev => $('#libraryDetail').addEventListener(ev, _syncLibTools));
+  }
 
   const backBtn = $('#backToLibrary');
   if (backBtn) backBtn.addEventListener('click', () => closeLibraryDetail());
@@ -1345,7 +1392,10 @@ export function init() {
 
   // ── Liked Songs tile / view ──
   const likedTile = $('#likedSongsTile');
-  if (likedTile) likedTile.addEventListener('click', () => openLikedSongs());
+  if (likedTile) {
+    likedTile.addEventListener('click', () => openLikedSongs());
+    keyActivate(likedTile.querySelector('.coll-info'));
+  }
   const likedBack = $('#backToLibraryFromLiked');
   if (likedBack) likedBack.addEventListener('click', () => closeLikedSongs());
   // Keep the open Liked Songs view in sync — unliking a row removes it and
