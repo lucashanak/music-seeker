@@ -88,6 +88,9 @@
 .btn-save:hover { box-shadow: var(--shadow-glow); transform: translateY(-1px); }
 .btn-save:active { transform: translateY(0); }
 .btn-save:disabled { opacity: .4; cursor: not-allowed; transform: none; }
+.btn-save-outline { background: none; color: var(--text); box-shadow: inset 0 0 0 1px var(--border-hover); }
+.setting-input:disabled, .setting-select:disabled { opacity: .6; cursor: not-allowed; }
+.setting-help.setting-admin-note { margin: -12px 0 14px; font-size: 12px; }
 .save-status { display: inline-block; margin-left: 12px; font-size: 13px; color: var(--accent); font-weight: 500; }
 
 /* ── User Management ── */
@@ -188,9 +191,9 @@
   padding: 10px 0; border-bottom: 1px solid var(--border);
 }
 .disk-usage-row:last-child { border-bottom: none; }
-.disk-usage-name { flex: 1; font-weight: 600; font-size: 14px; }
-.disk-usage-name.expandable { cursor: pointer; }
-.disk-usage-name.expandable::before { content: '\25B6'; font-size: 10px; margin-right: 6px; display: inline-block; transition: transform 0.2s; }
+.disk-usage-name { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 600; font-size: 14px; }
+.disk-usage-name.expandable { cursor: pointer; position: relative; padding-left: 16px; }
+.disk-usage-name.expandable::before { content: '\25B6'; font-size: 10px; line-height: 17px; position: absolute; left: 0; transition: transform 0.2s; }
 .disk-usage-name.expandable.expanded::before { transform: rotate(90deg); }
 .disk-usage-stats { font-size: 12px; color: var(--text-muted); white-space: nowrap; }
 .disk-usage-bar { width: 80px; height: 6px; background: var(--border); border-radius: 3px; overflow: hidden; }
@@ -201,6 +204,11 @@
 .disk-usage-subs.open { display: block; }
 .disk-usage-subs .disk-usage-row { padding: 6px 0; }
 .disk-usage-subs .disk-usage-name { font-weight: 500; font-size: 13px; color: var(--text-muted); }
+
+@media (max-width: 640px) {
+  .disk-usage-row { flex-wrap: wrap; }
+  .disk-usage-name { flex-basis: 100%; }
+}
 
 /* ── Range slider with live value badge ── */
 .setting-range-row {
@@ -244,6 +252,8 @@
   width: 18px; height: 18px; border-radius: 50%;
   background: var(--text-dim); transition: transform var(--transition), background var(--transition);
 }
+/* The checkbox itself is invisible, so its switch shows the focus. */
+.setting-toggle input:focus-visible + .switch { box-shadow: 0 0 0 2px var(--bg-card), 0 0 0 4px var(--accent); }
 .setting-toggle input:checked + .switch { background: var(--accent-dim); }
 .setting-toggle input:checked + .switch::after { transform: translateX(18px); background: var(--accent); }
 

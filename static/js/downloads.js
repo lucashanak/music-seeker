@@ -1,16 +1,20 @@
 // downloads.js — Download modal (openModal/closeModal), downloads panel (openPanel/closePanel), refreshJobs, job management
 
 import { store } from './store.js';
-import { $, $$, esc, showToast, historyBack, setArt, showConfirmModal, rememberFocus, returnFocus } from './utils.js';
-import { apiFetch, apiJson } from './api.js';
+import { $, $$, esc, showToast, historyBack, setArt, showConfirmModal, rememberFocus, returnFocus, trapFocus } from './utils.js';
+import { apiJson } from './api.js';
 import { getPlayerModule } from './player_active.js';
 import { forgetBpmUnavailable } from './bpm.js';
 
 // ── Download Modal ──
+// Shown when the item has no artwork (or it fails to load): an <img> without src is drawn
+// by Chromium as an empty white frame.
+const NO_COVER = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><rect width="96" height="96" fill="#151520"/><g fill="none" stroke="#84849e" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M40 60V34l22-4v26"/><circle cx="34" cy="60" r="6"/><circle cx="56" cy="56" r="6"/></g></svg>');
+
 export function openModal(item) {
   history.pushState({ layer: 'modal' }, '');
   store.modalItem = item;
-  setArt($('#modalImg'), item.image);
+  setArt($('#modalImg'), item.image || NO_COVER);
   $('#modalTitle').textContent = item.name;
   const artistEl = $('#modalArtist');
   const artist = item.artist || '';
@@ -43,14 +47,13 @@ export function openModal(item) {
   $('#methodSection').style.display = isPodcast ? 'none' : '';
   if (isPodcast) $('#formatSection').style.display = 'none';
   $('#modalLibraryNotice').style.display = item.inLibrary ? '' : 'none';
+  // An owned item has nothing to download: the notice says so, the form goes. Set on every
+  // open — other modules click #modalDownload from code.
+  $('#downloadModal .modal-divider').style.display = item.inLibrary ? 'none' : '';
+  $('#downloadModal .modal-download-panel').style.display = item.inLibrary ? 'none' : '';
   const dlBtn = $('#modalDownload');
-  if (item.inLibrary) {
-    dlBtn.disabled = true;
-    dlBtn.textContent = 'Already in library';
-  } else {
-    dlBtn.disabled = false;
-    dlBtn.textContent = 'Download';
-  }
+  dlBtn.disabled = !!item.inLibrary;
+  dlBtn.textContent = item.inLibrary ? 'Already in library' : 'Download';
   // Show delete button for tracks/albums already in library
   const delBtn = $('#modalDeleteTrack');
   if (delBtn) {
@@ -61,6 +64,7 @@ export function openModal(item) {
   }
   rememberFocus($('#downloadModal'));
   $('#downloadModal').classList.add('open');
+  _focusPlay(item);
 
   _syncModalTrackActions(item, type);
 
@@ -101,8 +105,10 @@ export function openModal(item) {
 
   // Last.fm items have no Spotify URL — resolve it (skip for playlists/podcasts)
   if (!item.url && item.type !== 'playlist' && !isPodcast) {
-    dlBtn.disabled = true;
-    dlBtn.textContent = 'Resolving...';
+    if (!item.inLibrary) {
+      dlBtn.disabled = true;
+      dlBtn.textContent = 'Resolving...';
+    }
     apiJson('/api/discover/resolve', {
       method: 'POST',
       body: { name: item.name, artist: item.artist || '', type: item.type || 'track' },
@@ -111,13 +117,25 @@ export function openModal(item) {
       store.modalItem.url = resolved.url;
       store.modalItem.id = resolved.id;
       if (resolved.image) $('#modalImg').src = resolved.image;
+      if (item.inLibrary) return;
       dlBtn.disabled = false;
       dlBtn.textContent = 'Download';
     }).catch(() => {
       if (!store.modalItem || store.modalItem.name !== item.name) return;
-      dlBtn.textContent = 'Not found on Spotify';
+      if (!item.inLibrary) dlBtn.textContent = 'No download source found';
     });
   }
+}
+
+// The dialog cannot take focus while it is still visibility:hidden, and how long that lasts
+// depends on the next painted frames. So: until it holds the focus, or somebody moved it in.
+function _focusPlay(item, tries = 20) {
+  setTimeout(() => {
+    if (store.modalItem !== item || store.dialogStack.length) return;
+    if ($('#downloadModal').contains(document.activeElement)) return;
+    $('#modalPlay').focus();
+    if (tries) _focusPlay(item, tries - 1);
+  }, 50);
 }
 
 export function closeModal(fromPopstate) {
@@ -267,7 +285,14 @@ function _jobsGroup(title, list) {
   return `<div class="jobs-group"><div class="jobs-group-title">${esc(title)} &middot; ${list.length}</div>${list.map(_jobCard).join('')}</div>`;
 }
 
+// What the list was last built from. The poll runs every 2 s; rewriting an unchanged list
+// threw away the button under the user's finger and the keyboard focus with it. Compared as
+// a string of ours, not with innerHTML, which the browser normalises.
+let _jobsHtml = null;
+
 function _renderJobsEmpty() {
+  if (_jobsHtml === '') return;
+  _jobsHtml = '';
   $('#jobsList').innerHTML = `
     <div class="empty-state">
       <p>No downloads yet. Find a track, album or playlist and it will show up here while it downloads.</p>
@@ -321,7 +346,14 @@ export async function refreshJobs() {
   if (mobileBadge) mobileBadge.textContent = active.length || '';
   if (!jobs.length) { _renderJobsEmpty(); return; }
   const finished = jobs.filter(j => !_ACTIVE.has(j.status));
-  $('#jobsList').innerHTML = _jobsGroup('In progress', active) + _jobsGroup('Finished', finished);
+  const html = _jobsGroup('In progress', active) + _jobsGroup('Finished', finished);
+  if (html === _jobsHtml) return;
+  _jobsHtml = html;
+  // A progress step rebuilds the list; keep the keyboard on the same job's button.
+  const list = $('#jobsList');
+  const focusedJob = list.contains(document.activeElement) ? document.activeElement.dataset.jobId : null;
+  list.innerHTML = html;
+  if (focusedJob) $$('[data-job-id]', list).find(b => b.dataset.jobId === focusedJob)?.focus({ preventScroll: true });
   // Attach cancel/retry handlers
   $$('.job-cancel', $('#jobsList')).forEach(btn => {
     btn.addEventListener('click', () => cancelJob(btn.dataset.jobId));
@@ -332,7 +364,8 @@ export async function refreshJobs() {
 }
 
 async function cancelJob(id) {
-  try { await apiFetch(`/api/jobs/${id}`, { method: 'DELETE' }); } catch {}
+  try { await apiJson(`/api/jobs/${id}`, { method: 'DELETE' }); }
+  catch (e) { showToast('Could not cancel: ' + e.message, true); }
   refreshJobs();
 }
 
@@ -389,7 +422,11 @@ export function checkJobCompletions(jobs) {
 
 // ── Init ──
 export function init() {
-  $('#modalClose').addEventListener('click', closeModal);
+  $('#modalClose').addEventListener('click', () => closeModal());
+  trapFocus($('#downloadModal'), () => !!store.modalItem && !store.dialogStack.length);
+  $('#modalImg').addEventListener('error', () => setArt($('#modalImg'), NO_COVER));
+  // The Enter that opened the dialog, still held down, must not press Play as well.
+  $('#modalPlay').addEventListener('keydown', e => { if (e.repeat) e.preventDefault(); });
   $('#downloadModal').addEventListener('click', e => { if (e.target === $('#downloadModal')) closeModal(); });
 
   $$('#methodGroup .option-btn').forEach(btn => {
@@ -425,10 +462,12 @@ export function init() {
   });
 
   $('#downloadsToggle').addEventListener('click', () => store.panelOpen ? closePanel() : openPanel());
-  $('#panelClose').addEventListener('click', closePanel);
+  $('#panelClose').addEventListener('click', () => closePanel());
 
   $('#clearHistory').addEventListener('click', async () => {
-    try { await apiFetch('/api/jobs', { method: 'DELETE' }); refreshJobs(); } catch {}
+    try { await apiJson('/api/jobs', { method: 'DELETE' }); }
+    catch (e) { showToast('Could not clear history: ' + e.message, true); }
+    refreshJobs();
   });
 
   // Modal play/queue buttons

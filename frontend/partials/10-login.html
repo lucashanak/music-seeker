@@ -9,13 +9,18 @@
       </svg>
     </div>
     <div class="logo-text">MusicSeeker</div>
-    <p>Sign in to continue</p>
+    <p id="loginLead">Sign in to continue</p>
     <form id="loginForm" action="javascript:void(0)" method="post">
-      <input id="loginUser" type="text" name="username" placeholder="Username" autocomplete="username">
-      <input id="loginPass" type="password" name="password" placeholder="Password" autocomplete="current-password">
+      <input id="loginUser" type="text" name="username" placeholder="Username" aria-label="Username" autocomplete="username" autocapitalize="none" spellcheck="false">
+      <input id="loginPass" type="password" name="password" placeholder="Password" aria-label="Password" autocomplete="current-password" autocapitalize="none" spellcheck="false">
       <button class="btn-login" type="submit" id="loginBtn">Sign In</button>
     </form>
-    <div class="login-error" id="loginError"></div>
+    <div id="loginDown" role="alert" style="display:none">
+      <p><strong>Can't reach the server</strong><br>You are still signed in. Trying again every few seconds.</p>
+      <button class="btn-login" type="button" id="loginRetry">Try again now</button>
+      <button class="login-link" type="button" id="loginForget">Sign out instead</button>
+    </div>
+    <div class="login-error" id="loginError" role="alert"></div>
     <div class="login-meta">
       <span class="login-instance" id="loginInstance"></span>
       <span class="login-session">Stays signed in for 30 days</span>

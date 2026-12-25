@@ -6,7 +6,7 @@
 
         <!-- ── Engine (always visible) ── -->
         <div class="setting-group">
-          <label class="setting-label">Player Engine</label>
+          <label class="setting-label" for="settingPlayerEngine">Player Engine</label>
           <select class="setting-select" id="settingPlayerEngine">
             <option value="classic">Classic</option>
             <option value="dj">DJ Player (3-band EQ transitions)</option>
@@ -15,7 +15,7 @@
         </div>
         <!-- ── Streaming Quality (all engines) ── -->
         <div class="setting-group">
-          <label class="setting-label">Streaming Quality</label>
+          <label class="setting-label" for="settingStreamQuality">Streaming Quality</label>
           <select class="setting-select" id="settingStreamQuality">
             <option value="standard">MP3 320k — smaller, faster</option>
             <option value="lossless">Lossless — original FLAC</option>
@@ -32,7 +32,7 @@
           <p class="setting-help">Pre-downloads upcoming tracks for faster playback. Turn off to save data or if playback stutters.</p>
         </div>
         <div class="setting-group dj-cf-only" style="display:none;">
-          <label class="setting-label">Smart Queue</label>
+          <label class="setting-label" for="settingDjSmartQueue">Smart Queue</label>
           <select class="setting-select" id="settingDjSmartQueue">
             <option value="off" selected>Playlist order — play the queue as it is</option>
             <option value="bpm">BPM Match — pick next track with closest BPM</option>
@@ -41,7 +41,7 @@
           <p style="font-size:11px;color:var(--text-dim);margin-top:4px;">Chooses only which track plays <em>next</em> — the DJ crossfades and beat-sync apply either way. Playlist order keeps your queue exactly as it is; the BPM modes instead pick the best-matching track from the ones still unplayed (analyzed tracks only). Neither reorders the queue. Tracks that are not downloaded have no tempo data and are marked "no BPM" in the queue; while the current track is one of them, Smart Queue is not used for the next pick (the next track follows queue order, or is random with shuffle on).</p>
         </div>
         <div class="setting-group dj-cf-only" style="display:none;">
-          <label class="setting-label">Tempo</label>
+          <label class="setting-label" for="settingDjTempoPref">Tempo</label>
           <select class="setting-select" id="settingDjTempoPref">
             <option value="auto" selected>Auto — any tempo</option>
             <option value="slow">Slow — under 90 BPM</option>
@@ -56,7 +56,7 @@
         <div class="dj-cf-only" style="display:none;">
           <h4 style="font-size:12px;text-transform:uppercase;letter-spacing:1px;color:var(--text-muted);margin:20px 0 12px;">Transitions</h4>
           <div class="setting-group">
-            <label class="setting-label">Crossfade Length (beats)</label>
+            <label class="setting-label" for="settingDjCrossfadeBeats">Crossfade Length (beats)</label>
             <select class="setting-select" id="settingDjCrossfadeBeats">
               <option value="8">8 beats (2 bars) — tight, punchy transitions</option>
               <option value="16" selected>16 beats (4 bars) — standard DJ blend</option>
@@ -64,7 +64,7 @@
             </select>
           </div>
           <div class="setting-group">
-            <label class="setting-label">Crossfade Fallback</label>
+            <label class="setting-label" for="settingDjCrossfadeSec">Crossfade Fallback</label>
             <div class="setting-range-row">
               <input class="setting-range" id="settingDjCrossfadeSec" type="range" min="2" max="20" step="1" value="5">
               <span class="setting-range-val" id="valDjCrossfadeSec">5s</span>
@@ -72,7 +72,7 @@
             <p style="font-size:11px;color:var(--text-dim);margin-top:4px;">Used when BPM/beat grid is not yet analyzed.</p>
           </div>
           <div class="setting-group">
-            <label class="setting-label">Transition Style</label>
+            <label class="setting-label" for="settingDjTransitionStyle">Transition Style</label>
             <select class="setting-select" id="settingDjTransitionStyle">
               <option value="auto" selected>Auto — choose based on musical key</option>
               <option value="eq_swap">EQ Swap — staged 3-band DJ transition with bass swap</option>
@@ -82,7 +82,7 @@
             </select>
           </div>
           <div class="setting-group">
-            <label class="setting-label">Intro Skip</label>
+            <label class="setting-label" for="settingDjIntroSkip">Intro Skip</label>
             <select class="setting-select" id="settingDjIntroSkip">
               <option value="0">Off — play from the very start</option>
               <option value="auto" selected>Auto — skip silence/intro, start at first beat</option>
@@ -92,7 +92,7 @@
             </select>
           </div>
           <div class="setting-group">
-            <label class="setting-label">Outro Skip</label>
+            <label class="setting-label" for="settingDjOutroSkip">Outro Skip</label>
             <select class="setting-select" id="settingDjOutroSkip">
               <option value="0">Off — crossfade before actual track end</option>
               <option value="auto" selected>Auto — detect where rhythm fades, skip quiet endings</option>
@@ -115,7 +115,7 @@
           <summary class="setting-section-title" style="font-size:13px;">Advanced — tempo flow</summary>
           <div class="setting-section-body">
             <div class="setting-group">
-              <label class="setting-label">Tempo Match</label>
+              <label class="setting-label" for="settingDjTempoRange">Tempo Match</label>
               <select class="setting-select" id="settingDjTempoRange">
                 <option value="0">Off — no speed adjustment</option>
                 <option value="4">±4% — very subtle</option>
@@ -124,42 +124,42 @@
               </select>
             </div>
             <div class="setting-group">
-              <label class="setting-label">Tempo Band</label>
+              <label class="setting-label" for="settingDjTempoBand">Tempo Band</label>
               <div class="setting-range-row">
                 <input class="setting-range" id="settingDjTempoBand" type="range" min="0" max="20" step="1" value="8">
                 <span class="setting-range-val" id="valDjTempoBand">8</span>
               </div>
             </div>
             <div class="setting-group">
-              <label class="setting-label">Out-of-band Penalty</label>
+              <label class="setting-label" for="settingDjTempoOobPenalty">Out-of-band Penalty</label>
               <div class="setting-range-row">
                 <input class="setting-range" id="settingDjTempoOobPenalty" type="range" min="0" max="10" step="1" value="3">
                 <span class="setting-range-val" id="valDjTempoOobPenalty">3</span>
               </div>
             </div>
             <div class="setting-group">
-              <label class="setting-label">In-band Bonus</label>
+              <label class="setting-label" for="settingDjInbandBonus">In-band Bonus</label>
               <div class="setting-range-row">
                 <input class="setting-range" id="settingDjInbandBonus" type="range" min="0" max="10" step="1" value="2">
                 <span class="setting-range-val" id="valDjInbandBonus">2</span>
               </div>
             </div>
             <div class="setting-group">
-              <label class="setting-label">BPM Confidence Floor</label>
+              <label class="setting-label" for="settingDjBpmConfFloor">BPM Confidence Floor</label>
               <div class="setting-range-row">
                 <input class="setting-range" id="settingDjBpmConfFloor" type="range" min="0" max="1" step="0.05" value="0">
                 <span class="setting-range-val" id="valDjBpmConfFloor">0</span>
               </div>
             </div>
             <div class="setting-group">
-              <label class="setting-label">Tempo Arc Ramp</label>
+              <label class="setting-label" for="settingDjTempoRamp">Tempo Arc Ramp</label>
               <div class="setting-range-row">
                 <input class="setting-range" id="settingDjTempoRamp" type="range" min="0" max="5" step="1" value="1">
                 <span class="setting-range-val" id="valDjTempoRamp">1</span>
               </div>
             </div>
             <div class="setting-group">
-              <label class="setting-label">Tempo Arc Peak</label>
+              <label class="setting-label" for="settingDjTempoPeak">Tempo Arc Peak</label>
               <div class="setting-range-row">
                 <input class="setting-range" id="settingDjTempoPeak" type="range" min="0" max="30" step="1" value="12">
                 <span class="setting-range-val" id="valDjTempoPeak">12</span>
@@ -173,35 +173,35 @@
           <summary class="setting-section-title" style="font-size:13px;">Advanced — energy arc</summary>
           <div class="setting-section-body">
             <div class="setting-group">
-              <label class="setting-label">Energy Weight</label>
+              <label class="setting-label" for="settingDjEnergyWeight">Energy Weight</label>
               <div class="setting-range-row">
                 <input class="setting-range" id="settingDjEnergyWeight" type="range" min="0" max="30" step="1" value="10">
                 <span class="setting-range-val" id="valDjEnergyWeight">10</span>
               </div>
             </div>
             <div class="setting-group">
-              <label class="setting-label">Energy Ramp</label>
+              <label class="setting-label" for="settingDjEnergyRamp">Energy Ramp</label>
               <div class="setting-range-row">
                 <input class="setting-range" id="settingDjEnergyRamp" type="range" min="0" max="0.1" step="0.005" value="0.0375">
                 <span class="setting-range-val" id="valDjEnergyRamp">0.0375</span>
               </div>
             </div>
             <div class="setting-group">
-              <label class="setting-label">Energy Peak</label>
+              <label class="setting-label" for="settingDjEnergyPeak">Energy Peak</label>
               <div class="setting-range-row">
                 <input class="setting-range" id="settingDjEnergyPeak" type="range" min="0" max="1" step="0.05" value="0.30">
                 <span class="setting-range-val" id="valDjEnergyPeak">0.30</span>
               </div>
             </div>
             <div class="setting-group">
-              <label class="setting-label">Energy Peak-at (track #)</label>
+              <label class="setting-label" for="settingDjEnergyPeakAt">Energy Peak-at (track #)</label>
               <div class="setting-range-row">
                 <input class="setting-range" id="settingDjEnergyPeakAt" type="range" min="1" max="20" step="1" value="8">
                 <span class="setting-range-val" id="valDjEnergyPeakAt">8</span>
               </div>
             </div>
             <div class="setting-group">
-              <label class="setting-label">Energy Cooldown</label>
+              <label class="setting-label" for="settingDjEnergyCooldown">Energy Cooldown</label>
               <div class="setting-range-row">
                 <input class="setting-range" id="settingDjEnergyCooldown" type="range" min="0" max="0.1" step="0.005" value="0.02">
                 <span class="setting-range-val" id="valDjEnergyCooldown">0.02</span>
@@ -215,7 +215,7 @@
           <summary class="setting-section-title" style="font-size:13px;">Advanced — harmony</summary>
           <div class="setting-section-body">
             <div class="setting-group">
-              <label class="setting-label">Key Weight</label>
+              <label class="setting-label" for="settingDjKeyWeight">Key Weight</label>
               <div class="setting-range-row">
                 <input class="setting-range" id="settingDjKeyWeight" type="range" min="0" max="20" step="1" value="6">
                 <span class="setting-range-val" id="valDjKeyWeight">6</span>
@@ -229,14 +229,14 @@
           <summary class="setting-section-title" style="font-size:13px;">Advanced — variety</summary>
           <div class="setting-section-body">
             <div class="setting-group">
-              <label class="setting-label">Artist Diversity</label>
+              <label class="setting-label" for="settingDjArtistDiversity">Artist Diversity</label>
               <div class="setting-range-row">
                 <input class="setting-range" id="settingDjArtistDiversity" type="range" min="0" max="20" step="1" value="6">
                 <span class="setting-range-val" id="valDjArtistDiversity">6</span>
               </div>
             </div>
             <div class="setting-group">
-              <label class="setting-label">Artist Window</label>
+              <label class="setting-label" for="settingDjArtistWindow">Artist Window</label>
               <div class="setting-range-row">
                 <input class="setting-range" id="settingDjArtistWindow" type="range" min="0" max="10" step="1" value="3">
                 <span class="setting-range-val" id="valDjArtistWindow">3</span>
@@ -249,7 +249,7 @@
         <div class="dj-v3-only" style="display:none;">
           <h4 style="font-size:12px;text-transform:uppercase;letter-spacing:1px;color:var(--text-muted);margin:20px 0 12px;">EQ &amp; Filters</h4>
           <div class="setting-group">
-            <label class="setting-label">Bass Swap Point</label>
+            <label class="setting-label" for="settingDjBassSwapPoint">Bass Swap Point</label>
             <select class="setting-select" id="settingDjBassSwapPoint">
               <option value="25">25% — early swap, long blend out</option>
               <option value="40">40% — slightly early</option>
@@ -259,7 +259,7 @@
             </select>
           </div>
           <div class="setting-group">
-            <label class="setting-label">EQ Kill Depth</label>
+            <label class="setting-label" for="settingDjEqKillDepth">EQ Kill Depth</label>
             <select class="setting-select" id="settingDjEqKillDepth">
               <option value="24">-24 dB — gentle (some bleed)</option>
               <option value="30">-30 dB — moderate</option>
@@ -268,7 +268,7 @@
             </select>
           </div>
           <div class="setting-group">
-            <label class="setting-label">Filter Resonance</label>
+            <label class="setting-label" for="settingDjFilterResonance">Filter Resonance</label>
             <select class="setting-select" id="settingDjFilterResonance">
               <option value="0.5">0.5 — flat (no resonance peak)</option>
               <option value="1">1.0 — subtle</option>
@@ -278,14 +278,14 @@
             </select>
           </div>
           <div class="setting-group">
-            <label class="setting-label">Tempo Return Floor</label>
+            <label class="setting-label" for="settingDjRateReturnMin">Tempo Return Floor</label>
             <div class="setting-range-row">
               <input class="setting-range" id="settingDjRateReturnMin" type="range" min="5" max="60" step="1" value="15">
               <span class="setting-range-val" id="valDjRateReturnMin">15s</span>
             </div>
           </div>
           <div class="setting-group">
-            <label class="setting-label">Tempo Return Scale</label>
+            <label class="setting-label" for="settingDjRateReturnScale">Tempo Return Scale</label>
             <div class="setting-range-row">
               <input class="setting-range" id="settingDjRateReturnScale" type="range" min="100" max="800" step="10" value="400">
               <span class="setting-range-val" id="valDjRateReturnScale">400</span>
@@ -305,7 +305,7 @@
               </label>
             </div>
             <div class="setting-group" id="djLevelTargetRow" style="display:none;">
-              <label class="setting-label">Target LUFS</label>
+              <label class="setting-label" for="settingDjLevelTarget">Target LUFS</label>
               <input class="setting-input" id="settingDjLevelTarget" type="number" min="-30" max="0" step="1" value="-14">
             </div>
           </div>
@@ -315,7 +315,7 @@
         <div class="dj-cf-only" style="display:none;">
           <h4 style="font-size:12px;text-transform:uppercase;letter-spacing:1px;color:var(--text-muted);margin:20px 0 12px;">Buffering</h4>
           <div class="setting-group">
-            <label class="setting-label">Prefetch Tracks</label>
+            <label class="setting-label" for="settingDjPrefetchCount">Prefetch Tracks</label>
             <select class="setting-select" id="settingDjPrefetchCount">
               <option value="1">1 track ahead</option>
               <option value="3" selected>3 tracks ahead</option>
@@ -324,7 +324,7 @@
             </select>
           </div>
           <div class="setting-group">
-            <label class="setting-label">Pre-analyze Tracks</label>
+            <label class="setting-label" for="settingDjPreAnalyze">Pre-analyze Tracks</label>
             <select class="setting-select" id="settingDjPreAnalyze">
               <option value="3">3 tracks ahead</option>
               <option value="5">5 tracks ahead</option>

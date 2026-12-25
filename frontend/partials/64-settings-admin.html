@@ -5,8 +5,8 @@
     <div class="setting-section-body">
       <div id="usersList"></div>
       <div class="add-user-form">
-        <input id="newUsername" type="text" placeholder="Username">
-        <input id="newPassword" type="password" placeholder="Password">
+        <input id="newUsername" type="text" placeholder="Username" aria-label="New user name">
+        <input id="newPassword" type="password" placeholder="Password" aria-label="New user password">
         <label style="display:flex; align-items:center; gap:4px; font-size:12px; color:var(--text-muted);"><input type="checkbox" id="newIsAdmin" style="accent-color:var(--accent);"> Admin</label>
         <details class="perm-section">
           <summary class="perm-section-title">Formats</summary>
@@ -42,6 +42,7 @@
     </div>
   </details>
   </div><!-- /settings-group: Admin -->
+  </div><!-- /settings-form -->
 </main>
 
 </div><!-- /appContainer -->

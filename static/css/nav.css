@@ -25,6 +25,12 @@ nav {
    the inline style.display those handlers set. */
 .nav-legacy-hidden { display: none !important; }
 
+/* Six entries with "Playing" on: share the width by label length, so the gaps are even and
+   nothing is pushed off a 320px screen. The id outranks responsive.css, which loads later. */
+@media (max-width: 430px) {
+  #bottomNav .bnav-btn { flex: 1 1 auto; min-width: 0; padding: 8px 0; white-space: nowrap; }
+}
+
 .nav-spacer { flex: 1; }
 
 .nav-user {
