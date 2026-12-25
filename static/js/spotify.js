@@ -114,7 +114,7 @@ function renderSpGrid(tab, items, grid) {
         <img class="card-img" ${s.image ? `src="${s.image}"` : ''} alt="" loading="lazy">
         <div class="card-body">
           <div class="card-title">${esc(s.name)}</div>
-          <div class="card-sub">${esc(s.artist || '')} &middot; ${s.total_episodes || 0} episodes</div>
+          <div class="card-sub">${esc(s.artist || '')} &middot; ${countLabel(s.total_episodes || 0, 'episode', 'episodes')}</div>
         </div>
       </div>`).join('') || '<div class="empty-state"><p>No saved podcasts</p></div>';
   }
