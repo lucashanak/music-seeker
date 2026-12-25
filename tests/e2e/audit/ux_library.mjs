@@ -54,6 +54,9 @@ async function fakePlaylists(page) {
   // Two albums; the second one's BPM lookup is held back by st.lookupDelay.
   await page.route('**/api/album/**', (r) => { const id = /album\/(\w+)/.exec(r.request().url())[1]; return r.fulfill({ json: { tracks: other.map((t) => ({ ...t, id: id + t.id, name: `${id} ${t.name}` })) } }); });
   await page.route('**/api/bpm/lookup-by-name', async (r) => { const b = r.request().postDataJSON(); await sleep(st.lookupDelay || 0); return r.fulfill({ json: { tracks: b.tracks.map((t) => ({ ...t, bpm: 80, confidence: 0.9, energy: 0.5, feature_version: 5 })) } }).catch(() => {}); });
+  // While the server reports a Spotify outage the tab is hidden on purpose; pin "available" so the
+  // tab's own error state can be tested at any time.
+  await page.route('**/api/version', async (r) => { const res = await r.fetch(); const j = await res.json(); return r.fulfill({ json: { ...j, spotify_status: { available: true } } }); });
   await page.route('**/api/spotify/**', (r) => { st.spotify = (st.spotify || 0) + 1; return r.fulfill({ status: 500, json: { detail: 'x' } }); });
   await page.route('**/api/player/queue', (r) => (r.request().method() === 'PUT' ? r.fulfill({ json: { status: 'ok' } }) : r.continue()));
   return st;
