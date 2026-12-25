@@ -34,7 +34,7 @@ import { init as initCueMini } from './cuemini.js';
 setQueuePlayerRefs({ loadAndPlay, hidePlayerBar, saveQueueDebounced, audio, getAudio });
 
 // Full player module needs player functions (avoids circular import)
-setFpPlayerRefs({ nextTrack, prevTrack, loadAndPlay, hidePlayerBar, saveQueueDebounced, updatePlayPauseIcon, audio, getAudio, seekToFraction: _playerModule.seekToFraction, setVolume: _playerModule.setVolume, resumePlayback: _playerModule.resumePlayback });
+setFpPlayerRefs({ nextTrack, prevTrack, loadAndPlay, hidePlayerBar, saveQueueDebounced, updatePlayPauseIcon, audio, getAudio, seekToFraction: _playerModule.seekToFraction, seekDuration: _playerModule.seekDuration, setVolume: _playerModule.setVolume, resumePlayback: _playerModule.resumePlayback });
 
 // Router needs close handlers for popstate
 setCloseHandlers({

@@ -8,13 +8,13 @@ import { mixLog, watchMixSrc, watchMixEvents } from './mixlog.js';
 import { isMixStreamSrc, isPrematureMixEnd, mixKnownDuration, mixStatus, awaitFinished, keepMixAlive, planMixSeek, toastSeekBeyondBuilt, explainMixFailure, resumeWhenBuilt, streamTokenExpired, streamTokenExp, tokenExpired, withStreamToken, finishedMixSrc, isHlsSrc } from './mixstream.js';
 import { openModal } from './downloads.js';
 import { renderQueue, shuffleNext, shufflePrev, peekShuffleNext, playOrder, resetShuffleOrder, serializeShuffleOrder, restoreShuffleOrder, autoplayStart, markAutoplayStart, appendAutoplayRows, capAutoplayTail, adoptShuffleIndex, moveInPlayOrder, noteShuffleJump, undoShuffleJump, snapshotPlayingPlaylist } from './queue.js';
-import { syncFullPlayer } from './fullplayer.js';
+import { syncFullPlayer, syncSourceLabel } from './fullplayer.js';
 import { getCachedUrl, waitForCache, getStatus as getPrefetchStatus, prefetchTrack, cleanup as prefetchCleanup, pausePrefetch, abortStale, keyFor as prefetchKey, resumePrefetch, streamQuality, setUpcomingProvider } from './prefetch.js';
 import { fetchDjData, scheduleDjTransitionV3, resetDeckAfterTransitionV3, scheduleDjTransition, resetDeckAfterTransition, findCrossfadeStartBeat, findCrossfadeStartDownbeat, pickSmartNext, markPlayed, resetSmartQueuePlayed, CrossfadeBeatSyncV3, IS_WEBKIT, webkitCrossfadeDuration, resolveTransitionStyle, dropCutLead, clearPendingSeek, fadeBeatsFor } from './djmix.js';
 import { getDjData } from './bpm.js';
 import * as cast from './cast.js';
 import { ab as _ab, abPlay, abPause, abStop } from './androidbridge.js';
-import { createSeekNudger, arrowIntent, remoteKeyCommand, paintPosition } from './seekkeys.js';
+import { createSeekNudger, arrowIntent, remoteKeyCommand, paintPosition, spaceForFocused } from './seekkeys.js';
 
 // ── Dual-deck Web Audio API crossfade engine with DJ mixing ──
 
@@ -1716,10 +1716,22 @@ const _arrowSeek = createSeekNudger({
   track: () => `${store.playerIndex}|${(_currentRecItem || store.playerQueue[store.playerIndex] || {}).name || ''}`,
 });
 
+/** The length a full-player seek spans: the receiver's while casting, else the engine's
+ *  own (a learned or catalogue length included). */
+export function seekDuration() { return cast.castSeekDuration(_getDuration) || 0; }
+
 /** Fraction → seconds with the engine's own idea of the duration (learned lengths included). */
 export function seekToFraction(pct) {
   const dur = _getDuration();
-  if (dur) seekLocal(pct * dur);
+  if (!dur) return;
+  const to = pct * dur;
+  _arrowSeek.cancel();   // a key press still waiting would land on top of this one
+  // The same two cases the arrow keys know: not played since the restore, and a reload
+  // for an earlier seek still loading (it would put its own position over this one).
+  if (_restoreLive()) { _restorePos = to; return; }
+  const d = _activeDeckEl();
+  if (d.readyState === 0 && d._mixTarget && d._mixTarget.src === d.src) { d._mixTarget.pos = to; return; }
+  seekLocal(to);
 }
 
 // ── Play Track ──
@@ -2724,9 +2736,10 @@ function updateMediaSessionWith(item) {
   navigator.mediaSession.setActionHandler('nexttrack', () => { if (store.remoteTarget) { document.dispatchEvent(new CustomEvent('remote:cmd', { detail: { action: 'next' } })); return; } nextTrack(); });
 }
 
-export function prevTrack() {
+/** `skipRestart`: always go back, also more than 3 s into the track (the art swipe). */
+export function prevTrack(opts = {}) {
   if (store.remoteTarget) return; // see nextTrack
-  if (cast.deferUntilFresh(() => prevTrack())) return; // see nextTrack
+  if (cast.deferUntilFresh(() => prevTrack(opts))) return; // see nextTrack
   // #13: respect the single-flight advance latch. Without this, pressing Previous during
   // an in-flight auto-advance runs a concurrent loadAndPlay() and clears the latch out
   // from under nextTrack → overlapping crossfades. Claim it synchronously at entry; it is
@@ -2756,7 +2769,7 @@ export function prevTrack() {
     return;
   }
   // Normal queue navigation
-  if (!store.castDevice && _activeDeckEl().currentTime > 3) {
+  if (!store.castDevice && _activeDeckEl().currentTime > 3 && !opts.skipRestart) {
     _activeDeckEl().currentTime = 0;
     _advanceInFlight = false; // seek-to-start, no loadAndPlay — release latch
     return;
@@ -2952,6 +2965,24 @@ function _primeDeck(item, pos) {
     _restoreSeek.deck = deck;   // the desk can make the OTHER deck live without a _setDeckSrc
     deck.addEventListener('loadedmetadata', _restoreSeek);
   }
+}
+
+/** Where the current queue row stands on this device (a restored one that was not
+ *  played yet: where it will start). */
+export function localPosition() {
+  if (_currentRecItem) return 0;
+  return _restoreLive() ? _restorePos : _savePos();
+}
+/** Undo of Clear (queue.js): the current row back on the bar and on the deck, paused at
+ *  `pos`. While casting the deck stays out of it. */
+export function showCurrentPaused(pos) {
+  const item = store.playerQueue[store.playerIndex];
+  if (!item) return;
+  _currentRecItem = null;
+  if (!store.castDevice) _primeDeck(item, pos);
+  repaintLocal();
+  showPlayerBar();
+  if (!store.castDevice) paintPosition(pos, _getDuration(), fmtTime);
 }
 
 // The server's cast follower played queue[idx] after the track that ended while this
@@ -3609,8 +3640,8 @@ export function init() {
     pauseLocal,
     resumeLocal: _resumeLocalPlayback,
     flushQueue,
-    onCastPlaying: updatePlayPauseIcon,
-    localPosition: () => (_currentRecItem ? 0 : (_restoreLive() ? _restorePos : _savePos())),
+    onCastPlaying: updatePlayPauseIcon, onCastUi: syncSourceLabel,
+    localPosition,
     primeLocal: (idx, pos) => { const it = _currentRecItem || store.playerQueue[idx]; if (it) _primeDeck(it, pos); },
   });
   cast.wireControls();
@@ -3650,6 +3681,7 @@ export function init() {
   // Keyboard controls (when not in input)
   document.addEventListener('keydown', (e) => {
     if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
+    if (spaceForFocused(e, !!(store.dialogStack && store.dialogStack.length))) return;
     // Under remote control every key drives the target (B21), whatever this device holds.
     if (store.remoteTarget) {
       const cmd = remoteKeyCommand(e, !!(store.dialogStack && store.dialogStack.length));

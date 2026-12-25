@@ -2473,3 +2473,63 @@ test('an arrow a widget already handled (preventDefault) does not seek', async (
   key('ArrowRight', { defaultPrevented: true });
   assert.equal(a.currentTime, 50);
 });
+
+// ── Full player: the art swipe, a drag on the seek bar, undo of Clear (2026-12-25) ──
+test('Previous restarts a track after 3 s; the art swipe (skipRestart) goes back all the same', async () => {
+  const a = await fresh({ n: 4, idx: 2 });
+  a.currentTime = 30;
+  P.prevTrack(); await flush();
+  assert.equal(store.playerIndex, 2);
+  assert.equal(a.currentTime, 0);
+  a.currentTime = 30;
+  P.prevTrack({ skipRestart: true }); await flush();
+  assert.equal(store.playerIndex, 1);
+});
+
+test('a drag before the first Play after a restore moves where Play starts', async () => {
+  await fresh({ n: 3 });
+  deckA.pause(); deckB.pause();
+  store.playerQueue[0].duration_ms = 200000;
+  castMod._internals.ctx().primeLocal(0, 10);
+  const d = el(P.deskInfo().active);
+  P.seekToFraction(0.5);
+  assert.equal(P.localPosition(), 100);
+  ready(d, 200); await flush();
+  assert.equal(d.currentTime, 100);
+});
+
+test('a second drag while the first one is still reloading lands on the second', async () => {
+  const a = await fresh();
+  store.playerQueue[0].duration_ms = 200000;
+  if (!String(a.src).includes('progressive=1')) a.src = a.src + '&progressive=1';
+  ready(a, 200); a.currentTime = 30; a.paused = false;
+  P.seekToFraction(0.5);
+  const src1 = a.src;
+  assert.ok(!src1.includes('progressive=1'), 'the finished file');
+  P.seekToFraction(0.75);
+  assert.equal(a.src, src1, 'no second reload');
+  ready(a, 200); await flush();
+  assert.equal(a.currentTime, 150);
+});
+
+test('Undo after Clear brings the same queue back, paused where it was, unless something else was queued', async () => {
+  const Q = await import('../../static/js/queue.js');
+  for (const changed of [false, true]) {
+    const a = await fresh({ n: 5, idx: 2 });
+    ready(a, 200); a.currentTime = 42;
+    const queue = store.playerQueue;
+    const toast = document.body.children.length;
+    await Q.clearQueueAction(); await flush();
+    assert.equal(store.playerQueue.length, 0);
+    const box = elById('toastMsg').children.length ? elById('toastMsg') : document.body.children[toast] || document.body.children.at(-1);
+    const btn = box.children.filter(c => c.textContent === 'Undo').at(-1);
+    assert.ok(btn, 'the toast offers Undo');
+    if (changed) store.playerQueue.push({ name: 'new', artist: 'x' });
+    btn.dispatchEvent({ type: 'click' }); await flush();
+    if (changed) { assert.deepEqual(store.playerQueue.map(t => t.name), ['new']); continue; }
+    assert.equal(store.playerQueue, queue, 'the array itself: its marks survive');
+    assert.equal(store.playerIndex, 2);
+    assert.equal(P.localPosition(), 42);
+    assert.ok(el(P.deskInfo().active).paused);
+  }
+});

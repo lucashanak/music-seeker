@@ -41,6 +41,22 @@ export function arrowIntent(e, dialogOpen) {
   return { seek: dir * SEEK_STEP_S };
 }
 
+// Did the keyboard bring the focus where it is? A button keeps the focus after a mouse
+// click, and Space then means play / pause, as it always has here — not that button again.
+let _tabbed = false;
+if (typeof document !== 'undefined' && document.addEventListener) {
+  document.addEventListener('keydown', (e) => { if (e.key === 'Tab') _tabbed = true; }, true);
+  document.addEventListener('pointerdown', () => { _tabbed = false; }, true);
+}
+
+/** Space on a button reached with Tab, or on one in a dialog, presses that button; the
+ *  engines used to take it as play / pause, so no button worked with Space. */
+export function spaceForFocused(e, dialogOpen) {
+  if (!e || e.code !== 'Space' || !(_tabbed || dialogOpen)) return false;
+  const el = e.target;
+  return !!(el && el.closest && el.closest('button, summary, [role="button"]'));
+}
+
 /** The `remote:cmd` a key sends while this device controls another, or null. */
 export function remoteKeyCommand(e, dialogOpen) {
   const a = arrowIntent(e, dialogOpen);

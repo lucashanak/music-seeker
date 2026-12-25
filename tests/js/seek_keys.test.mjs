@@ -2,7 +2,10 @@
 //   node --test tests/js/seek_keys.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { seekTarget, arrowIntent, remoteKeyCommand, createSeekNudger, SEEK_STEP_S, SEEK_SETTLE_MS, SEEK_STICKY_MS } from '../../static/js/seekkeys.js';
+// seekkeys.js listens on the document for Tab and for the pointer (spaceForFocused).
+const docOn = {};
+globalThis.document = { addEventListener: (t, f) => { docOn[t] = f; } };
+const { seekTarget, arrowIntent, remoteKeyCommand, createSeekNudger, SEEK_STEP_S, SEEK_SETTLE_MS, SEEK_STICKY_MS, spaceForFocused } = await import('../../static/js/seekkeys.js');
 
 /** A nudger over a fake playhead and a fake clock. */
 function rig({ pos = 30, dur = 200, cheap = true } = {}) {
@@ -191,4 +194,16 @@ test('a slow seek has landed when the element\'s own clock gets there, not when 
   assert.equal(n.display(), 35, 'still on its way while the element reads 0');
   st.clock = 35;
   assert.equal(n.display(), null);
+});
+
+test('Space belongs to a button the keyboard reached, not to one left focused by a click', () => {
+  const on = (hit) => ({ code: 'Space', target: { closest: () => hit } });
+  assert.equal(spaceForFocused(on({}), false), false, 'clicked: Space stays play / pause');
+  assert.equal(spaceForFocused(on({}), true), true, 'a button in a dialog');
+  docOn.keydown({ key: 'Tab' });
+  assert.equal(spaceForFocused(on({}), false), true);
+  assert.equal(spaceForFocused(on(null), false), false, 'the seek slider or the page: play / pause');
+  assert.equal(spaceForFocused({ code: 'ArrowRight', target: { closest: () => ({}) } }, false), false);
+  docOn.pointerdown({});
+  assert.equal(spaceForFocused(on({}), false), false);
 });

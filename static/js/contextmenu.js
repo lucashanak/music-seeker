@@ -223,6 +223,17 @@ export function attachContextMenu(rootEl, opts) {
   rootEl.addEventListener('touchcancel', _cancel, { passive: true });
 }
 
+function _pushRadio(actions, it) {
+  actions.push({
+    label: 'More like this', icon: '&#128251;',
+    onClick: () => import('./radio.js').then(m => m.startTrackRadio(it)),
+  });
+  actions.push({
+    label: 'More like this (calm)', icon: '&#127769;',
+    onClick: () => import('./radio.js').then(m => m.startTrackRadio(it, { vibe: 'calm' })),
+  });
+}
+
 // ── Standard action set per item-type ──
 //
 // item: object with at least {name, artist, type?, id?, album?}
@@ -244,14 +255,18 @@ export function buildActionsFor(item, type, context = {}) {
   if (type === 'queue-track') {
     // context.remote: the row belongs to the queue of the device being controlled
     // (queue.js draws it under store.remoteTarget); its edits go there.
-    actions.push({
+    // On the row that is playing both are dead entries.
+    const current = !context.remote && context.queueIndex === store.playerIndex;
+    if (!current) actions.push({
       label: 'Play now', icon: '&#9654;',
       onClick: () => (context.remote ? _remoteRow('jump', context.queueIndex, it) : _playQueueIndex(context.queueIndex)),
     });
-    actions.push({
+    if (!current) actions.push({
       label: 'Play next', icon: '&#8595;',
       onClick: () => (context.remote ? _remoteRow('move_next', context.queueIndex, it) : _moveQueueAfterCurrent(context.queueIndex)),
     });
+    // Not for the target's queue: the radio would start from this device.
+    if (!context.remote) _pushRadio(actions, it);
     actions.push({ divider: true });
   } else if (type === 'recommendation') {
     actions.push({
@@ -280,14 +295,7 @@ export function buildActionsFor(item, type, context = {}) {
       label: addLabel, icon: '+',
       onClick: () => _addToQueue([it]),
     });
-    actions.push({
-      label: 'More like this', icon: '&#128251;',
-      onClick: () => import('./radio.js').then(m => m.startTrackRadio(it)),
-    });
-    actions.push({
-      label: 'More like this (calm)', icon: '&#127769;',
-      onClick: () => import('./radio.js').then(m => m.startTrackRadio(it, { vibe: 'calm' })),
-    });
+    _pushRadio(actions, it);
     actions.push({ divider: true });
   } else if (type === 'album') {
     actions.push({

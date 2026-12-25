@@ -590,6 +590,7 @@ export function playRecIndex(idx) {
 
 export function dismissRec(idx) {
   if (typeof idx !== 'number' || idx < 0 || idx >= recsCache.length) return;
+  recordSkip(recsCache[idx]);   // the row's ✕ and the row menu mean the same
   recsCache.splice(idx, 1);
   if (recsPlayingIdx > idx) recsPlayingIdx--;
   renderRecs();
@@ -630,10 +631,7 @@ function _attachRecsHandlers(el) {
   $$('.rec-dismiss', el).forEach(btn => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
-      const idx = parseInt(btn.dataset.recIdx);
-      const track = recsCache[idx];
-      dismissRec(idx);
-      if (track) recordSkip(track);
+      dismissRec(parseInt(btn.dataset.recIdx));
     });
   });
   // Playlist icon = add to Navidrome playlist
