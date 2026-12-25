@@ -438,6 +438,10 @@ a.mix-src:hover { color: var(--accent); border-color: var(--accent); }
   .mix-chips, .mix-actions { gap: 8px; }
   .mix-toggle input { width: 20px; height: 20px; }
   .mix-linkbtn, .mix-count > .mix-linkbtn:first-child { padding: 12px 6px; margin: -12px -6px; }
+  /* The status lines stand right under each other: there the link makes its line taller
+     instead of reaching over the link of the next one. */
+  .mix-count > .mix-linkbtn, .mix-count > .mix-linkbtn:first-child { margin-block: 0; }
+  .mix-also .mix-linkbtn { margin-block: -6px; }   /* may wrap: the areas meet, the words stay free */
   a.mix-src { position: relative; }
   a.mix-src::after { content: ''; position: absolute; inset: -9px -4px; }
 }

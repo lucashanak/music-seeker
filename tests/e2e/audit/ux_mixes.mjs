@@ -56,9 +56,21 @@ async function run(vp) {
     await api('**/api/**', (r, u, m) => (m === 'GET' ? r.continue() : json(r, { status: 'ok' })));
     await api('**/api/jobs', (r) => json(r, { jobs: st.jobs }));
     await api('**/api/download', (r) => { const b = r.request().postDataJSON(); st.posts.push(b); const j = { id: `j${st.posts.length}`, type: 'mix', title: b.title, url: b.url, method: 'yt-dlp', format: 'original', status: 'running', progress: 0, username: 'claude_test' }; st.jobs = [j, ...st.jobs]; return json(r, j); });
-    await api('**/api/mixes/search?**', (r) => { st.searches++; return json(r, { sources: ['soundcloud', 'youtube', 'mixcloud', 'hearthis'], counts: {}, errors: {}, page: 1, done: true,
-      results: [...Array.from({ length: 12 }, (_, i) => mix(i + 1)), mix(13, { kbps: 64, quality_label: 'AAC 64' }), mix(14, { duration: 600 })] }); });
-    await api('**/api/mixes/djs?**', (r) => json(r, { djs: [], errors: {} }));
+    await api('**/api/mixes/search?**', (r, u) => {
+      st.searches++;
+      // "ux more": never done. Page 1 fills the screen or not (st.first); the rest is hidden, by quality
+      // too, so that on a phone the line wraps and its link ends up over "Followed DJs".
+      if (u.searchParams.get('q') === 'ux more') {
+        const p = Number(u.searchParams.get('page') || 1);
+        return json(r, { sources: ['soundcloud', 'youtube', 'mixcloud', 'hearthis'], counts: {}, errors: {}, page: p, done: false, more: { mixcloud: true },
+          results: [...Array.from({ length: p === 1 ? st.first : 0 }, (_, i) => mix(100 + i)), ...Array.from({ length: p === 1 ? 20 : 0 }, (_, i) => mix(200 + i, { kbps: 64 })), ...Array.from({ length: 32 }, (_, i) => mix(p * 1000 + i, { duration: 600 }))] });
+      }
+      return json(r, { sources: ['soundcloud', 'youtube', 'mixcloud', 'hearthis'], counts: {}, errors: {}, page: 1, done: true,
+      results: [...Array.from({ length: 12 }, (_, i) => mix(i + 1)), mix(13, { kbps: 64, quality_label: 'AAC 64' }), mix(14, { duration: 600 })] });
+    });
+    await api('**/api/mixes/djs?**', (r, u) => json(r, { errors: {}, djs: u.searchParams.get('q') !== 'ux more' ? []
+      : [['mixcloud', 'Mixcloud'], ['soundcloud', 'SoundCloud'], ['youtube', 'YouTube'], ['hearthis', 'hearthis.at']]
+        .map(([source, source_label]) => ({ source, source_label, user_id: 'uxalso', name: 'UX Also', url: `https://example.com/${source}`, image: '', followers: 5, track_count: 4 })) }));
     await api('**/api/mixes/library', (r) => { st.library++; return json(r, { djs: [{ name: 'UX DJ', count: 1, total_size: 7e7, mixes: [LIB_MIX] }], count: 1, total_size: 7e7 }); });
     await api('**/api/mixes/follows', (r) => json(r, { follows: st.follows }));
     await api('**/api/mixes/prefs', (r) => json(r, st.prefs));
@@ -105,6 +117,37 @@ async function run(vp) {
       await click('#smixOpenLib');
       await wait(1200);
       check('… and opens Library > Mixes at them', (await vis('#mixFollowSection')) && !(await vis('#mixSearchSection')));
+    });
+
+    if (touch) await step('Search > Mixes: a finger hits the link it aims at', async () => {
+      const aim = (q) => page.evaluate((x) => {
+        const e = document.querySelector(x); if (!e) return null;
+        e.scrollIntoView({ block: 'center' });
+        const g = document.createRange(); g.selectNodeContents(e); const b = g.getBoundingClientRect();
+        let own = 0; for (let i = 1; i < 10; i++) for (const f of [0.1, 0.5, 0.9]) own += document.elementFromPoint(b.x + b.width * f, b.y + b.height * i / 10) === e;
+        return { own, h: Math.round(e.getBoundingClientRect().height), x: b.x + b.width / 2, y: b.y + b.height / 2 };
+      }, q);
+      const minutes = () => page.evaluate(() => JSON.parse(localStorage.getItem('ms_mix_filters') || '{}').minMinutes);
+      for (const [first, id] of [[20, '#smixShowAll'], [2, '#smixMore']]) {
+        st.first = first;
+        await goPage(page, 'search');
+        await click('.type-btn[data-type="track"]');
+        await page.fill('#searchInput', 'ux more');
+        await click('.type-btn[data-type="mix"]');
+        await page.waitForSelector(`#searchResults .mix-row[data-url="${mix(100).url}"]`);
+        await page.selectOption('#smixMinKbps', '128'); await page.selectOption('#smixMinMinutes', '20');
+        await page.waitForSelector(id, { timeout: 15000 }); await wait(500);
+        const also = [];
+        for (let i = 0; i < 3; i++) also.push((await aim(`#mixSearchViewDjs [data-ai="${i}"]`))?.own);
+        check('the “Also on” links of a DJ do not cover each other', also.every((x) => x === 27), also);
+        const a = await aim(id); const lib = await aim('#smixOpenLib'); const at = await aim(id);
+        check(`${id} and Followed DJs: 40 px each, neither covers the other`, a.own === 27 && lib.own === 27 && a.h >= 39 && lib.h >= 39, { a, lib });
+        await shot(`status-${id.slice(1)}`);
+        const n = st.searches;
+        await page.touchscreen.tap(at.x, at.y); await wait(1000);
+        check(`… a tap on ${id} does its own thing`, (await vis('#searchResults')) && !(await vis('#pageMixes'))
+          && (id === '#smixShowAll' ? (await minutes()) === 0 : st.searches > n), { minutes: await minutes(), asked: st.searches - n });
+      }
     });
 
     // ── Library > Mixes ──
@@ -211,6 +254,23 @@ async function run(vp) {
       check('… the last good time is back, the explanation stays', back.v === '22:45.0' && /m:ss/.test(back.hint), back);
       await T('rEnd').fill('22:45'); await T('rEnd').press('Enter'); await wait(150);
       check('… and goes with the next good one', !(await text('[data-r="hint"]')) && !(await T('rEnd').getAttribute('aria-invalid')));
+      // A refused time goes away with ANY change of the passage, so the real reason shows.
+      const hint = () => page.evaluate(() => ({ hint: document.querySelector('[data-r="hint"]').textContent, end: document.querySelector('[data-r="rEnd"]').value,
+        bad: document.querySelectorAll('.mixcut-time--bad, .mixcut-overlay [aria-invalid]').length, off: document.querySelector('[data-r="save"]').disabled }));
+      await T('rEnd').fill('99:99'); await T('rEnd').press('Enter');
+      await T('setStart').click(); await T('setEnd').click(); await wait(150);
+      let h = await hint();
+      check('Set start / Set end after 99:99: the hint is about the passage', /^Too short/.test(h.hint) && !h.bad && h.off, h);
+      await T('rStart').fill('17:45'); await T('rStart').press('Enter');
+      await T('rEnd').fill('22:45'); await T('rEnd').press('Enter');
+      await T('rEnd').fill('99:99'); await T('rEnd').press('Enter');
+      // The field keeps the focus, as it does under a finger dragging the waveform.
+      await page.evaluate(() => document.querySelector('[data-r="nudgeFwd"]').click()); await wait(300);
+      h = await hint();
+      check('… a nudge drops the refused text too', !h.hint && !h.bad && h.end === '22:45.5', h);
+      await page.evaluate(() => document.activeElement.blur()); await wait(150);
+      h = await hint();
+      check('… and leaving the field does not bring it back', !h.hint && !h.bad && h.end === '22:45.5', h);
       await page.goBack(); await wait(500);
       let u = await up();
       check('Back over an unsaved passage asks', u.editor && u.ask === 'Discard', u);

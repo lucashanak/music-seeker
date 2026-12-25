@@ -415,6 +415,7 @@ export async function openCutter(source, opener) {
   let savedSel = null;               // see unsavedWork
   let saving = false;
   let badTime = '';                  // what was typed into a time field and is not a time
+  let badSel = null;                 // the selection it was typed over
 
   // ── overlay contract ──
   const close = (fromPopstate) => {
@@ -638,9 +639,13 @@ export async function openCutter(source, opener) {
 
   // ── selection / UI sync ──
   function syncUi() {
-    // Never rewrite a field the user is typing in.
-    if (document.activeElement !== R.rStart) R.rStart.value = sel ? fmt(sel.start, true) : '';
-    if (document.activeElement !== R.rEnd) R.rEnd.value = sel ? fmt(sel.end, true) : '';
+    // Never rewrite a field the user is typing in - unless it holds a refused time and the
+    // passage was then changed another way (every change makes a new `sel`): that text is
+    // dropped with its message, or it would be refused again on blur.
+    const stale = !!badTime && sel !== badSel;
+    if (stale) markTime(null, '');
+    if (stale || document.activeElement !== R.rStart) R.rStart.value = sel ? fmt(sel.start, true) : '';
+    if (stale || document.activeElement !== R.rEnd) R.rEnd.value = sel ? fmt(sel.end, true) : '';
     const len = sel ? sel.end - sel.start : 0;
     R.rLen.textContent = sel ? fmt(len, true) : '–';
     const prob = sel ? lengthProblem(len) : null;
@@ -712,7 +717,7 @@ export async function openCutter(source, opener) {
   on(R.snap, 'click', () => { snapOn = !snapOn; R.snap.classList.toggle('on', snapOn); R.snap.setAttribute('aria-pressed', String(snapOn)); syncUi(); });
   // Typed times: exactly what was typed, no snapping — the user asked for that second.
   const markTime = (input, bad) => {
-    badTime = bad;
+    badTime = bad; badSel = sel;
     for (const el of [R.rStart, R.rEnd]) {
       const on = !!bad && el === input;
       el.classList.toggle('mixcut-time--bad', on);
