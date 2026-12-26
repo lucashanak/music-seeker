@@ -48,6 +48,7 @@ let _graph = null;            // last deskGraph() answer
 let _settings = null;
 let _route = null;
 let _routeError = null;
+let _refused = false;         // the other device turned the headphones down: only an explicit ask calls it again
 const _owners = new Set();
 const _listeners = new Set();
 let _chain = Promise.resolve();
@@ -122,6 +123,7 @@ export function setCueSettings(patch = {}) {
   const prev = cueSettings();
   const next = normalizeCueSettings({ ...prev, ...patch, pfl: { ...prev.pfl, ...(patch.pfl || {}) } });
   _settings = next;
+  if ('mode' in patch || 'remoteId' in patch) _refused = false;
   for (const [k, v] of cueSettingsEntries(next)) { try { localStorage.setItem(k, v); } catch {} }
   if (next.mode !== prev.mode || next.deviceId !== prev.deviceId || next.remoteId !== prev.remoteId) {
     if (_owners.size) _serial(() => _reroute());
@@ -351,7 +353,11 @@ async function _build() {
       r.out = _openPeer({
         stream: msd.stream, to: s.remoteId, name: s.remoteName,
         onState: () => { if (_route === r) _notify('peer'); },
-        onFail: (msg) => { if (_route === r) _sinkLost(msg); },
+        onFail: (msg, code) => {
+          if (_route !== r) return;
+          _refused = ['declined', 'stopped', 'noanswer', 'busy'].includes(code);
+          _sinkLost(msg);
+        },
       });
       // The engine says nothing about a cast or a remote takeover unless a deck is
       // lent, and the other device must not go on hearing this one.
@@ -498,6 +504,7 @@ export function acquireCue(owner) {
     if (!res.ok) { _routeError = res.error; return { ok: false, error: res.error }; }
     _owners.add(owner);
     _routeError = null;
+    _refused = false;
     _notify('route');
     return { ok: true };
   });
@@ -528,6 +535,7 @@ export function cueStatus() {
     latency: r && r.out ? r.out.latency : null,
     peer: r && r.mode === 'remote' && r.out ? { phase: r.out.phase(), name: r.out.name } : null,
     error: _routeError,
+    refused: _refused,
   };
 }
 
@@ -722,6 +730,12 @@ export async function previewItem(item, { startAt = 0, index = null } = {}) {
     const saved = await openCueSetup();
     if (!saved || configuredCueMode(cueSettings(), cueSupport().modes) === 'off') return false;
   }
+  // On another device a preview is offered only over a connection that is already up:
+  // it would otherwise ring that device and play unheard until someone taps.
+  if (configuredCueMode(cueSettings(), cueSupport().modes) === 'remote' && !remoteLive()) {
+    showToast('Headphones on the other device are not connected yet', true);
+    return false;
+  }
 
   const pv = await _claimPreview(m, item, index);
   if (!pv) return false;
@@ -753,6 +767,11 @@ export async function previewItem(item, { startAt = 0, index = null } = {}) {
   return true;
 }
 
+/** The other device's headphones are connected and playing. */
+export function remoteLive() {
+  return !!(_route && _route.mode === 'remote' && _route.out && _route.out.phase() === 'live');
+}
+
 export function stopPreview() {
   if (_pv) _endPreviewNow('stop', true);
 }
@@ -778,7 +797,7 @@ export const _internals = {
   setEngine(m) { _engineOverride = m; _m = m; _graph = null; _taps = null; },
   setPeer(fn) { _openPeer = fn || openSendPeer; },
   reset() {
-    _pv = null; _owners.clear(); _route = null; _settings = null; _routeError = null;
+    _pv = null; _owners.clear(); _route = null; _settings = null; _routeError = null; _refused = false;
     _taps = null; _graph = null; _chain = Promise.resolve();
   },
   route: () => _route,

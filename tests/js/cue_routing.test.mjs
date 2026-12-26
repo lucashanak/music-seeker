@@ -10,7 +10,7 @@
 //     master must end up wired to the destination exactly as before.
 //     The real cuebus.js runs here; only the browser and the engine are faked.
 
-import { test, before, beforeEach } from 'node:test';
+import { test, before, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import * as M from '../../static/js/cuemath.js';
 
@@ -249,6 +249,10 @@ function assertIsolated(before) {
   for (const e of added(before)) {
     assert.ok(!forbidden.has(dstOf(e)), `cue bus connected INTO an engine bus: ${e}`);
   }
+  // Only the split / multichannel merger may feed the speakers.
+  for (const e of added(before)) {
+    if (dstOf(e) === ctx.destination.id) assert.ok(e.startsWith('merger'), `cue bus wired to the speakers: ${e}`);
+  }
   // The lent deck's pre-fader signal must not reach the master through anything we built.
   const r = reachable(engine.nodes.B.levelGain.id);
   const viaEngine = [...r].some((id) => id === engine.nodes.B.gain.id);
@@ -312,6 +316,9 @@ function sinkEl() {
   sinks.push(s);
   return s;
 }
+
+// A failed case must not leave the remote route's poll running (the run would hang).
+afterEach(async () => { await B.releaseCue('desk'); await B.releaseCue('preview'); });
 
 beforeEach(() => {
   B._internals.reset();
@@ -799,4 +806,39 @@ test('remote route: refused while casting or controlling another device', async 
     assert.deepEqual(await B.acquireCue('desk'), { ok: false, error: 'blocked' });
     assert.equal(made.length, 0);
   } finally { store.remoteTarget = null; B._internals.setPeer(null); }
+});
+
+test('remote route: a refusal is remembered until the device is asked for again', async () => {
+  const made = fakePeer();
+  try {
+    B.setCueSettings({ mode: 'remote', remoteId: 'phone' });
+    for (const [code, refused] of [['declined', true], ['stopped', true], ['noanswer', true], ['busy', true], ['lost', false]]) {
+      await B.acquireCue('desk');
+      assert.equal(B.cueStatus().refused, false);
+      made.at(-1).opts.onFail('x', code);
+      assert.equal(B.cueStatus().refused, refused, code);
+    }
+    await B.acquireCue('desk');
+    made.at(-1).opts.onFail('x', 'declined');
+    B.setCueSettings({ volume: 0.4 });
+    assert.equal(B.cueStatus().refused, true, 'a volume change is no new choice');
+    B.setCueSettings({ remoteId: 'tablet' });
+    assert.equal(B.cueStatus().refused, false);
+  } finally { B._internals.setPeer(null); }
+});
+
+test('remote route: a preview needs a connection that is already up', async () => {
+  let phase = 'ringing';
+  B._internals.setPeer((opts) => ({ variant: 'peer', name: opts.name, phase: () => phase, close() {} }));
+  try {
+    B.setCueSettings({ mode: 'remote', remoteId: 'phone' });
+    assert.equal(await B.previewItem({ name: 'x' }), false);
+    assert.equal(B.cueStatus().active, false, 'nothing is rung');
+    await B.acquireCue('desk');
+    assert.equal(await B.previewItem({ name: 'x' }), false, 'not while it still rings');
+    assert.equal(engine.loads.length, 0);
+    phase = 'live';
+    assert.equal(await B.previewItem({ name: 'x' }), true);
+    B.stopPreview();
+  } finally { B._internals.setPeer(null); }
 });

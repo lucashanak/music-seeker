@@ -48,8 +48,16 @@ function perform(f, before) {
   if (f.e === 'send') {
     if (!t) return;
     const sid = t.sid;
-    sendSignal(t.from, t.fromTab, sid, f.kind, f.data)
-      .then((ok) => { if (!ok && f.kind !== 'bye' && _s && _s.sid === sid) dispatch({ t: 'gone' }); });
+    const kind = f.kind;
+    // Is the message still wanted? The session may have moved on while it could not leave.
+    const alive = () => {
+      if (kind === 'decline') return !_s || _s.sid === sid;
+      if (!_s || _s.sid !== sid) return false;
+      if (kind === 'ringing') return _s.phase === 'ringing';
+      return kind !== 'accept' || _s.gen === 0;     // the offer answers an accept
+    };
+    sendSignal(t.from, t.fromTab, sid, kind, f.data, { alive })
+      .then((ok) => { if (!ok && kind !== 'bye' && _s && alive()) dispatch({ t: 'gone' }); });
   } else if (f.e === 'reply') sendSignal(f.to, f.tab, f.sid, f.kind, f.data);
   else if (f.e === 'timer') {
     clear(f.name);
@@ -64,9 +72,11 @@ function perform(f, before) {
 }
 
 function queue(fn) {
+  const sid = _s && _s.sid, gen = _s && _s.gen;
   _inbox = _inbox.then(fn).catch((e) => {
     log('error', { why: (e && e.name) || 'rtc' });
-    dispatch({ t: 'error' });
+    // Work of a session or connection that is gone ends nothing.
+    if (_s && _s.sid === sid && _s.gen === gen) dispatch({ t: 'error' });
   });
 }
 
@@ -97,6 +107,19 @@ function prepareAudio() {
   _audio.setAttribute('playsinline', '');
   _audio.volume = volume();
   document.body.appendChild(_audio);
+  // Paused from outside (a call, audio focus, a pulled headset): say so and wait for
+  // the tap; nothing is resumed by itself.
+  const el = _audio;
+  el.addEventListener('pause', () => {
+    if (el !== _audio || !el.paused || el.ended || !_s || _s.phase === 'ringing') return;
+    _needTap = true;
+    render();
+  });
+  el.addEventListener('playing', () => {
+    if (el !== _audio || !_needTap) return;
+    _needTap = false;
+    render();
+  });
   try {
     _audio.srcObject = new MediaStream();
     const p = _audio.play();
@@ -130,7 +153,8 @@ async function answer(gen, sdp) {
   const mine = [];
   let sent = false;
   const held = [];
-  const ship = (c) => sendSignal(sess.from, sess.fromTab, sess.sid, 'ice', { gen, ...c });
+  const alive = () => !!_s && _s.sid === sess.sid && _s.gen === gen;
+  const ship = (c) => sendSignal(sess.from, sess.fromTab, sess.sid, 'ice', { gen, ...c }, { alive });
   conn.onicecandidate = (e) => {
     if (_pc !== conn) return;
     if (!e.candidate) { log('candidates', { own: candidateSummary(mine) }); return; }
@@ -168,8 +192,8 @@ async function answer(gen, sdp) {
   try { await conn.setLocalDescription({ type: 'answer', sdp: tuned }); }
   catch { await conn.setLocalDescription(desc); }
   if (_pc !== conn) return;
-  sendSignal(sess.from, sess.fromTab, sess.sid, 'answer', { gen, sdp: tuned })
-    .then((ok) => { if (!ok && _s && _s.sid === sess.sid) dispatch({ t: 'gone' }); });
+  sendSignal(sess.from, sess.fromTab, sess.sid, 'answer', { gen, sdp: tuned }, { alive })
+    .then((ok) => { if (!ok && alive()) dispatch({ t: 'gone' }); });
   log('answer', { gen });
   sent = true;
   held.forEach(ship);
@@ -251,7 +275,12 @@ export function init() {
     else if (m.kind === 'offer') log('offer');
     dispatch({ t: 'signal', msg: m });
   });
-  document.addEventListener('remote:stopped', () => { if (_s) dispatch({ t: 'stop' }); });
+  // Signing out: the goodbye has to leave now, while the token is still there.
+  document.addEventListener('remote:stopped', () => {
+    if (!_s) return;
+    sendByeNow(_s.from, _s.fromTab, _s.sid);
+    dispatch({ t: 'stop', said: true });
+  });
   window.addEventListener('pagehide', () => {
     if (_s) sendByeNow(_s.from, _s.fromTab, _s.sid);
   });

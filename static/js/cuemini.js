@@ -25,6 +25,10 @@ export function cueAvailable() {
   if (getPlayerEngine() !== 'dj') return false;
   if (store.castDevice || store.remoteTarget) return false;
   try { const s = bus.cueSupport(); if (!s || s.engineDj === false || s.blocked || !(s.modes && s.modes.length)) return false; } catch { return false; }
+  // Headphones on another device: previews only while connected (one already playing
+  // keeps its controls).
+  if (configured() && bus.cueSettings().mode === 'remote' && !(bus.previewState && bus.previewState())
+    && !(bus.remoteLive && bus.remoteLive())) return false;
   return true;
 }
 
@@ -194,7 +198,7 @@ function tick() {
 
 function onChange() {
   updateBar();
-  paintRows();
+  refreshLists();
   ensurePoll();
 }
 

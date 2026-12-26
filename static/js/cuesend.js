@@ -10,6 +10,7 @@ const FAIL_TEXT = {
   declined: (n) => `${n} declined`,
   busy: (n) => `${n} is listening to another device`,
   unsupported: (n) => `${n} cannot play the headphones`,
+  replaced: (n) => `Another window took over ${n}`,
   stopped: (n) => `${n} stopped listening`,
   lost: (n) => `Lost connection to ${n}`,
   error: () => 'Could not send the headphone audio',
@@ -33,6 +34,7 @@ export function openSendPeer({ stream, to, name, onState = () => {}, onFail = ()
   let pendingRemote = [];      // the peer's candidates that came before its answer
   let inbox = Promise.resolve();
   let statsTimer = null;
+  let wake = null;             // ends a wait for the network
 
   const log = (ev, extra) => rtcLog('send', ev, extra);
 
@@ -60,22 +62,37 @@ export function openSendPeer({ stream, to, name, onState = () => {}, onFail = ()
     if (f.e === 'send') {
       const kind = f.kind;
       if (kind === 'invite') log('invite');
-      sendSignal(to, peerTab, sid, kind, f.data).then((ok) => { if (!ok && kind !== 'bye') dispatch({ t: 'gone' }); });
+      const alive = () => (kind === 'invite' ? state.phase === 'inviting' : state.phase !== 'ended');
+      sendSignal(to, peerTab, sid, kind, f.data, { alive }).then((ok) => { if (!ok && kind !== 'bye' && alive()) dispatch({ t: 'gone' }); });
     } else if (f.e === 'timer') {
       clear(f.name);
       timers.set(f.name, setTimeout(() => { timers.delete(f.name); dispatch({ t: 'timeout', name: f.name }); }, f.ms));
     } else if (f.e === 'cancel') clear(f.name);
-    else if (f.e === 'offer') offer(f.gen).catch((e) => { log('error', { why: (e && e.name) || 'offer' }); dispatch({ t: 'error' }); });
+    else if (f.e === 'offer') offer(f.gen).catch((e) => { log('error', { why: (e && e.name) || 'offer' }); if (f.gen === state.gen) dispatch({ t: 'error' }); });
     else if (f.e === 'close') dispose();
     else if (f.e === 'fail') {
       log('fail', { why: f.code });
-      onFail(`${(FAIL_TEXT[f.code] || FAIL_TEXT.error)(who)} — cue is off`);
+      onFail(`${(FAIL_TEXT[f.code] || FAIL_TEXT.error)(who)} — cue is off`, f.code);
     }
+  }
+
+  // A connection made while the network is down gathers no candidates of its own, and
+  // none come later: wait for the network (the state machine's timer still runs).
+  function online() {
+    if (typeof navigator === 'undefined' || navigator.onLine !== false) return null;
+    return new Promise((resolve) => {
+      const done = () => { window.removeEventListener('online', done); wake = null; resolve(); };
+      wake = done;
+      window.addEventListener('online', done);
+    });
   }
 
   async function offer(n) {
     closePc();
     gen = n;
+    const wait = online();
+    if (wait) await wait;
+    if (gen !== n || state.phase === 'ended') return;
     const servers = await iceServers();
     if (gen !== n || state.phase === 'ended') return;
     const conn = new RTCPeerConnection({ iceServers: servers });
@@ -83,7 +100,8 @@ export function openSendPeer({ stream, to, name, onState = () => {}, onFail = ()
     const mine = [];
     let sent = false;
     const held = [];
-    const ship = (c) => sendSignal(to, peerTab, sid, 'ice', { gen: n, ...c });
+    const current = () => state.phase !== 'ended' && gen === n;
+    const ship = (c) => sendSignal(to, peerTab, sid, 'ice', { gen: n, ...c }, { alive: current });
     conn.onicecandidate = (e) => {
       if (pc !== conn) return;
       if (!e.candidate) { log('candidates', { own: candidateSummary(mine) }); return; }
@@ -110,8 +128,9 @@ export function openSendPeer({ stream, to, name, onState = () => {}, onFail = ()
     const desc = await conn.createOffer();
     await conn.setLocalDescription(desc);
     if (pc !== conn) return;
-    sendSignal(to, peerTab, sid, 'offer', { gen: n, sdp: mungeSdp(desc.sdp) })
-      .then((ok) => { if (!ok) dispatch({ t: 'gone' }); });
+    const unanswered = () => current() && state.phase !== 'live';
+    sendSignal(to, peerTab, sid, 'offer', { gen: n, sdp: mungeSdp(desc.sdp) }, { alive: unanswered })
+      .then((ok) => { if (!ok && unanswered()) dispatch({ t: 'gone' }); });
     log('offer', { gen: n });
     sent = true;
     held.forEach(ship);
@@ -119,7 +138,7 @@ export function openSendPeer({ stream, to, name, onState = () => {}, onFail = ()
 
   async function onAnswer(d) {
     const conn = pc;
-    if (!conn || d.gen !== gen) return;
+    if (!conn || d.gen !== gen || conn.remoteDescription) return;   // a repeat of one already applied
     log('answer', { gen: d.gen });
     await conn.setRemoteDescription({ type: 'answer', sdp: mungeSdp(d.sdp) });
     for (const c of pendingRemote) await addCandidate(conn, c);
@@ -152,14 +171,26 @@ export function openSendPeer({ stream, to, name, onState = () => {}, onFail = ()
   const onSignal = (e) => {
     const m = e.detail || {};
     if (m.sid !== sid || m.from !== to) return;
-    inbox = inbox.then(() => handle(m)).catch((err) => { log('error', { why: (err && err.name) || 'signal' }); dispatch({ t: 'error' }); });
+    inbox = inbox.then(() => {
+      const g = gen;
+      // A failure that belongs to a connection already replaced ends nothing.
+      return handle(m).catch((err) => { log('error', { why: (err && err.name) || 'signal' }); if (g === gen) dispatch({ t: 'error' }); });
+    });
   };
   const onUnload = () => { if (state && state.phase !== 'ended') sendByeNow(to, peerTab, sid); };
-  const onLogout = () => close();
+  // Signing out: the goodbye has to leave now, while the token is still there.
+  const onLogout = () => {
+    if (state && state.phase !== 'ended') {
+      sendByeNow(to, peerTab, sid);
+      dispatch({ t: 'stop', said: true });
+    }
+    dispose();
+  };
 
   function dispose() {
     for (const n of [...timers.keys()]) clear(n);
     closePc();
+    if (wake) wake();
     document.removeEventListener('remote:signal', onSignal);
     document.removeEventListener('remote:stopped', onLogout);
     window.removeEventListener('pagehide', onUnload);

@@ -1671,7 +1671,7 @@ export function initRemote() {
 }
 
 export function stopRemote() {
-  // First, while the session token is still there for the goodbyes.
+  // First: ends the headphone feed (on sign-out auth.js already did, with the token).
   document.dispatchEvent(new CustomEvent('remote:stopped'));
   _stopped = true;
   clearTimeout(_rotateTimer); _rotateTimer = null;

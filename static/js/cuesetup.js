@@ -147,14 +147,22 @@ async function _build(resolve) {
     const fillRemotes = () => {
       const all = store.remoteDevices || {};
       const ids = Object.keys(all).filter((id) => id !== store.deviceId && all[id].online && all[id].cue_listen);
-      const sig = ids.map((id) => `${id}=${deviceName(id)}`).join('|');
+      const online = ids.length;
+      // The saved device stays listed while it is away, or nothing here could be saved.
+      const away = orig.remoteId && !ids.includes(orig.remoteId) ? orig.remoteId : '';
+      if (away) ids.push(away);
+      const label = (id) => {
+        const name = (all[id] && all[id].name) || deviceName(id, id === orig.remoteId ? orig.remoteName : '');
+        return id === away ? `${name} (offline)` : name;
+      };
+      const sig = ids.map((id) => `${id}=${label(id)}`).join('|');
       if (sig === remoteList) return;
       remoteList = sig;
       const want = R.remote.value || orig.remoteId;
       R.remote.innerHTML = `<option value="" disabled>${ids.length ? 'Choose a device' : 'No other device is online'}</option>`
-        + ids.map((id) => `<option value="${escAttr(id)}">${esc(deviceName(id))}</option>`).join('');
+        + ids.map((id) => `<option value="${escAttr(id)}">${esc(label(id))}</option>`).join('');
       R.remote.value = ids.includes(want) ? want : '';
-      R.none.hidden = ids.length > 0;
+      R.none.hidden = online > 0;
     };
     const selectedLabel = () => {
       const o = R.device.selectedOptions && R.device.selectedOptions[0];
@@ -186,7 +194,7 @@ async function _build(resolve) {
         const id = R.remote.value;
         if (!id) { showRemErr('Choose a device first.'); R.remote.focus(); return; }
         patch.remoteId = id;
-        patch.remoteName = deviceName(id);
+        patch.remoteName = ((store.remoteDevices || {})[id] || {}).name || (id === orig.remoteId ? orig.remoteName : '') || deviceName(id);
       }
       if (m === 'devices') {
         const id = R.device.value;

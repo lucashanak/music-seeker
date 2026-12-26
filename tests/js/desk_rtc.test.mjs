@@ -100,7 +100,7 @@ test('sender: one automatic reconnect, then it gives up; a stable stretch earns 
   const l = live();
   const gone = run(l, conn('disconnected'));
   assert.deepEqual([gone.s.phase, kinds(gone.fx)], ['live', ['cancel', 'timer:grace:3000']]);
-  assert.deepEqual(kinds(run(gone.s, conn('connected')).fx), ['cancel'], 'healed by itself');
+  assert.deepEqual(kinds(run(gone.s, conn('connected')).fx), ['cancel', 'timer:stable:30000'], 'healed by itself');
   const re = run(gone.s, timeout('grace'));
   assert.deepEqual([re.s.phase, re.s.gen, re.s.retried], ['reconnecting', 2, true]);
   assert.ok(kinds(re.fx).includes('offer'));
@@ -168,4 +168,30 @@ test('receiver: dismiss, stop, bye, timeouts, reconnect', () => {
   const re = rrun(lost.s, msg('offer', { data: { gen: 2, sdp: 'y' } }), conn('connected'));
   assert.deepEqual([re.s.phase, re.s.gen], ['live', 2]);
   assert.deepEqual(rrun(re.s, msg('offer', { data: { gen: 2, sdp: 'y' } })).fx, [], 'a repeated offer');
+});
+
+test('sender: a blip that heals earns the reconnect back after the stable period', () => {
+  const live = { phase: 'live', gen: 2, retried: true };
+  const down = R.senderStep(live, { t: 'conn', state: 'disconnected' });
+  const up = R.senderStep(down.s, { t: 'conn', state: 'connected' });
+  assert.ok(up.fx.some((f) => f.e === 'timer' && f.name === 'stable' && f.ms === R.T.STABLE_MS), JSON.stringify(up.fx));
+});
+
+test('receiver: another window of the same device takes over and the first one is told', () => {
+  const invite = (sid, tab, from = 'desk') => ({ t: 'signal', msg: { kind: 'invite', from, from_tab: tab, sid } });
+  const first = R.receiverStep(null, invite('a', 't1')).s;
+  const second = R.receiverStep(first, invite('b', 't2'));
+  assert.deepEqual(second.fx.find((f) => f.e === 'reply'), { e: 'reply', to: 'desk', tab: 't1', sid: 'a', kind: 'bye', data: { reason: 'replaced' } });
+  assert.equal(second.s.sid, 'b');
+  assert.deepEqual(R.receiverStep(second.s, invite('b', 't2')).fx, [], 'the same invitation again changes nothing');
+  const told = R.senderStep({ phase: 'live', gen: 1 }, { t: 'bye', reason: 'replaced' });
+  assert.equal(told.fx.find((f) => f.e === 'fail').code, 'replaced');
+});
+
+test('receiver: the right session id from another device is ignored', () => {
+  const s = { phase: 'live', from: 'desk', fromTab: 't', sid: 'a', gen: 1 };
+  for (const kind of ['bye', 'offer', 'ice']) {
+    const res = R.receiverStep(s, { t: 'signal', msg: { kind, from: 'other', sid: 'a', data: { gen: 2 } } });
+    assert.deepEqual(res, { s, fx: [] }, kind);
+  }
 });

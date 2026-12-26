@@ -5,8 +5,11 @@ import { apiJson, authHeaders } from './api.js';
 
 const RETRY_MS = 1500;
 const RETRIES = 2;            // a 404 while the peer's stream reconnects
+const RETRY_WINDOW_MS = 12000;   // past the attempt's own 10 s timer, which normally ends it first
 const POST_TIMEOUT_MS = 8000;
-const LOG_PER_MIN = 20;       // under the server's own 30 per user
+const LOG_PER_MIN = 13;       // both ends together stay under the server's 30 per user,
+const LOG_MINOR = 8;          // which the mix playback shares; state chatter gets less
+const MINOR = new Set(['phase', 'ice']);
 let _chain = Promise.resolve();
 let _logTimes = [];
 
@@ -23,11 +26,18 @@ function body(to, tab, sid, kind, data) {
   return b;
 }
 
-/** Send one message; messages leave in the order they were asked for. false = the
- *  peer cannot be reached. */
-export function sendSignal(to, tab, sid, kind, data = {}) {
+/** A failure that may pass: no network, no answer in time, a busy or failing server. */
+const transient = (e) => !!e && (e.status === 429 || e.status >= 500
+  || (!e.status && ['TypeError', 'TimeoutError', 'AbortError'].includes(e.name)));
+
+/** Send one message; messages leave in the order they were asked for. false = it did
+ *  not get through. It is tried again while `alive()` says the attempt it belongs to
+ *  still waits for it. A goodbye is tried once. */
+export function sendSignal(to, tab, sid, kind, data = {}, { alive = () => true } = {}) {
+  const until = Date.now() + RETRY_WINDOW_MS;
   const run = async () => {
     for (let i = 0; ; i++) {
+      if (i && !alive()) return false;
       try {
         await apiJson('/api/remote/signal', {
           method: 'POST', body: body(to, tab, sid, kind, data),
@@ -35,7 +45,9 @@ export function sendSignal(to, tab, sid, kind, data = {}) {
         });
         return true;
       } catch (e) {
-        if (!(e && e.status === 404) || kind === 'bye' || i >= RETRIES) return false;
+        // 404: the peer has no stream. An offer means it just had one, so it gets the whole window.
+        const away = !!e && e.status === 404 && (i < RETRIES || kind === 'offer');
+        if (kind === 'bye' || !(away || transient(e)) || Date.now() + RETRY_MS > until || !alive()) return false;
         await new Promise((r) => setTimeout(r, RETRY_MS));
       }
     }
@@ -68,7 +80,7 @@ export function rtcLog(role, ev, extra = {}) {
   try {
     const now = Date.now();
     _logTimes = _logTimes.filter((t) => now - t < 60000);
-    if (_logTimes.length >= LOG_PER_MIN) return;
+    if (_logTimes.length >= (MINOR.has(ev) ? LOG_MINOR : LOG_PER_MIN)) return;
     _logTimes.push(now);
     fetch('/api/player/client-log', {
       method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json', ...authHeaders() },

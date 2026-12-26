@@ -173,8 +173,11 @@ const master = (page) => page.evaluate(async () => {
     await new Promise((r) => setTimeout(r, 100));
   }
   const d = g.ctx.destination;
+  const own = window.__nodeId(g.master) + '>' + window.__nodeId(d);
   return {
-    ...max, toDest: window.__edges.has(window.__nodeId(g.master) + '>' + window.__nodeId(d)),
+    ...max, toDest: window.__edges.has(own),
+    // every other edge that ends in the speakers
+    others: [...window.__edges].filter((e) => e !== own && e.endsWith('>' + window.__nodeId(d))),
     channels: `${d.channelCount}/${d.channelCountMode}/${d.channelInterpretation}`,
     volume: window.__m.store.playerVolume,
   };
@@ -248,6 +251,7 @@ try {
   check('cued track arrives, the master does not (mix = cue)', cued.high > LOUD && cued.low < QUIET, cued);
   const during = await master(tx.page);
   check('sender master unchanged while sending', during.low > LOUD && during.high < QUIET && during.toDest
+    && during.others.length === 0
     && during.channels === before.channels && during.volume === before.volume, { before, during });
 
   const setMix = (v) => tx.page.$eval('#ddCueMix', (el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); }, v);
@@ -282,6 +286,15 @@ try {
   const after = await master(tx.page);
   check('sender master as before', after.low > LOUD && after.toDest && after.channels === before.channels, after);
 
+  // ── desk closed: a preview does not ring the phone ──
+  const preview = await tx.page.evaluate(async () => {
+    const mini = await import('/static/js/cuemini.js?v=' + [...document.scripts].map((s) => s.src).find((s) => /app\.js\?v=/.test(s)).split('?v=')[1]);
+    return { offered: mini.cueAvailable(), played: await window.__m.cue.previewItem(window.__m.store.playerQueue[1]) };
+  });
+  await sleep(1500);
+  check('desk closed: no preview is offered or started, and the phone is not rung',
+    !preview.offered && !preview.played && !(await listenText(rx.page)), preview);
+
   // ── reopen: a new offer, a new tap; then Stop on the receiver ──
   const open = () => tx.page.evaluate(() => window.__m.desk.openDesk());
   const listen = async () => {
@@ -296,14 +309,22 @@ try {
     && !(await tx.page.evaluate(() => window.__m.cue.cueStatus().active)) && !!await until(allClosed));
 
   // ── Dismiss ──
+  const pflB = () => tx.page.evaluate(() => window.__m.cue.cueSettings().pfl.B);
   await tx.page.click('#ddDeckB [data-act="pfl"]');        // the desk takes the cue again
+  check('the press that calls the phone again keeps PFL on', await pflB() === true);
   await until(async () => (await listenText(rx.page))?.phase === 'ringing');
   await rx.page.tap('#cueListen [data-r="dismiss"]');
   check('Dismiss: the sender is told', !!await toasted(tx.page, 'declined — cue is off') && !(await listenText(rx.page)));
 
+  await tx.page.click('#ddQueue .dd-row[data-qi="1"] [data-act="load"]');
+  await sleep(2500);
+  check('a load does not ring a phone that has declined', !(await listenText(rx.page))
+    && !(await tx.page.evaluate(() => window.__m.cue.cueStatus().active)));
+
   // ── switching the cue mode ──
   await tx.page.click('#ddDeckB [data-act="pfl"]');
   check('a later PFL press offers again', !!await listen());
+  check('and PFL is still on', await pflB() === true);
   await tx.page.click('#ddCueSetupBtn');
   await tx.page.click('.cuesetup-mode:has(input[value="split"])');
   await tx.page.click('.cuesetup-primary');
@@ -386,6 +407,18 @@ try {
   await tx.page.click('#ddClose');
   await rx.browser.close();
 
+  // ── the listening device signs out ──
+  rx = await session('e2e-cue-phone', { ms_player_engine: 'classic' }, phone);
+  await sleep(4000);
+  await open();
+  check('the desk calls the returned phone', !!await listen());
+  const t0 = Date.now();
+  await rx.page.evaluate(() => document.querySelector('#logoutBtn').click());
+  const told = await toasted(tx.page, 'stopped listening — cue is off');
+  check('signing out tells the desk at once', !!told && Date.now() - t0 < 6000, `${Date.now() - t0} ms`);
+  await tx.page.click('#ddClose');
+  await rx.browser.close();
+
   // ── a receiver that cannot play is not offered ──
   const none = await session('e2e-cue-norx', { ms_player_engine: 'classic' }, phone);
   await none.page.evaluate(() => { window.RTCPeerConnection = undefined; });
@@ -394,8 +427,14 @@ try {
   await tx.page.click('#ddCueSetupBtn');
   await tx.page.click('.cuesetup-mode:has(input[value="remote"])');
   await sleep(1500);
-  const opts = await tx.page.$$eval('#cuesetupRemote option', (o) => o.map((x) => x.value).filter(Boolean));
-  check('a page without WebRTC (or gone) is not in the list', !opts.includes('e2e-cue-norx'), opts);
+  const list = () => tx.page.$$eval('#cuesetupRemote option', (o) => o.filter((x) => x.value).map((x) => [x.value, x.textContent]));
+  await until(async () => (await list()).some(([, t]) => t.endsWith('(offline)')), 45000);
+  const opts = await list();
+  check('a page without WebRTC is not in the list', !opts.some(([v]) => v === 'e2e-cue-norx'), opts);
+  check('the saved device stays listed while it is away',
+    opts.some(([v, t]) => v === 'e2e-cue-phone' && t.endsWith('(offline)')), opts);
+  await tx.page.click('.cuesetup-primary');
+  check('and the settings can be saved', !!await until(async () => !(await tx.page.$('.cuesetup'))));
 
   const errs = [...tx.errors, ...rx.errors, ...none.errors];
   check('no page errors', errs.length === 0, errs.slice(0, 5));

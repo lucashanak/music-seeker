@@ -131,10 +131,10 @@ export function senderStep(s, ev) {
   if (s.phase === 'ended') return none;
   const waiting = s.phase === 'inviting' || s.phase === 'ringing';
   switch (ev.t) {
-    case 'stop': return senderEnd(s, null);
+    case 'stop': return senderEnd(s, null, { bye: !ev.said });
     case 'gone': return senderEnd(s, s.phase === 'live' || s.phase === 'reconnecting' ? 'lost' : 'unreachable', { bye: false });
     case 'error': return senderEnd(s, 'error');
-    case 'bye': return senderEnd(s, 'stopped', { bye: false });
+    case 'bye': return senderEnd(s, ev.reason === 'replaced' ? 'replaced' : 'stopped', { bye: false });
     case 'decline':
       return senderEnd(s, ['busy', 'unsupported'].includes(ev.reason) ? ev.reason : 'declined', { bye: false });
     case 'ringing':
@@ -152,7 +152,8 @@ export function senderStep(s, ev) {
     case 'conn':
       if (waiting) return none;
       if (ev.state === 'connected') {
-        if (s.phase === 'live') return { s, fx: [cancel('grace')] };
+        // Healed by itself: the stable period starts over, or the reconnect is never earned back.
+        if (s.phase === 'live') return { s, fx: [cancel('grace'), timer('stable', T.STABLE_MS)] };
         return { s: { ...s, phase: 'live' }, fx: [cancel('wait'), cancel('grace'), timer('stable', T.STABLE_MS)] };
       }
       if (ev.state === 'failed') return senderRetry(s);
@@ -184,10 +185,14 @@ export function receiverStep(s, ev, { supported = true } = {}) {
       // One sender: another device is refused; the same device (reload, new desk
       // session) replaces its own earlier one.
       if (s && s.from !== m.from) return { s, fx: [reply('decline', { reason: 'busy' })] };
+      if (s && s.sid === m.sid) return none;          // the same invitation, sent again
+      // The replaced session (another window of that device) is told, or it would
+      // reconnect to a listener that is gone.
+      const bye = s ? [{ e: 'reply', to: s.from, tab: s.fromTab, sid: s.sid, kind: 'bye', data: { reason: 'replaced' } }, { e: 'close' }] : [];
       const next = { phase: 'ringing', from: m.from, fromTab: m.from_tab, name: m.from_name || '', sid: m.sid, gen: 0 };
       return {
         s: next,
-        fx: [...(s ? [{ e: 'close' }] : []), timer('wait', T.RING_MS), send('ringing')],
+        fx: [...bye, timer('wait', T.RING_MS), send('ringing')],
       };
     }
     if (!s || m.sid !== s.sid || m.from !== s.from) return none;
@@ -212,7 +217,7 @@ export function receiverStep(s, ev, { supported = true } = {}) {
       if (s.phase !== 'ringing') return none;
       return { s: null, fx: [cancel('wait'), send('decline', { reason: 'declined' }), { e: 'close' }] };
     case 'stop':
-      return end(null, { bye: 'stopped' });
+      return end(null, { bye: ev.said ? null : 'stopped' });
     case 'gone': return end('unreachable');
     case 'error': return end('unreachable', { bye: 'error' });
     case 'conn':

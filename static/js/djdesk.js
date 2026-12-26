@@ -273,7 +273,11 @@ async function _openCueSetup() {
 async function _togglePfl(key) {
   if (!_cueApi()) { showToast('Headphone cue is not available here', true); return; }
   if (_cueMode() === 'off') { await _openCueSetup(); if (_cueMode() === 'off') return; }
-  if (!_cueHeld) await _acquireCue();
+  if (!_cueHeld) {
+    const held = await _acquireCue();
+    // Calling the other device again: a PFL that was on stays on, or the feed comes back silent.
+    if (held && _cueMode() === 'remote' && cuebus.cueSettings().pfl[key]) { _syncCueUi(); return; }
+  }
   const on = !cuebus.cueSettings().pfl[key];
   cuebus.setDeckCue(key, on);
   _syncCueUi();
@@ -1144,7 +1148,8 @@ async function _loadToFree(idx) {
   try { const pv = cuebus.previewState && cuebus.previewState(); if (pv && pv.key === key) cuebus.stopPreview(); } catch {}
   if (!_eng.deskInfo().loan) { try { key = _eng.deskLend(); } catch { key = null; } if (!key) return; }
   if (_cueApi() && _cueMode() !== 'off') {
-    if (!_cueHeld) await _acquireCue();
+    // A device that turned the headphones down is not rung again by a load.
+    if (!_cueHeld && !(cuebus.cueStatus && cuebus.cueStatus().refused)) await _acquireCue();
     cuebus.setDeckCue(key, true);
     _syncCueUi();
   }
