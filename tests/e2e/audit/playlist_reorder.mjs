@@ -11,7 +11,7 @@
 import pw from '/home/lucas/music-seeker/node_modules/playwright/index.js';
 import { serveWorktree, URL as BASE, USER, PASS } from '/home/lucas/music-seeker/tests/e2e/audit/helpers.mjs';
 
-const TREE = process.argv.includes('--tree') ? '/home/lucas/music-seeker' : null;
+const TREE = process.argv.includes('--tree') ? new URL('../../..', import.meta.url).pathname.replace(/\/$/, '') : null;
 const NAME = 'zz-reorder-e2e';
 const results = [];
 const check = (name, ok, detail) => { results.push(ok); console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  — ' + detail : ''}`); };
