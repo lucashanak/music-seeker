@@ -303,15 +303,25 @@ function _bindOutside(item, data) {
   _deskRowsChanged();
   _deskEmit('outside', { name: row.name });
 }
+// An advance is being set up (the trigger fired, the decks are not swapped yet): a pick
+// bound now could differ from the one it was timed for. Ask again shortly after. A fade
+// already running is no obstacle — the pick is for the track AFTER the one fading in.
+const _outsideBusy = () => _advanceInFlight || (_crossfadeTriggered && !_crossfading);
+let _outsideRetry = null;
+function _retryOutside() {
+  if (!_outsideRetry) _outsideRetry = setTimeout(() => { _outsideRetry = null; reachOutside(); }, 2000);
+}
 /** Stage a pick if the queue has nothing suitable. Safe to call at any time. */
 export function reachOutside() {
-  if (_outsideWait || !_outsideAllowed() || _crossfading) return _outsideWait;
+  if (_outsideWait || !_outsideAllowed()) return _outsideWait;
+  if (_outsideBusy()) { _retryOutside(); return null; }
   const q = store.playerQueue, cur = q[store.playerIndex];
   const data = _curDjData();
   if (!cur || !data?.bpm || _queueHasSuitable(data)) return null;
   const p = _outsidePick(data).then((item) => {
     if (!item || store.playerQueue !== q || q[store.playerIndex] !== cur || !_outsideAllowed()
-        || _crossfading || _crossfadeTriggered || _advanceInFlight || _queueHasSuitable(data)) return;
+        || _queueHasSuitable(data)) return;
+    if (_outsideBusy()) { _retryOutside(); return; }
     _bindOutside(item, data);
   }).catch(() => {}).finally(() => { if (_outsideWait === p) _outsideWait = null; });
   _outsideWait = p;

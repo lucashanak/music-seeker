@@ -2664,3 +2664,20 @@ for (const [why, arrange, opts] of [
     restore();
   });
 }
+
+test('reach outside works while the previous transition is still fading', async () => {
+  await smartSet([84, 130, 132]);
+  store.playerQueue.length = 2;
+  const inKey = other(P.deskInfo().active);
+  const incoming = () => el(inKey).src.includes(encodeURIComponent(store.playerQueue[1].name));
+  P.nextTrack({ reason: 'user' });
+  for (let k = 0; k < 80 && !incoming(); k++) { mock.timers.tick(100); await flush(); }
+  assert.ok(incoming(), 'the next track is on the incoming deck');
+  ready(el(inKey), 200);
+  await flush();
+  assert.equal(P.deskInfo().crossfading, true, 'a fade is running');
+  await P.reachOutside();
+  await flush();
+  assert.ok(names().includes('lib-good'), names().join());
+  restore();
+});
