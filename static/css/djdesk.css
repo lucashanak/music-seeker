@@ -152,9 +152,8 @@
 .dd-cue.dd-cue-na .dd-cue-row, .dd-cue.dd-cue-na .dd-meters { display: none; }
 
 /* ── lists ── */
-.dd-lists { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
 .dd-list {
-  min-height: 0; display: flex; flex-direction: column; overflow: hidden;
+  flex: 1; min-height: 180px; display: flex; flex-direction: column; overflow: hidden;
   background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius);
 }
 .dd-list-head {
@@ -187,6 +186,26 @@
 .dd-chip.rel-energy { color: #d0b23c; }
 .dd-chip.rel-clash { color: var(--red); }
 .dd-empty { padding: 16px; font-size: 13px; color: var(--text-dim); }
+
+/* ── track browser ── */
+.dd-tabs { flex: none; display: flex; border-bottom: 1px solid var(--border); }
+.dd-tabs button {
+  flex: 1 0 auto; padding: 9px 8px; background: none; border: 0; border-bottom: 2px solid transparent;
+  color: var(--text-muted); font-size: 12px; font-weight: 700; cursor: pointer;
+}
+.dd-tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+.dd-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 10px 0; font-size: 11px; color: var(--text-muted); }
+.dd-bar[hidden], .dd-rows[hidden], .dd-lists-pick[hidden], .dd-note[hidden] { display: none; }
+.dd-bar select, .dd-bar input {
+  background: var(--bg-elevated); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 5px 7px; font-size: 12px; max-width: 100%;
+}
+.dd-bar form { display: flex; gap: 6px; width: 100%; }
+.dd-bar input { flex: 1; min-width: 0; width: 100%; }
+.dd-bar [aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.dd-lists-pick { display: flex; flex-wrap: wrap; gap: 4px; width: 100%; max-height: 64px; overflow-y: auto; }
+.dd-note { width: 100%; margin: 0; color: var(--text-dim); }
+.dd-list > .dd-list-sub { flex: none; margin: 0; padding: 4px 12px 0; font-size: 11px; }
+.dd-more { display: block; margin: 8px auto; }
 
 /* ── shortcuts popover ── */
 .dd-help {
@@ -229,8 +248,12 @@
   .dd-transport { flex-direction: row; }
   .dd-transport .dd-btn { flex: 1; }
   .dd-next { min-height: 0; }
-  .dd-lists { grid-template-columns: minmax(0, 1fr); flex: none; }
-  .dd-list { overflow: visible; }
+  .dd-list { overflow: visible; flex: none; min-height: 0; }
+  .dd-tabs { overflow-x: auto; }
+  .dd-row { flex-wrap: wrap; }
+  .dd-row-main { flex-basis: 55%; }
+  .dd-row-acts { margin-left: auto; }
+  .dd-row-acts .dd-btn { min-height: 34px; min-width: 34px; }
   .dd-rows { overflow: visible; flex: none; }
   .dd-row { gap: 8px; padding: 6px 4px; }
   .dd-row-meta .dd-row-key, .dd-row-meta .energy-badge { display: none; }

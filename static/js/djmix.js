@@ -687,8 +687,20 @@ export function wrongWay(cur, cand, dir) {
   return 0;
 }
 
+const _queueData = (item) => getDjData(_djDecode(item.name), _djDecode(item.artist));
+
 export function pickSmartNext(queue, currentIndex, currentDjData, mode = 'bpm', repeatAll = false) {
-  if (!currentDjData || !currentDjData.bpm) return null;
+  const ranked = rankSmartCandidates(queue, currentIndex, currentDjData, mode, repeatAll);
+  return ranked.length ? ranked[0].index : null;
+}
+
+/** Every candidate Smart Queue would consider, best first ([{index, score}]) — the ONE
+ *  scoring: pickSmartNext is its head, the DJ desk's suggestions are the whole of it.
+ *  opts.lookup(item) supplies DJ data for rows that are not in the BPM cache (the
+ *  desk's library pool); opts.includePlayed keeps already-played rows in. */
+export function rankSmartCandidates(queue, currentIndex, currentDjData, mode = 'bpm', repeatAll = false,
+                                    { lookup = _queueData, includePlayed = false } = {}) {
+  if (!currentDjData || !currentDjData.bpm) return [];
 
   // ---- Scoring tunables (BPM-equivalent units) ----
   // Confidence-weighted unified scoring: every eligible unplayed track is a first-class
@@ -779,6 +791,7 @@ export function pickSmartNext(queue, currentIndex, currentDjData, mode = 'bpm', 
   // Distinct number of track keys in the queue (duplicates collapse).
   const distinctKeys = new Set(queue.map(_trackKey));
   const allPlayed = _playedKeys.size >= distinctKeys.size;
+  const played = (key) => !includePlayed && _playedKeys.has(key) && !(repeatAll && allPlayed);
 
   /**
    * Harmonic key bonus (subtracted from score) for bpm_key mode. blend = full weight,
@@ -834,8 +847,8 @@ export function pickSmartNext(queue, currentIndex, currentDjData, mode = 'bpm', 
       if (i === currentIndex) continue;
       const item = queue[i];
       const key = _trackKey(item);
-      if (_playedKeys.has(key) && !(repeatAll && allPlayed)) continue;
-      const d = getDjData(_djDecode(item.name), _djDecode(item.artist));
+      if (played(key)) continue;
+      const d = lookup(item);
       if (d && _bandOk(displayBpm(d))) { anyInBand = true; break; }
     }
     if (!anyInBand) _bandActive = false; // empty band → graceful unconstrained fallback (silent)
@@ -851,8 +864,8 @@ export function pickSmartNext(queue, currentIndex, currentDjData, mode = 'bpm', 
     for (let i = 0; i < queue.length && !_steerActive; i++) {
       if (i === currentIndex) continue;
       const item = queue[i];
-      if (_playedKeys.has(_trackKey(item)) && !(repeatAll && allPlayed)) continue;
-      const d = getDjData(_djDecode(item.name), _djDecode(item.artist));
+      if (played(_trackKey(item))) continue;
+      const d = lookup(item);
       if (!d || (_bandActive && !_bandOk(displayBpm(d)))) continue;
       const near = !Number.isFinite(d.bpm) || Math.abs(d.bpm - target) <= 2 * BAND;
       if (near && onSide(curEnergy, usableEnergy(d), E_DIR)) _steerActive = true;
@@ -862,25 +875,20 @@ export function pickSmartNext(queue, currentIndex, currentDjData, mode = 'bpm', 
   // ---- Unified, confidence-weighted scoring over ALL eligible unplayed candidates ----
   // Single pass: no trusted-pool / fallback split. Every unplayed, non-current track competes
   // on the SAME score. BPM distance is weighted by confidence so it leads only for confident
-  // tracks; energy + harmony carry the low-conf majority. `firstUnplayedIdx` is retained as a
-  // last-resort target so we never dead-end while unplayed tracks remain (whole-queue coverage).
-  let firstUnplayedIdx = null;
-  let anyEligible = false;     // any eligible candidate at all (played-set / repeat-all aware)
-  let bestIdx = null;
-  let bestScore = Infinity;
+  // tracks; energy + harmony carry the low-conf majority. Every unplayed candidate gets a finite
+  // score, so we never dead-end while unplayed tracks remain (whole-queue coverage).
+  const ranked = [];
 
   for (let i = 0; i < queue.length; i++) {
     if (i === currentIndex) continue;
     const item = queue[i];
     const key = _trackKey(item);
     // Skip already-played tracks, unless repeat=all and EVERYTHING has been played.
-    if (_playedKeys.has(key) && !(repeatAll && allPlayed)) continue;
-    anyEligible = true;
-    if (firstUnplayedIdx == null) firstUnplayedIdx = i;
+    if (played(key)) continue;
 
     // Decode entities before lookup so a title/artist with an HTML entity resolves
     // its DJ data (bpm.js keys the cache under entity-decoded values via _key).
-    const data = getDjData(_djDecode(item.name), _djDecode(item.artist)) || {};
+    const data = lookup(item) || {};
 
     // Live Tempo preference filter: when a band is active (and non-empty), only tracks whose
     // cached bpm is in the band compete for selection. Pure deterministic skip — no state
@@ -933,28 +941,26 @@ export function pickSmartNext(queue, currentIndex, currentDjData, mode = 'bpm', 
       - inBandBonus
       + jitter;
 
-    if (score < bestScore) { bestScore = score; bestIdx = i; }
+    ranked.push({ index: i, score });
   }
 
-  if (bestIdx != null) return bestIdx;
+  // Stable: equal scores keep queue order, so the first of them is the pick.
+  if (ranked.length) return ranked.sort((p, q) => p.score - q.score);
 
-  // ---- No eligible candidate scored. ----
+  // ---- No eligible candidate. ----
   // If repeat=all and everything has been played, clear history and retry (recursion-guarded).
-  if (repeatAll && allPlayed && !anyEligible) {
+  if (repeatAll && allPlayed && !includePlayed) {
     // Guard against infinite recursion when there is nothing to cycle to (e.g. queue
     // edited down to a single already-played track). Without this, clearing + re-adding
     // the current key leaves allPlayed true with zero candidates → unbounded recursion.
-    if (distinctKeys.size <= 1) return null;
+    if (distinctKeys.size <= 1) return [];
     _playedKeys.clear();
     const cur = queue[currentIndex];
     if (cur) _playedKeys.add(_trackKey(cur));
-    return pickSmartNext(queue, currentIndex, currentDjData, mode, repeatAll);
+    return rankSmartCandidates(queue, currentIndex, currentDjData, mode, repeatAll, { lookup, includePlayed });
   }
 
-  // Whole-queue coverage: never dead-end while an unplayed track remains. bestIdx is only
-  // null here if the (single) eligible candidate produced no finite score, which cannot
-  // happen (score is always finite), but firstUnplayedIdx is a defensive last resort.
-  return firstUnplayedIdx;
+  return [];
 }
 
 /**

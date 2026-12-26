@@ -162,6 +162,8 @@ let cachedNames = new Set(); // stream requests for these track names answer wit
 const streamFetches = [];    // names of every /api/player/stream fetch (prefetch downloads)
 const heldNames = new Map(); // name → release(): such a download stays in flight until released
 
+let apiFake = null;          // (url, opts) → JSON answer for the track browser's requests
+const apiCalls = [];         // { path, method, body } of every playlist request
 let P, Q, store, prefetch;
 let G = null; // deskGraph(): the per-deck nodes, captured once the context exists
 let deckA, deckB;
@@ -203,8 +205,11 @@ before(async () => {
     setItem: (k, v) => { ls.set(k, String(v)); },
     removeItem: (k) => { ls.delete(k); },
   };
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url, opts = {}) => {
     const u = new URL(String(url), BASE);
+    if (u.pathname.startsWith('/api/library/playlist')) apiCalls.push({ path: u.pathname, method: opts.method || 'GET', body: opts.body ? JSON.parse(opts.body) : null });
+    const fake = apiFake && apiFake(u, opts);
+    if (fake) return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => fake, text: async () => JSON.stringify(fake), blob: async () => new Blob([]), body: null };
     if (u.pathname === '/api/player/mix-stream-status') {
       mixStatusCalls.push(u.searchParams.get('url'));
       return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => mixStatusAnswer, text: async () => '{}', blob: async () => new Blob([]), body: null };
@@ -2533,3 +2538,129 @@ test('Undo after Clear brings the same queue back, paused where it was, unless s
     assert.ok(el(P.deskInfo().active).paused);
   }
 });
+
+// ── Track browser: rows from outside the queue, and Smart Queue reaching outside ──
+const DJ = (name, b = 84) => ({ name, artist: 'a', bpm: b, confidence: 1, camelot: '8A', energy: 0.5,
+  feature_version: 5, beat_grid: [0.5], outro_start: 190 });
+const LIB = [DJ('lib-far', 118), DJ('lib-good', 84)];
+const libraryFake = (u) => {
+  if (u.pathname === '/api/desk/library') {
+    const fields = ['name', 'artist', 'bpm', 'camelot', 'energy', 'feature_version', 'confidence'];
+    return { fields, rows: LIB.map((t) => fields.map((f) => t[f])) };
+  }
+  if (u.pathname === '/api/bpm/track') return LIB.find((t) => t.name === u.searchParams.get('name')) || null;
+  return null;
+};
+/** A queue of `queueBpms` with analysed tracks, the first one playing. */
+async function smartSet(queueBpms, { outside = '1', smart = 'bpm' } = {}) {
+  const { primeBpmCache } = await import('../../static/js/bpm.js');
+  const dj = await import('../../static/js/djmix.js');
+  localStorage.setItem('ms_dj_smart_queue', 'off');
+  localStorage.setItem('ms_desk_outside', '0');
+  await fresh({ n: queueBpms.length });
+  primeBpmCache(queueBpms.map((b, i) => DJ(store.playerQueue[i].name, b)));
+  dj.resetSmartQueuePlayed();
+  localStorage.setItem('ms_dj_smart_queue', smart);
+  localStorage.setItem('ms_desk_outside', outside);
+  apiFake = libraryFake;
+  apiCalls.length = 0;
+}
+const restore = () => {
+  apiFake = null;
+  localStorage.setItem('ms_dj_smart_queue', 'off');
+  localStorage.setItem('ms_desk_outside', '0');
+  store.playlistMode = null; store.radioMode = false; store.repeatMode = 'off';
+};
+const names = () => store.playerQueue.map((t) => t.name);
+
+test('deskInsert: into the queue only — nothing is written to the named playlist', async () => {
+  await fresh({ n: 3 });
+  store.playlistMode = { id: 'pl1', name: 'MyZouk' };
+  apiCalls.length = 0;
+  const same = store.playerQueue;
+  const at = P.deskInsert({ name: 'outside', artist: 'x' });
+  await flush();
+  assert.equal(at, 2, 'behind the current next');
+  assert.equal(store.playerQueue, same, 'the same array');
+  assert.equal(store.playerQueue[2].desk, true);
+  assert.equal(P.deskInfo().next, 1, 'what plays next is unchanged');
+  assert.deepEqual(apiCalls, []);
+  // Its ✕ does not remove by name from the playlist; a later row's ✕ uses the playlist's own index.
+  Q.removeQueueIndex(2, { mirror: true });
+  await flush();
+  assert.deepEqual(apiCalls, []);
+  P.deskInsert({ name: 'outside2', artist: 'x' });
+  const last = store.playerQueue.length - 1;
+  Q.removeQueueIndex(last, { mirror: true });
+  await flush();
+  assert.equal(apiCalls.length, 1);
+  assert.equal(apiCalls[0].body.index, last - 1);
+  // A drag rewrites the playlist from the queue — without the desk row.
+  apiCalls.length = 0;
+  Q.moveInPlayOrder(1, 3);
+  await flush();
+  const put = apiCalls.find((c) => c.path.endsWith('/replace-by-name'));
+  assert.ok(put, 'the drag is mirrored');
+  assert.ok(!put.body.tracks.some((t) => t.name.startsWith('outside')), JSON.stringify(put.body.tracks));
+  restore();
+});
+
+test('deskInsert asNext + deskSetNext: the outside track is what plays next', async () => {
+  await fresh({ n: 3 });
+  const at = P.deskInsert({ name: 'now-this', artist: 'x' }, { asNext: true });
+  assert.equal(at, 1);
+  assert.equal(P.deskSetNext(at), true);
+  assert.equal(P.deskInfo().next, 1);
+});
+
+test('reach outside: nothing suitable left → best match appended, bound and prefetched in one step', async () => {
+  await smartSet([84, 130]);
+  store.playlistMode = { id: 'pl1', name: 'MyZouk' };
+  streamFetches.length = 0;
+  await P.reachOutside();
+  await flush();
+  const at = store.playerQueue.findIndex((t) => t.name === 'lib-good');
+  assert.ok(at > 0, names().join());
+  assert.equal(P.deskInfo().next, at, 'one answer for what plays next');
+  assert.equal(store.playerQueue[at].smartAdded, true);
+  assert.ok(streamFetches.includes('lib-good'), 'prefetched');
+  assert.ok(!names().includes('lib-far'));
+  assert.ok(!apiCalls.some((c) => c.method !== 'GET'), JSON.stringify(apiCalls));
+  await P.reachOutside();
+  await flush();
+  assert.equal(names().filter((n) => n.startsWith('lib-')).length, 1, 'one pick, not one per call');
+  // …and the commit plays it.
+  P.nextTrack({ reason: 'ended' });
+  await flush();
+  assert.equal(store.playerQueue[store.playerIndex].name, 'lib-good');
+  restore();
+});
+
+test('reach outside: at the end of the queue with nothing staged, the match plays', async () => {
+  await smartSet([84]);
+  P.nextTrack({ reason: 'ended' });
+  await flush(8);
+  assert.deepEqual(names().slice(1), ['lib-good']);
+  assert.equal(store.playerIndex, 1);
+  restore();
+});
+
+for (const [why, arrange, opts] of [
+  ['a suitable track is left', () => {}, {}],
+  ['the setting is off', () => {}, { outside: '0' }],
+  ['Smart Queue is off', () => {}, { smart: 'off' }],
+  ['casting', () => { store.castDevice = { id: 'd' }; }, {}],
+  ['controlling another device', () => { store.remoteTarget = 'x'; }, {}],
+  ['radio mode', () => { store.radioMode = true; }, {}],
+  ['repeat all', () => { store.repeatMode = 'all'; }, {}],
+]) {
+  test(`reach outside stays put when ${why}`, async () => {
+    await smartSet(why.startsWith('a suitable') ? [84, 86] : [84, 130], opts);
+    arrange();
+    await P.reachOutside();
+    await flush();
+    assert.ok(!names().some((n) => n.startsWith('lib-')), names().join());
+    store.castDevice = null; store.remoteTarget = null;
+    restore();
+  });
+}

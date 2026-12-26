@@ -1,5 +1,6 @@
 // queue.js — Queue panel rendering (renderQueue), small player queue panel
 
+import { mirrorIndex } from './deskpool.js';
 import { store } from './store.js';
 import { $, $$, esc, historyBack, showToast, showInputModal, rememberFocus, returnFocus } from './utils.js';
 import { getCachedBpm, isBpmUnavailable, energyBadgeFor, displayBpm } from './bpm.js';
@@ -469,7 +470,7 @@ export async function snapshotPlayingPlaylist(playlistId) {
   for (let i = 0; i < end; i++) {
     const row = q[i];
     if (j < tracks.length && _sameSong(row, tracks[j])) { j++; continue; }
-    if (row && _placed.has(row)) continue;
+    if (row && (_placed.has(row) || row.desk)) continue;
     return null;
   }
   if (j !== tracks.length) return null;
@@ -628,7 +629,7 @@ function _rowHtml(item, i, pos, isCur, draggable) {
       <img class="qi-img" ${item.image ? `src="${esc(item.image)}"` : ''} alt="" onerror="this.style.background='var(--bg-elevated)'">
       <div class="qi-info">
         <div class="qi-title">${esc(item.name || '')}</div>
-        <div class="qi-artist">${esc(item.artist || '')}</div>
+        <div class="qi-artist">${esc(item.artist || '')}${item.smartAdded ? ' <span class="qi-smart">Smart pick</span>' : ''}</div>
       </div>
       ${(() => { const b = getCachedBpm(item.name, item.artist); return b ? `<span class="qi-bpm">${Math.round(b)}</span>` : (isBpmUnavailable(item.name, item.artist) ? _noBpmBadgeHtml() : ''); })()}
       <button class="qi-remove" data-qi-rm="${i}" title="Remove">&times;</button>
@@ -777,10 +778,13 @@ export function removeQueueIndex(idx, { mirror = false } = {}) {
   // Playlist mode: remove from Navidrome playlist too — unless a whole-order
   // replace of this temp playlist is in flight: its index here would name a row
   // of the old order, and the follow-up replace (marked above) drops it anyway.
-  if (mirror && store.playlistMode && removed && !_tempMirrorBusy(store.playlistMode.id)) {
+  // A row the DJ desk took from elsewhere is not in a named playlist (only Up Next /
+  // Radio mirror it): removing by its name could take the playlist's own copy.
+  const named = !_activeTempId();
+  if (mirror && store.playlistMode && removed && !(named && removed.desk) && !_tempMirrorBusy(store.playlistMode.id)) {
     import('./api.js').then(m => m.apiJson(`/api/library/playlist/${store.playlistMode.id}/remove-by-name`, {
       method: 'POST',
-      body: { name: removed.name || '', artist: removed.artist || '', index: idx },
+      body: { name: removed.name || '', artist: removed.artist || '', index: named ? mirrorIndex([...store.playerQueue.slice(0, idx), removed], idx) : idx },
     })).catch(() => {});
   }
   return true;
@@ -811,6 +815,9 @@ function _tempMirrorBusy(id) {
   st.again = true;
   return true;
 }
+
+/** The DJ desk inserted a row: bring Up Next / Radio up to date. */
+export function mirrorQueueToTemp() { _mirrorOrderToTemp(); }
 
 function _mirrorOrderToTemp() {
   const id = _activeTempId();
@@ -1275,7 +1282,7 @@ function _moveQueueItem(from, to) {
     // Up Next / Radio: through the serialised mirror, so it cannot cross a Play next.
     _mirrorOrderToTemp();
   } else if (store.playlistMode) {
-    const tracks = store.playerQueue.map(t => ({
+    const tracks = store.playerQueue.filter(t => !t.desk).map(t => ({
       name: t.name || '', artist: t.artist || '', album: t.album || '',
     }));
     import('./upnext.js').then(m => m.replaceByName(store.playlistMode.id, tracks)).catch(() => {});

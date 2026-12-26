@@ -7,10 +7,12 @@ import { apiJson, refreshStreamToken, streamToken, freshStreamToken, mixPlayUrl,
 import { mixLog, watchMixSrc, watchMixEvents } from './mixlog.js';
 import { isMixStreamSrc, isPrematureMixEnd, mixKnownDuration, mixStatus, awaitFinished, keepMixAlive, planMixSeek, toastSeekBeyondBuilt, explainMixFailure, resumeWhenBuilt, streamTokenExpired, streamTokenExp, tokenExpired, withStreamToken, finishedMixSrc, isHlsSrc } from './mixstream.js';
 import { openModal } from './downloads.js';
-import { renderQueue, shuffleNext, shufflePrev, peekShuffleNext, playOrder, resetShuffleOrder, serializeShuffleOrder, restoreShuffleOrder, autoplayStart, markAutoplayStart, appendAutoplayRows, capAutoplayTail, adoptShuffleIndex, moveInPlayOrder, noteShuffleJump, undoShuffleJump, snapshotPlayingPlaylist } from './queue.js';
+import { renderQueue, shuffleNext, shufflePrev, peekShuffleNext, playOrder, resetShuffleOrder, serializeShuffleOrder, restoreShuffleOrder, autoplayStart, markAutoplayStart, appendAutoplayRows, capAutoplayTail, adoptShuffleIndex, moveInPlayOrder, noteShuffleJump, undoShuffleJump, snapshotPlayingPlaylist, mirrorQueueToTemp } from './queue.js';
 import { syncFullPlayer, syncSourceLabel } from './fullplayer.js';
 import { getCachedUrl, waitForCache, getStatus as getPrefetchStatus, prefetchTrack, cleanup as prefetchCleanup, pausePrefetch, abortStale, keyFor as prefetchKey, resumePrefetch, streamQuality, setUpcomingProvider } from './prefetch.js';
-import { fetchDjData, scheduleDjTransitionV3, resetDeckAfterTransitionV3, scheduleDjTransition, resetDeckAfterTransition, findCrossfadeStartBeat, findCrossfadeStartDownbeat, pickSmartNext, markPlayed, resetSmartQueuePlayed, CrossfadeBeatSyncV3, IS_WEBKIT, webkitCrossfadeDuration, resolveTransitionStyle, dropCutLead, clearPendingSeek, fadeBeatsFor } from './djmix.js';
+import { fetchDjData, scheduleDjTransitionV3, resetDeckAfterTransitionV3, scheduleDjTransition, resetDeckAfterTransition, findCrossfadeStartBeat, findCrossfadeStartDownbeat, pickSmartNext, markPlayed, resetSmartQueuePlayed, rankSmartCandidates, CrossfadeBeatSyncV3, IS_WEBKIT, webkitCrossfadeDuration, resolveTransitionStyle, dropCutLead, clearPendingSeek, fadeBeatsFor } from './djmix.js';
+import * as deskpool from './deskpool.js';
+import * as deskdata from './deskdata.js';
 import { getDjData } from './bpm.js';
 import * as cast from './cast.js';
 import { ab as _ab, abPlay, abPause, abStop } from './androidbridge.js';
@@ -236,6 +238,106 @@ export function repickNext() {
   _preAnalyzeUpcoming();                         // takes its "already bound" branch
   try { renderQueue(); } catch { /* panel closed */ }
   return true;
+}
+
+// ── Smart Queue reaching outside the queue (opt-in, DJ desk) ──
+// When nothing suitable is left in the queue, the best match of the chosen pool is put
+// INTO the queue and bound as the next track in the same tick — so _upcomingIdx(),
+// prefetch, the trigger and the commit keep having one answer. Off under shuffle,
+// repeat, radio, cast and remote control: those keep their own behaviour.
+const OUTSIDE_TIMEOUT = 15000;
+let _outsideWait = null;     // the staging in flight
+let _outsideTerminal = false;
+
+function _outsideAllowed() {
+  return deskdata.outsideOn() && _smartOn() && store.repeatMode === 'off' && !store.radioMode
+    && !store.castDevice && !store.remoteTarget && !_currentRecItem && !_deskMix && _deskForcedIdx() == null;
+}
+function _curDjData() {
+  if (_outDjData) return _outDjData;
+  const cur = store.playerQueue[store.playerIndex];
+  return cur ? getDjData(_decodeEntities(cur.name || ''), _decodeEntities(cur.artist || '')) : null;
+}
+/** Smart Queue's own candidates in the queue (unplayed, its filters applied). */
+function _queueRanked(data) {
+  return rankSmartCandidates(store.playerQueue, store.playerIndex, data, _djSetting('smart_queue', 'off'), false);
+}
+function _queueHasSuitable(data) {
+  const q = store.playerQueue, cur = q[store.playerIndex];
+  const f = deskdata.filters();
+  const band = parseFloat(_djSetting('dj_tempo_band', '8')) || 8;
+  return _queueRanked(data).some(({ index }) => deskpool.isSuitable(f, data, cur, q[index],
+    getDjData(_decodeEntities(q[index].name || ''), _decodeEntities(q[index].artist || '')), band));
+}
+async function _outsidePick(data) {
+  const cur = store.playerQueue[store.playerIndex];
+  if (!cur) return null;
+  const chosen = deskdata.poolKind();
+  const items = await deskdata.poolItems(chosen === 'queue' ? 'library' : chosen, store.playlistMode?.id);
+  const f = { ...deskdata.filters(), hidePlayed: true }; // never a repeat, whatever the list shows
+  const played = deskdata.playedKeys();
+  const inQueue = new Set(store.playerQueue.map(deskpool.songKey));
+  const cands = deskpool.dedupe(items, inQueue).filter((it) => {
+    const d = deskdata.dataOf(it);
+    return d && d.bpm > 0 && deskpool.passes(f, data, cur, it, d, played);
+  });
+  const virtual = [cur, ...cands];
+  const top = rankSmartCandidates(virtual, 0, data, _djSetting('smart_queue', 'off'), false, { lookup: deskdata.dataOf })[0];
+  if (!top) return null;
+  const item = virtual[top.index];
+  // The full analysis (beat grid) before it is bound: the pool carries only the values.
+  await fetchDjData(_decodeEntities(item.name || ''), _decodeEntities(item.artist || '')).catch(() => null);
+  return item;
+}
+/** Put an outside pick into the queue and bind it — one tick, no await in here. */
+function _bindOutside(item, data) {
+  const q = store.playerQueue;
+  const at = _queueRanked(data).length ? store.playerIndex + 1 : q.length;
+  const row = _deskSplice(item, at, true);
+  const name = _decodeEntities(row.name || ''), artist = _decodeEntities(row.artist || '');
+  _predictedNextIdx = at;
+  _predictedNextKey = _smartKey(row);
+  _inDjData = getDjData(name, artist);
+  resumePrefetch();
+  prefetchTrack(name, artist, row.id);
+  _deskRowsChanged();
+  _deskEmit('outside', { name: row.name });
+}
+/** Stage a pick if the queue has nothing suitable. Safe to call at any time. */
+export function reachOutside() {
+  if (_outsideWait || !_outsideAllowed() || _crossfading) return _outsideWait;
+  const q = store.playerQueue, cur = q[store.playerIndex];
+  const data = _curDjData();
+  if (!cur || !data?.bpm || _queueHasSuitable(data)) return null;
+  const p = _outsidePick(data).then((item) => {
+    if (!item || store.playerQueue !== q || q[store.playerIndex] !== cur || !_outsideAllowed()
+        || _crossfading || _crossfadeTriggered || _advanceInFlight || _queueHasSuitable(data)) return;
+    _bindOutside(item, data);
+  }).catch(() => {}).finally(() => { if (_outsideWait === p) _outsideWait = null; });
+  _outsideWait = p;
+  return p;
+}
+/** The queue ran out before a pick was staged: fetch one now, else fall back to Autoplay.
+ *  The advance latch is NOT held across the request (Next must keep working). */
+function _outsideAtEnd() {
+  _advanceInFlight = false;
+  if (_outsideTerminal) return;
+  _outsideTerminal = true;
+  const gen = _loadGen, q = store.playerQueue;
+  const data = _curDjData();
+  const timeout = new Promise((res) => setTimeout(() => res(null), OUTSIDE_TIMEOUT));
+  Promise.race([data?.bpm ? _outsidePick(data) : Promise.resolve(null), timeout])
+    .catch(() => null).then((item) => {
+      _outsideTerminal = false;
+      if (gen !== _loadGen || store.playerQueue !== q || store.remoteTarget || store.castDevice) return;
+      if (!item) { _autofillFromRecs(); return; }
+      markPlayed(q[store.playerIndex]);
+      _deskSplice(item, q.length, true);
+      _predictedNextIdx = null; _predictedNextKey = null;
+      store.playerIndex = q.length - 1;
+      _deskRowsChanged();
+      loadAndPlay();
+    });
 }
 
 export function applyDjSettings() {
@@ -1121,6 +1223,7 @@ async function _preAnalyzeUpcoming() {
       }
     }
   }
+  if (gen === _analyzeGen) reachOutside();
 }
 
 // Expose active deck as `audio` for backward compatibility
@@ -2510,6 +2613,8 @@ function _nextTrackTerminal() {
       store.radioLoading = false; // nothing was requested — don't leave the guard set
       _noNextTrack(); // no seed to fetch radio from — releases the latch
     }
+  } else if (_outsideAllowed()) {
+    _outsideAtEnd();
   } else {
     _advanceInFlight = false; // the autofill reaches loadAndPlay through playRecTrack
     _autofillFromRecs();
@@ -3138,6 +3243,7 @@ export function init() {
     deck.addEventListener('playing', () => {
       if (deck !== _activeDeckEl()) return;
       _errStreak = 0; // a track is audibly playing — the failure run is over
+      deskdata.recordPlayed(_currentRecItem || store.playerQueue[store.playerIndex]);
       { const _li = _currentRecItem || store.playerQueue[store.playerIndex]; if (_li) _learnDuration(deck, _li); }
       { // Audible now, whatever `pause` an outgoing deck reported on the way here.
         const _it = _currentRecItem || store.playerQueue[store.playerIndex];
@@ -3608,7 +3714,7 @@ export function init() {
       return;
     }
     const item = store.playerIndex >= 0 ? store.playerQueue[store.playerIndex] : null;
-    if (!item || !store.playlistMode) return;
+    if (!item || !store.playlistMode || item.desk) return;
     try {
       const cleanName = _decodeEntities(item.name || '');
       const cleanArtist = _decodeEntities(item.artist || '');
@@ -4098,6 +4204,38 @@ export function deskSetNext(idx) {
   return true;
 }
 
+/** A row taken from outside the queue: spliced into the SAME array (search.js tests
+ *  its identity) and marked `desk`, which keeps it out of a named playlist's mirrors. */
+function _deskSplice(item, at, smart = false) {
+  const { data, at: playedAt, ...rest } = item;
+  const row = { ...rest, desk: true };
+  if (smart) row.smartAdded = true; else delete row.smartAdded;
+  const q = store.playerQueue;
+  const bound = _predictedNextIdx != null ? q[_predictedNextIdx] : null;
+  q.splice(at, 0, row);
+  if (store.playerIndex >= at) store.playerIndex++;
+  if (bound) _predictedNextIdx = q.indexOf(bound); // the binding follows its track
+  _noNextLatch = false;
+  return row;
+}
+function _deskRowsChanged() {
+  try { renderQueue(); } catch { /* panel closed */ }
+  saveQueueDebounced();
+  mirrorQueueToTemp(); // Up Next / Radio only — never a named playlist
+}
+/** Put a track from another source into the queue. asNext: right behind the playing row
+ *  (follow with deskSetNext); else behind the current next. Returns its index or null. */
+export function deskInsert(item, { asNext = false } = {}) {
+  if (!item || !item.name || _deskBlocked()) return null;
+  const before = _upcomingItem();
+  const at = asNext ? store.playerIndex + 1
+    : deskpool.addPosition(store.playerQueue, store.playerIndex, _upcomingIdx());
+  _deskSplice(item, at);
+  if (!asNext && _upcomingItem() !== before) _deskWarmNext();
+  _deskRowsChanged();
+  return at;
+}
+
 /** An ordinary engine transition, started now, into the next track (deskSetNext first).
  *  startAt = where the incoming track starts — honoured when its audio is cached, as the
  *  intro skip is; the beat alignment may move it by less than a beat. */
@@ -4190,6 +4328,7 @@ function _deskEndMixImpl(commit, { fromLoad = false, keepIndex = false } = {}) {
   // with nothing to advance it: the new track stays instead.
   if (!commit && (m.outEl.ended || m.outEl.error || !m.outEl.src)) commit = true;
   _deskMix = null;
+  if (commit) deskdata.recordPlayed(m.item);
   const gIn = _deskNodes(_deskKeyOf(m.inEl)).gain.gain;
   const gOut = _deskNodes(_deskKeyOf(m.outEl)).gain.gain;
   if (commit) {

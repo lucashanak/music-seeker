@@ -3,10 +3,10 @@
 import asyncio
 import os
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
 from app.dependencies import bind_navidrome_creds
-from app.services import auth, bpm, clips, player
+from app.services import auth, bpm, clips, desklib, player
 
 router = APIRouter(prefix="/api/desk", tags=["desk"], dependencies=[Depends(bind_navidrome_creds)])
 
@@ -72,3 +72,18 @@ async def desk_waveform(name: str = Query(...), artist: str = Query(""),
     except clips.ClipError as e:
         raise HTTPException(e.status, e.message)
     return {"step": 1 / clips.PEAK_RATE, "duration": wave["duration"], "peaks": wave["peaks"]}
+
+
+@router.get("/library")
+async def desk_library(request: Request, user: dict = Depends(auth.get_current_user)):
+    """Measured values (BPM, key, energy) of every analysed track in the caller's own
+    folder, in one compact answer — the desk's "whole library" pool."""
+    # Snapshot on the loop (the cache is mutated here); walk, match, encode in a thread.
+    entries = list(bpm._bpm_cache.values())
+    compress = "gzip" in request.headers.get("accept-encoding", "")
+    body = await asyncio.to_thread(desklib.library_payload, _music_dir(),
+                                   (user or {}).get("username", ""), entries, compress)
+    headers = {"Vary": "Accept-Encoding", "Cache-Control": "no-store"}
+    if compress:
+        headers["Content-Encoding"] = "gzip"
+    return Response(body, media_type="application/json", headers=headers)
