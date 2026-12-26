@@ -469,7 +469,8 @@ export function buildActionsFor(item, type, context = {}) {
     // removing the track from that playlist (not just the in-memory queue).
     // Not for the target's queue: store.playlistMode is this device's, and the
     // target's own remove already mirrors into the playlist it plays.
-    if (!context.remote && store.playlistMode && store.playlistMode.name !== 'Up Next') {
+    if (!context.remote && store.playlistMode && store.playlistMode.name !== 'Up Next'
+        && !store.playerQueue[context.queueIndex]?.desk) {
       actions.push({
         label: 'Remove from playlist', icon: '&times;', danger: true,
         onClick: () => _removeFromQueue(context.queueIndex, true),

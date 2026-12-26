@@ -16,12 +16,13 @@ import { store } from './store.js';
 import { $, esc, showToast, historyBack, setArt } from './utils.js';
 import { apiJson } from './api.js';
 import { getPlayerEngine, getPlayerModule } from './player_active.js';
-import { playOrder } from './queue.js';
 import { getCachedUrl } from './prefetch.js';
 import { getDjData, displayBpm, energyLevel, hydrateBpmByName, fetchTrackBpm } from './bpm.js';
 import * as cuebus from './cuebus.js';
 import * as cuemath from './cuemath.js';
 import * as dm from './deskmath.js';
+import * as browser from './deskbrowser.js';
+import { songKey as browserKey } from './deskpool.js';
 
 const KEYS = ['A', 'B'];
 const other = (k) => (k === 'A' ? 'B' : 'A');
@@ -46,7 +47,6 @@ let _phrase = null;            // armed "mix on phrase": { key, item, at, bounda
 let _nudge = null;             // { key, base, via }
 let _cueHeld = false;          // acquireCue('desk') succeeded and is held (resynced from cueStatus)
 let _ramp = null;              // closing mid-mix: the fader glides to its end ({ timer })
-let _listSig = '';
 let _listDirty = true;        // something the lists show changed: redraw on the next check
 let _hydratedFor = null;       // queue array the BPM cache was hydrated for
 let _statusTimer = null;
@@ -846,6 +846,7 @@ function _mixNow() {
   const prep = fresh.loan;
   if (prep && fresh.items[prep]) {
     _info = fresh;
+    _ensureQueued(prep);
     const idx = _indexOf(prep);
     if (idx >= 0 && idx !== fresh.index) {
       try { rebound = !!_eng.deskSetNext(idx); } catch { rebound = false; }
@@ -959,7 +960,8 @@ function _onFader(x) {
     const prep = info.loan;
     const snap = (msg) => { if (f) f.value = String(dm.sideOf(live) * 1000); _faderDrag = false; if (msg) showToast(msg, true); };
     if (info.crossfading) { snap('Wait until the player finishes its transition'); return; }
-    if (!prep || !info.items[prep] || _indexOf(prep) < 0) { snap('Load a track from the queue onto the free deck first'); return; }
+    if (prep) _ensureQueued(prep);
+    if (!prep || !info.items[prep] || _indexOf(prep) < 0) { snap('Load a track onto the free deck first'); return; }
     const el = _el(prep);
     if (el && el.paused) { el.play().catch(() => {}); }
     let ok = false;
@@ -1012,112 +1014,43 @@ async function _hydrate() {
   if (!q.length || _hydratedFor === q) return;
   _hydratedFor = q;
   try { await hydrateBpmByName(q); } catch {}
-  _listDirty = true;
+  browser.render(true);
 }
 
-const HP_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M3 18v-6a9 9 0 0118 0v6"/><path d="M21 19a2 2 0 01-2 2h-1a2 2 0 01-2-2v-3a2 2 0 012-2h3zM3 19a2 2 0 002 2h1a2 2 0 002-2v-3a2 2 0 00-2-2H3z"/></svg>';
-
-function _rowHtml(i, pos, { now, next, deck, smart, reason }) {
-  const it = store.playerQueue[i];
-  const d = getDjData(it.name, it.artist);
-  const bpm = d ? displayBpm(d) : null;
-  const tags = [];
-  if (now) tags.push('<span class="dd-chip dd-chip-live">LIVE</span>');
-  if (deck) tags.push(`<span class="dd-chip dd-chip-cue">ON ${deck}</span>`);
-  if (next) tags.push('<span class="dd-chip dd-chip-next">NEXT</span>');
-  if (smart) tags.push('<span class="dd-chip dd-chip-smart" title="What Smart Queue would pick">Smart pick</span>');
-  if (reason) tags.push(reason);
-  const meta = [
-    bpm != null ? `<span class="dd-row-bpm">${Math.round(Number(bpm))}</span>` : '<span class="dd-row-bpm dd-dim">–</span>',
-    `<span class="dd-row-key">${d && d.camelot ? esc(d.camelot) : ''}</span>`,
-    d ? _energyHtml(energyLevel(d), d.energy) : '',
-  ].join('');
-  const acts = now ? '' : `
-      <button class="dd-btn dd-mini" type="button" data-act="load" title="Load onto the free deck">Load</button>
-      <button class="dd-btn dd-mini dd-ic" type="button" data-act="cue" title="Listen in the headphones" aria-label="Listen in the headphones">${HP_SVG}</button>
-      <button class="dd-btn dd-mini" type="button" data-act="next" title="Play this next">Next</button>`;
-  return `<div class="dd-row${now ? ' is-now' : ''}${next ? ' is-next' : ''}${deck ? ' is-loaded' : ''}" role="listitem" data-qi="${i}">
-    <span class="dd-row-pos">${pos}</span>
-    <div class="dd-row-main"><div class="dd-row-name">${esc(it.name || '')}</div><div class="dd-row-sub">${esc(it.artist || '')}${tags.length ? ' ' + tags.join('') : ''}</div></div>
-    <span class="dd-row-meta">${meta}</span>
-    <span class="dd-row-acts">${acts}</span>
-  </div>`;
+/** Queue rows a deck other than the live one holds: {queue index: deck letter}. */
+function _loadedRows() {
+  const out = {};
+  for (const k of KEYS) { const i = _indexOf(k); if (i >= 0 && _info && k !== _info.active) out[i] = k; }
+  return out;
 }
 
 function _renderLists(force) {
-  const info = _info;
-  const q = store.playerQueue;
-  if (!info) return;
-  if (_hydratedFor !== q) _hydrate();
-  const order = playOrder();
-  const curPos = order.indexOf(info.index);
-  const upcoming = curPos >= 0 ? order.slice(curPos) : order;
-  const nextIdx = info.deskNext != null ? info.deskNext : info.next;
-  const loaded = {};
-  for (const k of KEYS) { const i = _indexOf(k); if (i >= 0 && k !== info.active) loaded[i] = k; }
-  const liveData = _data(info.active);
-  const sig = [q.length, info.index, nextIdx, JSON.stringify(loaded), upcoming.slice(0, 200).join(','),
-    liveData ? liveData.bpm + liveData.camelot : '-'].join('|');
-  if (!force && !_listDirty && sig === _listSig) return;
+  if (!_info) return;
+  if (_hydratedFor !== store.playerQueue) _hydrate();
+  browser.render(force || _listDirty);
   _listDirty = false;
-  _listSig = sig;
-
-  const qEl = $('#ddQueue');
-  if (qEl) {
-    const rows = upcoming.slice(0, 200).map((i, n) => _rowHtml(i, n === 0 ? '▶' : n, {
-      now: i === info.index, next: i === nextIdx, deck: loaded[i] || null,
-    }));
-    qEl.innerHTML = rows.length ? rows.join('') : '<p class="dd-empty">The queue is empty.</p>';
-    const sub = $('#ddQueueSub');
-    if (sub) sub.textContent = upcoming.length ? `${upcoming.length - 1} to come${store.shuffleEnabled ? ' · shuffle' : ''}` : '';
-  }
-
-  const sEl = $('#ddSuggest');
-  if (!sEl) return;
-  const live = liveData && liveData.bpm ? {
-    bpm: Number(liveData.bpm), camelot: liveData.camelot,
-    energy: _djmix ? _djmix.usableEnergy(liveData) : NaN,
-  } : null;
-  if (!live) {
-    sEl.innerHTML = '<p class="dd-empty">The live track has no BPM yet, so there is nothing to match against.</p>';
-    return;
-  }
-  const cands = upcoming.slice(1).filter(i => i !== info.index).map(i => {
-    const it = q[i];
-    const d = getDjData(it.name, it.artist);
-    return { idx: i, data: d && d.bpm ? { bpm: Number(d.bpm), camelot: d.camelot, energy: _djmix ? _djmix.usableEnergy(d) : NaN } : null };
-  });
-  let smart = null;
-  if (_djmix && typeof _djmix.pickSmartNext === 'function') {
-    const mode = (() => { try { const v = localStorage.getItem('ms_dj_smart_queue'); return v && v !== 'off' ? v : 'bpm_key'; } catch { return 'bpm_key'; } })();
-    // repeatAll=false: pickSmartNext is side-effect free on this path (it only clears its
-    // played set when repeat-all has used up the queue).
-    try { smart = _djmix.pickSmartNext(q, info.index, liveData, mode, false); } catch { smart = null; }
-  }
-  const ranked = dm.rankSuggestions(live, cands.filter(c => c.data), { limit: 8 });
-  // Only a pick the player can still reach counts (Smart Queue off: it knows nothing of
-  // what has been played and may name a track from before the current one).
-  if (smart != null && smart !== info.index && cands.some(c => c.idx === smart)) {
-    const at = ranked.findIndex(r => r.idx === smart);
-    const entry = at >= 0 ? ranked.splice(at, 1)[0] : { idx: smart, bpmDist: null, relation: null };
-    ranked.unshift(entry);
-    if (ranked.length > 8) ranked.length = 8;
-  }
-  const relTxt = { same: 'same key', relative: 'relative', adjacent: 'key ±1', energy: 'key ±2', clash: 'key clash' };
-  const rows = ranked.filter(r => q[r.idx]).map((r, n) => {
-    const chips = [];
-    if (r.bpmDist != null) chips.push(`<span class="dd-chip">Δ${r.bpmDist < 10 ? r.bpmDist.toFixed(1) : Math.round(r.bpmDist)} BPM</span>`);
-    if (r.relation) chips.push(`<span class="dd-chip rel-${r.relation}">${relTxt[r.relation]}</span>`);
-    return _rowHtml(r.idx, n + 1, { next: r.idx === nextIdx, deck: loaded[r.idx] || null, smart: r.idx === smart && n === 0, reason: chips.join('') });
-  });
-  sEl.innerHTML = rows.length ? rows.join('') : '<p class="dd-empty">No upcoming track has DJ data yet.</p>';
-  const sub = $('#ddSuggestSub');
-  if (sub) sub.textContent = 'from the upcoming queue';
 }
 
-async function _loadToFree(idx) {
+/** A track taken from outside the queue goes INTO the queue before it can be mixed. */
+function _ensureQueued(key) {
+  const item = _info && _info.items[key];
+  if (!item || _indexOf(key) >= 0) return;
+  try { if (_eng.deskInsert(item) != null) _info = _eng.deskInfo(); } catch {}
+}
+
+function _addRow(item) {
+  if (!_eng || _blocked) return;
+  const k = browserKey(item);
+  const from = store.shuffleEnabled ? 0 : Math.max(0, store.playerIndex);
+  if (store.playerQueue.slice(from).some((t) => browserKey(t) === k)) { showToast('Already in the queue'); return; }
+  let at = null;
+  try { at = _eng.deskInsert(item); } catch { at = null; }
+  if (at == null) showToast('Cannot add that to the queue', true); else _status(`Added to the queue: ${item.name || ''}`);
+  _listDirty = true;
+}
+
+async function _loadToFree(item, idx = null) {
   const info = _info;
-  const item = store.playerQueue[idx];
   if (!_eng || !info || _blocked || !item) return;
   if (idx === info.index) { showToast('That track is playing', true); return; }
   if (_mix) { showToast('Finish the crossfader mix first', true); return; }
@@ -1148,10 +1081,9 @@ async function _loadToFree(idx) {
   _refreshInfo();
 }
 
-async function _cueRow(idx) {
-  const item = store.playerQueue[idx];
+async function _cueRow(item, idx = null) {
   if (!item) return;
-  if (typeof cuebus.previewItem !== 'function') { _loadToFree(idx); return; }
+  if (typeof cuebus.previewItem !== 'function') { _loadToFree(item, idx); return; }
   const pv = cuebus.previewState ? cuebus.previewState() : null;
   if (pv && pv.item === item) { cuebus.stopPreview(); _listDirty = true; return; }
   if (_mix) { showToast('Finish the crossfader mix first', true); return; }
@@ -1159,25 +1091,22 @@ async function _cueRow(idx) {
   _listDirty = true;
 }
 
-function _setNext(idx) {
-  if (!_eng || _blocked) return;
-  const item = store.playerQueue[idx];
+function _setNext(item, idx = null) {
+  if (!_eng || _blocked || !item) return;
   let ok = false;
-  try { ok = _eng.deskSetNext(idx); } catch { ok = false; }
-  if (ok) _status(`Plays next: ${item ? item.name || '' : ''}`); else showToast('Cannot set that as next', true);
+  try {
+    if (idx == null) idx = _eng.deskInsert(item, { asNext: true });
+    ok = idx != null && _eng.deskSetNext(idx);
+  } catch { ok = false; }
+  if (ok) _status(`Plays next: ${item.name || ''}`); else showToast('Cannot set that as next', true);
   _listDirty = true;
 }
 
-function _onListClick(e) {
-  const btn = e.target.closest('button[data-act]');
-  if (!btn) return;
-  const row = btn.closest('.dd-row');
-  const idx = row ? parseInt(row.dataset.qi, 10) : NaN;
-  if (!Number.isInteger(idx)) return;
-  const act = btn.dataset.act;
-  if (act === 'load') _loadToFree(idx);
-  else if (act === 'cue') _cueRow(idx);
-  else if (act === 'next') _setNext(idx);
+function _rowAction(act, item, idx) {
+  if (act === 'load') _loadToFree(item, idx);
+  else if (act === 'cue') _cueRow(item, idx);
+  else if (act === 'next') _setNext(item, idx);
+  else if (act === 'add') _addRow(item);
 }
 
 // ───────────────────────── keyboard ─────────────────────────
@@ -1218,7 +1147,7 @@ function _onKey(e) {
     // those anyway), and so does the Auto / Manual radio group, which handles them on
     // its own element — a stop here, in the capture phase, would never let them reach it.
     const a = document.activeElement;
-    const own = a && (['INPUT', 'SELECT', 'TEXTAREA'].includes(a.tagName) || a.isContentEditable || a.closest?.('#ddMode'));
+    const own = a && (['INPUT', 'SELECT', 'TEXTAREA'].includes(a.tagName) || a.isContentEditable || a.closest?.('#ddMode, #ddTabs'));
     if (!own) e.stopPropagation();       // no preventDefault: the lists still scroll
     return;
   }
@@ -1360,8 +1289,14 @@ export function init() {
   $('#ddCueMix')?.addEventListener('input', (e) => { if (_cueApi()) cuebus.setCueSettings({ mix: Number(e.target.value) / 100 }); });
   for (const id of ['#ddCueVol', '#ddCueMix']) $(id)?.addEventListener('pointerup', (e) => e.target.blur());
 
-  $('#ddQueue')?.addEventListener('click', _onListClick);
-  $('#ddSuggest')?.addEventListener('click', _onListClick);
+  browser.init({
+    info: () => _info,
+    live: () => (_info ? _data(_info.active) : null),
+    loaded: _loadedRows,
+    djmix: () => _djmix,
+    engine: () => _eng,
+    act: _rowAction,
+  });
 
   // Entry points: the full player's action row and the DJ controls drawer (DJ engine only;
   // switching the engine reloads the page, so this is decided once).
@@ -1382,6 +1317,7 @@ export function init() {
     if (d.type === 'revoked' && d.reason && !['release', 'mixnow', 'advance'].includes(d.reason)) {
       _status(`Deck ${d.key || ''} went back to the player (${d.reason})`);
     }
+    if (d.type === 'outside') { _status(`Smart Queue added: ${d.name || ''}`); _listDirty = true; }
     if (d.type === 'mixend' || d.type === 'revoked' || d.type === 'swap') { _mix = (d.type === 'mixend') ? null : _mix; _listDirty = true; }
     _refreshInfo();
   });

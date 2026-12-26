@@ -1666,16 +1666,27 @@
       <section class="dd-deck" id="ddDeckB" data-deck="B" aria-label="Deck B"></section>
     </div>
 
-    <div class="dd-lists">
-      <section class="dd-list">
-        <h3 class="dd-list-head">Queue <span class="dd-list-sub" id="ddQueueSub"></span></h3>
-        <div class="dd-rows" id="ddQueue" role="list"></div>
-      </section>
-      <section class="dd-list">
-        <h3 class="dd-list-head">Smart Queue suggestions <span class="dd-list-sub" id="ddSuggestSub"></span></h3>
-        <div class="dd-rows" id="ddSuggest" role="list"></div>
-      </section>
-    </div>
+    <section class="dd-list" id="ddBrowser" aria-label="Tracks">
+      <div class="dd-tabs" id="ddTabs" role="tablist"><button type="button" role="tab" data-tab="queue" aria-selected="true">Queue</button><button type="button" role="tab" data-tab="suggest" aria-selected="false">Suggestions</button><button type="button" role="tab" data-tab="playlists" aria-selected="false">Playlists</button><button type="button" role="tab" data-tab="library" aria-selected="false">Library</button><button type="button" role="tab" data-tab="search" aria-selected="false">Search</button><button type="button" role="tab" data-tab="played" aria-selected="false">Played</button></div>
+      <div class="dd-bar" data-for="suggest" hidden>
+        <label>From <select id="ddPool"><option value="queue">Queue</option><option value="playlist">This playlist</option><option value="lists">Chosen playlists</option><option value="library">Library</option></select></label>
+        <label>Tempo <select id="ddFTempo"><option value="0">Any</option><option value="3">±3 %</option><option value="6">±6 %</option><option value="10">±10 %</option></select></label>
+        <label>Key <select id="ddFKey"><option value="any">Any</option><option value="compat">Compatible</option></select></label>
+        <label>Energy <select id="ddFEnergy"><option value="auto">Auto</option><option value="up">Up</option><option value="hold">Hold</option><option value="down">Down</option></select></label>
+        <button class="dd-btn dd-mini" type="button" id="ddFPlayed" aria-pressed="true">Hide played</button>
+        <button class="dd-btn dd-mini" type="button" id="ddFArtist" aria-pressed="false">No same artist</button>
+        <button class="dd-btn dd-mini" type="button" id="ddFOutside" aria-pressed="false">Reach outside queue</button>
+        <div class="dd-lists-pick" id="ddLists" hidden></div>
+        <p class="dd-note" id="ddOutsideNote" hidden></p>
+      </div>
+      <div class="dd-bar" data-for="playlists" hidden><select id="ddPlaylist" aria-label="Playlist"></select></div>
+      <div class="dd-bar" data-for="library" hidden><input type="search" id="ddLibFilter" placeholder="Filter library" aria-label="Filter library"></div>
+      <div class="dd-bar" data-for="search" hidden><form id="ddSearchForm"><input type="search" id="ddSearchQ" placeholder="Search tracks" aria-label="Search tracks"><button class="dd-btn dd-mini" type="submit">Search online</button></form></div>
+      <div class="dd-list-sub" id="ddListSub" aria-live="polite"></div>
+      <div class="dd-rows" id="ddQueue" role="list"></div>
+      <div class="dd-rows" id="ddSuggest" role="list" hidden></div>
+      <div class="dd-rows" id="ddOther" role="list" hidden></div>
+    </section>
   </div>
 
   <div class="dd-help" id="ddHelp" role="dialog" aria-label="Keyboard shortcuts" hidden>
