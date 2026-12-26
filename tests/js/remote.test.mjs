@@ -129,6 +129,9 @@ const calls = [];
 let cmdSeq = 100;
 let mixCached = false;    // what /api/player/mix-stream-status says about a streamed mix
 let serverQueue = null;   // what GET /api/player/queue answers
+const gates = new Map();
+function hold(part) { let open; gates.set(part, new Promise(r => { open = r; })); return () => { gates.delete(part); open(); }; }
+let lostCommands = 0;     // the next N commands get no answer at all (network error)
 let failCommands = 0;     // the next N POST /api/remote/command answer 404 "Device offline"
 let commandStatus = 404;  // …or with this status while failCommands > 0
 let queueCommands = false; // POST /api/remote/command answers 202 {queued: true} (target reconnecting)
@@ -203,6 +206,9 @@ before(async () => {
     let body = null;
     try { body = opts.body ? JSON.parse(opts.body) : null; } catch { body = opts.body; }
     calls.push({ url: String(url), method, body });
+    // A request held back until the test lets it go (matched by a piece of the url).
+    for (const [part, gate] of gates) if (String(url).includes(part)) await gate;
+    if (String(url).startsWith('/api/remote/command') && lostCommands > 0) { lostCommands--; throw new TypeError('Failed to fetch'); }
     if (String(url).startsWith('/api/remote/command') && failCommands > 0) {
       failCommands--;
       const detail = { detail: 'Device offline' };
@@ -1234,6 +1240,250 @@ test('F12: the target’s track is taken from its queue row (url for Download), 
   assert.equal(remoteTrack().url, undefined);
   store.remoteQueue = { queue: [{ name: 'A', artist: 'A-artist', url: 'u1' }] };
   assert.equal(remoteTrack().url, 'u1');
+  store.remoteQueue = { queue: [{ name: 'A', artist: 'someone else', url: 'u3' }] };
+  assert.equal(remoteTrack().url, undefined, 'same title, another artist');
   store.remoteQueue = { queue: [{ name: 'Other', artist: 'o', url: 'u2' }] };
   assert.equal(remoteTrack().url, undefined);
+});
+
+// ═════════════════════════════════════════════════════════════════════════════
+// Review of e0546aa
+// ═════════════════════════════════════════════════════════════════════════════
+const actions = () => remoteCmds().map(c => c.body.action);
+const enqueue = (items) => document.dispatchEvent(new CustomEvent('remote:enqueue', { detail: items }));
+const queueOp = (value) => cmdEvent('queue_op', value);
+/** A song chosen while the target refuses transfers: held. */
+async function holdSong(...names) {
+  await startControlling();
+  failCommands = 1;
+  store.playerQueue = tracks(...(names.length ? names : ['Chosen'])); store.playerIndex = 0;
+  sendPlay(); await settle();
+  assert.equal(R.remoteStatusText(), 'Waiting for Target…', 'fixture: held');
+  elFor('#toastMsg').textContent = '';
+}
+
+for (const [label, act] of [
+  ['pause', () => cmdEvent('pause')], ['next', () => cmdEvent('next')], ['prev', () => cmdEvent('prev')],
+  ['clear', () => queueOp({ op: 'clear' })], ['jump', () => queueOp({ op: 'jump', index: 0, name: 'x', artist: 'y' })],
+]) {
+  test(`held: a later ${label} drops the held song and says so`, async () => {
+    await holdSong();
+    act(); await settle();
+    assert.match(toast(), /^Not sending the music to Target/);
+    await tick(2100); await settle();
+    assert.equal(transfers().length, 1, 'never sent again');
+  });
+}
+
+test('held: songs added later go along with the held one', async () => {
+  await holdSong('Chosen', 'Second');
+  enqueue(tracks('Added'));
+  queueOp({ op: 'insert_next', items: tracks('Sooner') });
+  await settle();
+  await tick(2100); await settle();
+  const sent = transfers().at(-1).body.value;
+  assert.equal(transfers().length, 2);
+  assert.deepEqual(sent.queue.map(t => t.name), ['Chosen', 'Sooner', 'Second', 'Added']);
+});
+
+test('held: a pause pressed while the first attempt is still on the wire wins too', async () => {
+  await startControlling();
+  failCommands = 1;
+  const release = hold('/api/remote/command');
+  sendPlay(); await settle();
+  cmdEvent('pause'); await settle();
+  release(); await settle();
+  await tick(2100); await settle();
+  assert.equal(transfers().length, 1);
+});
+
+test('held: leaving remote mode drops it', async () => {
+  await holdSong();
+  es().emit('command', { id: 71, action: 'volume', value: 0.5, ts: nowS(), from: 'dev-tgt' });   // being controlled ends controlling
+  await settle();
+  assert.equal(store.remoteTarget, null, 'fixture: left');
+  await tick(2100); await settle();
+  assert.equal(transfers().length, 1);
+});
+
+test('held: switching to another target drops it', async () => {
+  await holdSong();
+  store.remoteTarget = 'dev-two';
+  await tick(2100); await settle();
+  store.remoteTarget = 'dev-tgt';
+  await tick(1100); await settle();
+  assert.equal(transfers().length, 1);
+});
+
+test('held: one attempt at a time, and none while the target is offline', async () => {
+  await holdSong();
+  es().emit('devices', devicesEvent(targetDev({ online: false }))); await settle();
+  await tick(2100);
+  assert.equal(transfers().length, 1, 'offline: nothing sent');
+  const release = hold('/api/remote/command');
+  es().emit('devices', devicesEvent()); await settle();
+  await tick(2500); await settle();
+  assert.equal(transfers().length, 2, 'one on the wire, not one per tick');
+  release(); await settle();
+});
+
+test('held: an attempt that gets no answer keeps the song', async () => {
+  await startControlling();
+  lostCommands = 2;                       // the first send and the first resend
+  sendPlay(); await settle();
+  await tick(3600); await settle();
+  assert.equal(transfers().length, 3);
+  assert.equal(R.remoteStatusText(), 'Controlling Target');
+});
+
+test('a token request that never answers gives up and tries again', async () => {
+  await startAsTarget();
+  const n = sources.length;
+  const release = hold('/api/remote/token');
+  const realSet = globalThis.setTimeout;
+  globalThis.setTimeout = (fn, ms, ...a) => realSet(fn, ms === 10000 ? 50 : ms, ...a);
+  try {
+    withClockAhead(31000, () => es().onerror());
+    await tick(1300);
+    release();                 // too late for the first request
+  } finally { globalThis.setTimeout = realSet; }
+  await tick(200); await settle();
+  assert.equal(sources.length, n, 'fixture: the late answer opened nothing');
+  await tick(5500); await settle();
+  assert.equal(sources.length, n + 1, 'a new attempt made the stream');
+});
+
+test('online together with a socket error connects once', async () => {
+  await startAsTarget();
+  const n = sources.length, old = es();
+  window.dispatchEvent(new Event('online'));
+  withClockAhead(31000, () => old.onerror());
+  await settle(); await tick(1400); await settle();
+  assert.equal(sources.length, n + 1);
+});
+
+/** Run `fn` with both of this device's clocks moved. */
+async function withClocks(wallMs, monoMs, fn) {
+  const wall = Date.now, mono = performance.now.bind(performance);
+  Date.now = () => wall() + wallMs;
+  performance.now = () => mono() + monoMs;
+  try { return await fn(); } finally { Date.now = wall; performance.now = mono; }
+}
+
+test('watchdog: a clock set back does not switch it off', async () => {
+  await startAsTarget();
+  const n = sources.length;
+  await withClocks(-3600000, 28000, async () => { await tick(1100); await settle(); });
+  assert.equal(sources.length, n + 1);
+});
+
+test('watchdog: the window is 27 s, pings and device lists count as heard, one replacement per window', async () => {
+  await startAsTarget();
+  const n = sources.length, first = es();
+  await withClocks(20000, 20000, async () => { await tick(1100); first.emit('ping', {}); });
+  await withClocks(40000, 40000, async () => { await tick(1100); first.emit('devices', devicesEvent()); });
+  await withClocks(60000, 60000, async () => { await tick(1100); });
+  assert.equal(sources.length, n, '20 s of silence each time');
+  await withClocks(68000, 68000, async () => { await tick(1100); await settle(); await tick(1100); await settle(); });
+  assert.equal(sources.length, n + 1);
+});
+
+test('watchdog: a page shown again checks the stream, and reconnects when there is none', async () => {
+  await startAsTarget();
+  let n = sources.length;
+  await withClocks(28000, 28000, async () => { document.dispatchEvent(new Event('visibilitychange')); await settle(); });
+  assert.equal(sources.length, ++n, 'visible after 28 s of silence');
+  es().emit('devices', devicesEvent()); await settle();
+  await withClocks(56000, 56000, async () => { window.dispatchEvent(new Event('pageshow')); await settle(); });
+  assert.equal(sources.length, ++n, 'pageshow');
+  es().onerror();                                   // no stream now, a retry is waiting
+  window.dispatchEvent(new Event('online')); await settle();
+  assert.equal(sources.length, n + 1, 'no stream: connect at once');
+});
+
+test('a mix seek is acknowledged when received; the refusal follows', async () => {
+  await startAsTarget();
+  const a = deck();
+  a._src = 'http://test.local/api/player/mix-stream?url=u&token=t&progressive=1';
+  a.buffered = { length: 0 }; a.seekable = { length: 0 };
+  const release = hold('/api/player/mix-stream-status');
+  calls.length = 0;
+  const states = () => calls.filter(c => c.url === '/api/remote/state');
+  es().emit('command', { id: 81, action: 'seek', value: 500, ts: nowS(), from: 'dev-tgt' });
+  await settle(); await tick(100);
+  assert.equal(states().at(-1)?.body.ack, 81, 'before the server answered');
+  release(); await settle(); await tick(100);
+  assert.equal(states().at(-1).body.seek_refused, 81);
+});
+
+test('an arrow press just before a tap on the bar does not win over it', async () => {
+  await startControlling(targetDev({ position_seconds: 30, playing: false }));
+  cmdEvent('seek_rel', 5); cmdEvent('seek_rel', 5); cmdEvent('seek_pct', 0.75);
+  await settle(); await tick(500); await settle();
+  const seeks = remoteCmds().filter(c => c.body.action === 'seek').map(c => c.body.value);
+  assert.equal(seeks.at(-1), 150, `sent ${seeks}`);
+});
+
+test('a volume step long after the last one starts from the reported level', async () => {
+  await startControlling(targetDev({ volume: 0.5 }));
+  cmdEvent('volume_step', 0.05); await tick(200);
+  await withClocks(10000, 10000, async () => {
+    es().emit('devices', devicesEvent(targetDev({ volume: 0.2 }))); await settle();
+    cmdEvent('volume_step', 0.05); await tick(200);
+  });
+  assert.ok(Math.abs(remoteCmds().at(-1).body.value - 0.25) < 1e-9);
+});
+
+for (const [label, engine] of [['v3', () => V3], ['classic', () => CL]]) {
+  test(`cast ${label}: a remote seek goes to the receiver`, async () => {
+    store.castDevice = 'uuid:r';
+    try {
+      engine().applyRemoteCommand('seek', 50); await settle();
+      assert.equal(calls.find(c => c.url === '/api/dlna/seek')?.body.position_seconds, 50);
+    } finally { store.castDevice = null; }
+  });
+}
+
+test('download: a streamed mix is asked for by its own address', async () => {
+  const { downloadFields } = await import('../../static/js/mixstream.js');
+  assert.deepEqual(downloadFields({ mix_url: 'https://soundcloud.com/a/b', name: 'Set' }),
+    { url: 'https://soundcloud.com/a/b', type: 'mix', method: 'yt-dlp' });
+  assert.deepEqual(downloadFields({ name: 'Song', url: 'u' }), {});
+});
+
+test('a track added while the Up Next playlist is being replaced is not appended beside it', async () => {
+  store.playlistMode = { id: 'up1', name: 'Up Next' };
+  const release = hold('/api/library/playlist/up1/replace-by-name');
+  calls.length = 0;
+  await Q.applyQueueOp({ op: 'move', from: 1, to: 2, name: 'L2', artist: 'L2-artist' });
+  for (let i = 0; i < 40 && !calls.some(c => c.url.includes('replace-by-name')); i++) await tick(25);
+  const replaces = () => calls.filter(c => c.url.includes('/up1/replace-by-name'));
+  assert.equal(replaces().length, 1, 'fixture: a replace is on the wire');
+  V3.addToQueue(tracks('Added'));
+  await settle();
+  assert.equal(calls.filter(c => c.url.includes('add-and-download-batch')).length, 0);
+  release(); await settle(); await tick(50); await settle();
+  assert.equal(replaces().length, 2);
+  assert.ok(replaces()[1].body.tracks.some(t => t.name === 'Added'), 'the follow-up carries it');
+  clearTimeout(store.playerSaveTimer);
+});
+
+test('a second like press waits for the first request of the same track', async () => {
+  const L = await import('../../static/js/likes.js');
+  const release = hold('/api/library/like');
+  const item = { name: 'Heart', artist: 'H' };
+  calls.length = 0;
+  const first = L.toggleLike(item), second = L.toggleLike(item);
+  await settle();
+  assert.equal(calls.filter(c => c.url === '/api/library/unlike').length, 0, 'the unlike waits');
+  release(); await first; await second;
+  assert.deepEqual(calls.filter(c => c.url.startsWith('/api/library/')).map(c => c.url), ['/api/library/like', '/api/library/unlike']);
+});
+
+test('held: a newer choice replaces the held song', async () => {
+  await holdSong('Old');
+  store.playerQueue = tracks('New'); store.playerIndex = 0;
+  sendPlay(); await settle();
+  await tick(2100); await settle();
+  assert.deepEqual(transfers().map(c => c.body.value.queue[0].name), ['Old', 'New']);
 });

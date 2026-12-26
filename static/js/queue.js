@@ -777,7 +777,7 @@ export function removeQueueIndex(idx, { mirror = false } = {}) {
   // Playlist mode: remove from Navidrome playlist too — unless a whole-order
   // replace of this temp playlist is in flight: its index here would name a row
   // of the old order, and the follow-up replace (marked above) drops it anyway.
-  if (mirror && store.playlistMode && removed && !_tempMirrorBusy(store.playlistMode.id)) {
+  if (mirror && store.playlistMode && removed && !tempMirrorBusy(store.playlistMode.id)) {
     import('./api.js').then(m => m.apiJson(`/api/library/playlist/${store.playlistMode.id}/remove-by-name`, {
       method: 'POST',
       body: { name: removed.name || '', artist: removed.artist || '', index: idx },
@@ -796,7 +796,7 @@ export function removeQueueIndex(idx, { mirror = false } = {}) {
 // name (seconds for a long queue), so two in flight could land in either order, and
 // one built before a ✕ would put the removed row back. While one runs, further
 // changes only mark it dirty and ONE more replace follows with the queue as it is
-// then; a ✕ meanwhile skips its own remove-by-index (see _tempMirrorBusy).
+// then; a ✕ meanwhile skips its own remove-by-index (see tempMirrorBusy).
 const _UPNEXT = 'Up Next', _RADIO = 'Radio';   // upnext.js display names
 const _mirrors = new Map();   // playlist id -> { busy, again }
 
@@ -805,7 +805,7 @@ function _activeTempId() {
   return pm && pm.id && (pm.name === _UPNEXT || pm.name === _RADIO) ? pm.id : null;
 }
 
-function _tempMirrorBusy(id) {
+export function tempMirrorBusy(id) {
   const st = id && _mirrors.get(id);
   if (!st || !st.busy) return false;
   st.again = true;
@@ -883,11 +883,12 @@ async function _clearLocalQueue() {
  *  remote control it clears the TARGET's queue and leaves this device alone —
  *  hiding the player bar would hide the remote now-playing. */
 export async function clearQueueAction() {
-  if (store.remoteTarget) { await clearRemoteQueue(); return; }
+  if (store.remoteTarget) return clearRemoteQueue();
   // Nothing to put back, but a recommendation may be playing outside the queue: it stops.
-  if (!store.playerQueue.length) { await _clearLocalQueue(); return; }
+  if (!store.playerQueue.length) { await _clearLocalQueue(); return true; }
   const undo = await _undoableClear();
   showToast('Queue cleared', false, { actionLabel: 'Undo', duration: 6000, onAction: undo });
+  return true;
 }
 
 /** Clear the controlled device's queue. It cannot be undone from here, so it is asked

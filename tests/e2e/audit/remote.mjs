@@ -1009,6 +1009,28 @@ async function scenarioReview({ vp, C, Cctx, T, fx }) {
     R.check(`F12 ${P}`, 'the track menu has no dead entries for the playing row', menu.length > 0 && !menu.includes('Play next') && !menu.includes('Play now'), J(menu));
   });
 
+  // F12b — a streamed mix is downloaded by its own address, not looked up by title.
+  await block(`STEP ${P}`, async () => {
+    const asked = [];
+    const stub = async (route) => { asked.push(JSON.parse(route.request().postData() || '{}')); return route.fulfill({ status: 200, contentType: 'application/json', body: '{"id":"e2e","status":"queued"}' }); };
+    await Cctx.route('**/api/download', stub);
+    try {
+      await openFull(C);
+      const set = await C.evaluate(() => {
+        const { store } = window.__t;
+        const row = store.remoteQueue?.queue?.[store.remoteDevices[store.remoteTarget].index];
+        if (row) row.mix_url = 'https://soundcloud.com/e2e/not-a-real-set';
+        return !!row;
+      });
+      await C.click('#fpDownload', { timeout: 4000 });
+      await sleep(1500);
+      R.check(`F12b ${P}`, 'Download of a streamed mix asks for that upload as a mix', set && asked.length === 1 && asked[0].type === 'mix' && asked[0].url === 'https://soundcloud.com/e2e/not-a-real-set', J(asked));
+      await C.evaluate(() => { const { store } = window.__t; delete store.remoteQueue.queue[store.remoteDevices[store.remoteTarget].index].mix_url; });
+    } finally {
+      await Cctx.unroute('**/api/download', stub);
+    }
+  });
+
   // F7 — swiping the art back goes to the track before, more than 3 s into the track too.
   await block(`STEP ${P}`, async () => {
     if (!TOUCH(vp)) { R.skip(`F7 ${P}`, 'art swipe back', 'no touch on this viewport'); return; }
@@ -1291,6 +1313,18 @@ try {
       // B8 — Clear on the controller clears the TARGET's queue (last viewport only).
       if (vi === VPS.length - 1) {
         const tb = await state(T);
+        // F9b — the full player's own Clear button: Cancel leaves the full player open.
+        if (vp !== 'phone') {
+          await openFull(C);
+          const before = (await state(T)).names.length;
+          await C.click('#fpClearQueue', { timeout: 4000 });
+          await C.click('.confirm-cancel', { timeout: 4000 }).catch(() => {});
+          await sleep(1500);
+          const open = await C.evaluate(() => window.__t.store.fullPlayerOpen);
+          const after = (await state(T)).names.length;
+          R.check(`F9b [${vp}]`, 'Cancel on the full player\'s Clear keeps the full player open and the queue', open && after === before, `full player open ${open}; ${before} -> ${after} rows`);
+          await closeFull(C);
+        }
         await openQueue(C, vp);
         const clicked = await C.evaluate((QLIST) => {
           const id = eval(QLIST).id;

@@ -10,6 +10,7 @@ import { apiJson } from './api.js';
 import { showToast } from './utils.js';
 
 const _likedKeys = new Set();   // keys currently liked
+const _inFlight = new Map();     // key -> its last like/unlike request
 let _likedTracks = [];          // full liked track objects (newest first), for the Liked Songs view
 let _loaded = false;
 let _loadPromise = null;
@@ -88,8 +89,12 @@ export async function toggleLike(item) {
   }
   _emitChange(item);
 
+  // One request per track at a time: an unlike overtaking a slow like was written over by it.
+  const request = (_inFlight.get(key) || Promise.resolve()).catch(() => {})
+    .then(() => apiJson(wasLiked ? '/api/library/unlike' : '/api/library/like', { method: 'POST', body }));
+  _inFlight.set(key, request);
   try {
-    await apiJson(wasLiked ? '/api/library/unlike' : '/api/library/like', { method: 'POST', body });
+    await request;
     showToast(wasLiked ? 'Removed from Liked Songs' : 'Added to Liked Songs');
     return !wasLiked;
   } catch (e) {

@@ -1381,12 +1381,13 @@ def test_while_reconnecting_only_the_newest_volume_seek_and_mute_wait():
         assert remote.send_command("alice", "pc", "volume", i / 100) is not None
     remote.send_command("alice", "pc", "seek", 30)
     remote.send_command("alice", "pc", "next", None)
+    remote.send_command("alice", "pc", "next", None)   # two skips are two skips
     remote.send_command("alice", "pc", "seek", 10)
     remote.send_command("alice", "pc", "mute", True)
     remote.send_command("alice", "pc", "mute", False)
     back = remote.register_listener("alice", "pc", "tab")
     got = [(c["action"], c["value"]) for c in commands(back)]
-    assert got == [("volume", 0.44), ("next", None), ("seek", 10), ("mute", False)]
+    assert got == [("volume", 0.44), ("next", None), ("next", None), ("seek", 10), ("mute", False)]
 
 
 def test_the_refused_seek_is_passed_on():

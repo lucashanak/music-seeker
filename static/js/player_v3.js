@@ -5,9 +5,9 @@ import { store, remoteTrack } from './store.js';
 import { $, $$, fmtTime, showToast, setArt} from './utils.js';
 import { apiJson, refreshStreamToken, streamToken, freshStreamToken, mixPlayUrl, MIX_TOKEN_MAX_AGE_MS, freshStreamTokenWithin } from './api.js';
 import { mixLog, watchMixSrc, watchMixEvents } from './mixlog.js';
-import { isMixStreamSrc, isPrematureMixEnd, mixKnownDuration, mixStatus, awaitFinished, keepMixAlive, planMixSeek, toastSeekBeyondBuilt, explainMixFailure, resumeWhenBuilt, streamTokenExpired, streamTokenExp, tokenExpired, withStreamToken, finishedMixSrc, isHlsSrc } from './mixstream.js';
+import { isMixStreamSrc, isPrematureMixEnd, mixKnownDuration, mixStatus, awaitFinished, keepMixAlive, planMixSeek, toastSeekBeyondBuilt, explainMixFailure, resumeWhenBuilt, streamTokenExpired, streamTokenExp, tokenExpired, withStreamToken, finishedMixSrc, isHlsSrc, downloadFields } from './mixstream.js';
 import { openModal } from './downloads.js';
-import { renderQueue, shuffleNext, shufflePrev, peekShuffleNext, playOrder, resetShuffleOrder, serializeShuffleOrder, restoreShuffleOrder, autoplayStart, markAutoplayStart, appendAutoplayRows, capAutoplayTail, adoptShuffleIndex, moveInPlayOrder, noteShuffleJump, undoShuffleJump, snapshotPlayingPlaylist } from './queue.js';
+import { renderQueue, shuffleNext, shufflePrev, peekShuffleNext, playOrder, resetShuffleOrder, serializeShuffleOrder, restoreShuffleOrder, autoplayStart, markAutoplayStart, appendAutoplayRows, capAutoplayTail, adoptShuffleIndex, moveInPlayOrder, noteShuffleJump, undoShuffleJump, snapshotPlayingPlaylist, tempMirrorBusy } from './queue.js';
 import { syncFullPlayer, syncSourceLabel } from './fullplayer.js';
 import { getCachedUrl, waitForCache, getStatus as getPrefetchStatus, prefetchTrack, cleanup as prefetchCleanup, pausePrefetch, abortStale, keyFor as prefetchKey, resumePrefetch, streamQuality, setUpcomingProvider } from './prefetch.js';
 import { fetchDjData, scheduleDjTransitionV3, resetDeckAfterTransitionV3, scheduleDjTransition, resetDeckAfterTransition, findCrossfadeStartBeat, findCrossfadeStartDownbeat, pickSmartNext, markPlayed, resetSmartQueuePlayed, CrossfadeBeatSyncV3, IS_WEBKIT, webkitCrossfadeDuration, resolveTransitionStyle, dropCutLead, clearPendingSeek, fadeBeatsFor } from './djmix.js';
@@ -1301,6 +1301,11 @@ function _remotePause() {
 function _remoteSeek(sec) {
   if (!(sec >= 0) || !isFinite(sec)) return;
   _arrowSeek.cancel();   // a key press still waiting would land on top of this one
+  if (_crossfading) {
+    const was = store.playerIndex;
+    _finalizeCrossfadeOnPause();
+    if (store.playerIndex !== was) return;   // the second was meant for the track taken back
+  }
   return _seekPlaying(sec);
 }
 
@@ -1736,11 +1741,12 @@ export function seekDuration() { return cast.castSeekDuration(_getDuration) || 0
 
 /** Fraction → seconds with the engine's own idea of the duration (learned lengths included). */
 export function seekToFraction(pct) {
+  _arrowSeek.cancel();   // a key press still waiting would land on top of this one
+  // Settle a fade first: a hand mix taken back changes the track, and with it the length.
+  if (_crossfading) _finalizeCrossfadeOnPause();
   const dur = _getDuration();
   if (!dur) return;
-  const to = pct * dur;
-  _arrowSeek.cancel();   // a key press still waiting would land on top of this one
-  _seekPlaying(to);
+  _seekPlaying(pct * dur);
 }
 
 // ── Play Track ──
@@ -1776,8 +1782,9 @@ export function addToQueue(items, playNow = false) {
   renderQueue();
   saveQueueDebounced();
   showToast(`Added ${items.length} track${items.length > 1 ? 's' : ''} to playlist`);
-  // Playlist mode: add tracks to Navidrome playlist (one batch call)
-  if (store.playlistMode) {
+  // Playlist mode: add tracks to Navidrome playlist (one batch call). While a temp
+  // playlist is being replaced, the follow-up replace carries these rows instead.
+  if (store.playlistMode && !tempMirrorBusy(store.playlistMode.id)) {
     apiJson(`/api/library/playlist/${store.playlistMode.id}/add-and-download-batch`, {
       method: 'POST',
       // Queue mirror only — never download missing tracks just for queueing.
@@ -3636,6 +3643,7 @@ export function init() {
         url: item.url || '', title: `${item.artist || ''} - ${item.name || ''}`,
         method: store.appSettings.default_method || 'yt-dlp', format: store.appSettings.default_format || 'flac',
         type: item.type || 'track',
+        ...downloadFields(item),
       }});
       showToast('Download started');
     } catch (e) { showToast('Download failed: ' + e.message); }

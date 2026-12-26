@@ -4,9 +4,9 @@ import { store, remoteTrack } from './store.js';
 import { $, $$, fmtTime, showToast, setArt} from './utils.js';
 import { apiJson, mixPlayUrl, freshStreamToken, freshStreamTokenWithin, MIX_TOKEN_MAX_AGE_MS } from './api.js';
 import { mixLog, watchMixSrc, watchMixEvents } from './mixlog.js';
-import { isMixStreamSrc, isPrematureMixEnd, mixKnownDuration, mixStatus, awaitFinished, keepMixAlive, planMixSeek, toastSeekBeyondBuilt, explainMixFailure, resumeWhenBuilt, streamTokenExpired, streamTokenExp, tokenExpired, withStreamToken, finishedMixSrc, isHlsSrc } from './mixstream.js';
+import { isMixStreamSrc, isPrematureMixEnd, mixKnownDuration, mixStatus, awaitFinished, keepMixAlive, planMixSeek, toastSeekBeyondBuilt, explainMixFailure, resumeWhenBuilt, streamTokenExpired, streamTokenExp, tokenExpired, withStreamToken, finishedMixSrc, isHlsSrc, downloadFields } from './mixstream.js';
 import { openModal } from './downloads.js';
-import { renderQueue, shuffleNext, shufflePrev, peekShuffleNext, adoptShuffleIndex, resetShuffleOrder, serializeShuffleOrder, restoreShuffleOrder, autoplayStart, markAutoplayStart, appendAutoplayRows, capAutoplayTail, snapshotPlayingPlaylist } from './queue.js';
+import { renderQueue, shuffleNext, shufflePrev, peekShuffleNext, adoptShuffleIndex, resetShuffleOrder, serializeShuffleOrder, restoreShuffleOrder, autoplayStart, markAutoplayStart, appendAutoplayRows, capAutoplayTail, snapshotPlayingPlaylist, tempMirrorBusy } from './queue.js';
 import { syncFullPlayer, syncMuteUI, syncSourceLabel } from './fullplayer.js';
 import { getCachedUrl, waitForCache, prefetchUpcoming, cleanup as prefetchCleanup, pausePrefetch, resumePrefetch, streamQuality } from './prefetch.js';
 import * as cast from './cast.js';
@@ -428,8 +428,9 @@ export function addToQueue(items, playNow = false) {
   renderQueue();
   saveQueueDebounced();
   showToast(`Added ${items.length} track${items.length > 1 ? 's' : ''} to playlist`);
-  // Playlist mode: add tracks to Navidrome playlist (one batch call)
-  if (store.playlistMode) {
+  // Playlist mode: add tracks to Navidrome playlist (one batch call). While a temp
+  // playlist is being replaced, the follow-up replace carries these rows instead.
+  if (store.playlistMode && !tempMirrorBusy(store.playlistMode.id)) {
     apiJson(`/api/library/playlist/${store.playlistMode.id}/add-and-download-batch`, {
       method: 'POST',
       // Queue mirror only — never download missing tracks just for queueing.
@@ -1516,6 +1517,7 @@ export function init() {
         url: item.url || '', title: `${item.artist || ''} - ${item.name || ''}`,
         method: store.appSettings.default_method || 'yt-dlp', format: store.appSettings.default_format || 'flac',
         type: item.type || 'track',
+        ...downloadFields(item),
       }});
       showToast('Download started');
     } catch (e) { showToast('Download failed: ' + e.message); }

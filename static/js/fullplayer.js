@@ -1,5 +1,6 @@
 // fullplayer.js — Full player UI, open/close, sync, volume, desktop split
 
+import { downloadFields } from './mixstream.js';
 import { store, remoteTrack } from './store.js';
 import { $, fmtTime, showToast, historyBack, setArt, rememberFocus, returnFocus, keyActivate } from './utils.js';
 import { apiJson } from './api.js';
@@ -589,26 +590,9 @@ export function init() {
   // Desktop inline queue clear button
   $('#fpClearQueue').addEventListener('click', async () => {
     // queue.js owns what "clear" means in both modes (local: pause, clear, hide the
-    // bar, save; remote: queue_op clear to the target, nothing local touched).
-    if (typeof queueMod.clearQueueAction === 'function') {
-      await queueMod.clearQueueAction();
-      closeFullPlayer();
-      return;
-    }
-    if (store.remoteTarget) {
-      // The target clears its own queue (and its Up Next); nothing local changes —
-      // no pause, no hidePlayerBar (the bar shows the target's track).
-      const q = await import('./queue.js');
-      if (await q.clearRemoteQueue()) closeFullPlayer();
-      return;
-    }
-    audio().pause();
-    const u = await import('./upnext.js');
-    await u.clearActiveQueue();
-    hidePlayerBar();
-    renderQueue();
-    closeFullPlayer();
-    saveQueueDebounced();
+    // bar, save; remote: asked first, then queue_op clear to the target). False = the
+    // user said no: the full player stays.
+    if ((await queueMod.clearQueueAction()) !== false) closeFullPlayer();
   });
 
   // Full player controls
@@ -718,6 +702,7 @@ export function init() {
         url: item.url || '', title: `${item.artist || ''} - ${item.name || ''}`,
         method: store.appSettings.default_method || 'yt-dlp', format: store.appSettings.default_format || 'flac',
         type: item.type || 'track',
+        ...downloadFields(item),
       }});
       showToast('Download started');
     } catch (e) { showToast('Download failed: ' + e.message); }

@@ -185,3 +185,5 @@ enqueue, queue_op, energy_dir`.
 - Čekající `volume` / `seek` / `mute` se ve frontě serveru přepisují: platí jen poslední.
 - `transfer`, který vrátí 404 při výpadku cíle, ovladač podrží (jen poslední) a pošle, až je cíl zpět.
 - Ovladač otevře nové spojení, když starým 27 s nic nepřišlo (a hned po `online`).
+- Podržený `transfer`: pozdější pause / toggle / next / prev a queue_op jump / clear / play_now ho zruší (ovladač to řekne); enqueue a insert_next se přidají do jeho fronty. Drží se i po požadavku bez odpovědi.
+- `seek` cíl potvrzuje (ack) hned po přijetí; odmítnutí hlásí `seek_refused` zvlášť.
