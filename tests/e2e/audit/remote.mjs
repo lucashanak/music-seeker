@@ -721,7 +721,7 @@ async function scenarioUI({ vp, C, Cctx, T, first, last, fx }) {
       await sleep(800);
       await press(C, vp, u.like);
       const b = await poll(async () => ({ ok: !(await likes()).some(l => !before.has(likeId(l))) }), 6000);
-      R.check(`B7 ${P}`, 'like again takes it back', a.ok && b.ok);
+      R.check(`B7 ${P}`, 'like again takes it back', a.ok && b.ok, J({ first: a.added, stillLiked: (await likes()).filter(l => !before.has(likeId(l))).map(l => l.name) }));
   });
 
   // B19 — DJ panel under remote: banner, no "saved ✓", no Preload, no engine selector.
@@ -960,6 +960,203 @@ async function scenarioOnce({ vp, C, T, Tctx, fx, tgtUpnextId, ctlUpnextId, tgtV
   return T1;
 }
 
+// ── Review 2026-12-26: findings 1, 2, 4-8 and 12 (3 is the unit suite's, 9 is in the
+// Clear step, 10 and 11 are unit-tested). Preconditions are set on the pages and faults
+// are injected on the wire (a closed stream, one 404); every action is the real UI's.
+async function scenarioReview({ vp, C, Cctx, T, fx }) {
+  const u = ui(vp);
+  const P = `[${vp}]`;
+  const cmdsSince = (at, action) => C.__cmds.filter(c => c.at >= at && c.action === action);
+  const barPoint = async (frac) => {
+    await openFull(C);
+    return C.evaluate((f) => { const r = document.querySelector('#fpProgressBar').getBoundingClientRect(); return { x: r.x + r.width * f, y: r.y + r.height / 2 }; }, frac);
+  };
+  const dragBar = async (from, to) => {
+    const a = await barPoint(from), b = await barPoint(to);
+    const pts = Array.from({ length: 12 }, (_, i) => ({ x: a.x + (b.x - a.x) * i / 11, y: a.y }));
+    if (TOUCH(vp)) await cdpTouch(Cctx, C, pts);
+    else { await C.mouse.move(a.x, a.y); await C.mouse.down(); for (const p of pts) { await C.mouse.move(p.x, p.y); await sleep(20); } await C.mouse.up(); }
+  };
+  const restart = async (tracks) => {
+    await T.evaluate(async (tr) => { await window.__t.upnext.playTracks(tr, 0); }, tracks);
+    await poll(() => audible(T), 30000, 1000);
+    await sleep(3500);
+  };
+  const long = fx.map(t => ({ ...t }));   // with duration_ms: the controller knows the length
+  await restart(long);
+
+  // F8 + F12 — the full player's bar drags under remote: one seek, on release.
+  await block(`STEP ${P}`, async () => {
+    const before = await state(T);
+    const dur = before.dur || long[0].duration_ms / 1000;
+    const at = Date.now();
+    await dragBar(0.15, 0.6);
+    const a = await poll(async () => { const s = await state(T); return { ok: Math.abs(s.t - dur * 0.6) < 12, s }; }, 8000);
+    await sleep(600);
+    R.check(`F8 ${P}`, 'dragging the full-player bar seeks the target to where it was let go', a.ok, `target ${before.t}s -> ${a.s.t}s of ${dur}s (wanted ${(dur * 0.6).toFixed(0)})`);
+    R.check(`F8 ${P}`, '... with exactly one seek', cmdsSince(at, 'seek').length === 1, `${cmdsSince(at, 'seek').length} seek commands`);
+    await checkSilent(`F8 ${P}`, 'drag', C);
+    const shown = await C.evaluate(() => ['#fpAddToPlaylist', '#fpDownload', '#fpKebab'].map(sel => {
+      const el = document.querySelector(sel); return { sel, shown: !!el && getComputedStyle(el).display !== 'none' };
+    }));
+    R.check(`F12 ${P}`, 'add to playlist, download and the track menu are offered under remote', shown.every(x => x.shown), J(shown));
+    const menu = await C.evaluate(() => {
+      document.querySelector('#fpKebab')?.click();
+      const labels = [...document.querySelectorAll('.ctx-menu .ctx-menu-label')].map(e => e.textContent);
+      document.body.click();
+      return labels;
+    });
+    R.check(`F12 ${P}`, 'the track menu has no dead entries for the playing row', menu.length > 0 && !menu.includes('Play next') && !menu.includes('Play now'), J(menu));
+  });
+
+  // F12b — a streamed mix is downloaded by its own address, not looked up by title.
+  await block(`STEP ${P}`, async () => {
+    const asked = [];
+    const stub = async (route) => { asked.push(JSON.parse(route.request().postData() || '{}')); return route.fulfill({ status: 200, contentType: 'application/json', body: '{"id":"e2e","status":"queued"}' }); };
+    await Cctx.route('**/api/download', stub);
+    try {
+      await openFull(C);
+      const set = await C.evaluate(() => {
+        const { store } = window.__t;
+        const row = store.remoteQueue?.queue?.[store.remoteDevices[store.remoteTarget].index];
+        if (row) row.mix_url = 'https://soundcloud.com/e2e/not-a-real-set';
+        return !!row;
+      });
+      await C.click('#fpDownload', { timeout: 4000 });
+      await sleep(1500);
+      R.check(`F12b ${P}`, 'Download of a streamed mix asks for that upload as a mix', set && asked.length === 1 && asked[0].type === 'mix' && asked[0].url === 'https://soundcloud.com/e2e/not-a-real-set', J(asked));
+      await C.evaluate(() => { const { store } = window.__t; delete store.remoteQueue.queue[store.remoteDevices[store.remoteTarget].index].mix_url; });
+    } finally {
+      await Cctx.unroute('**/api/download', stub);
+    }
+  });
+
+  // F7 — swiping the art back goes to the track before, more than 3 s into the track too.
+  await block(`STEP ${P}`, async () => {
+    if (!TOUCH(vp)) { R.skip(`F7 ${P}`, 'art swipe back', 'no touch on this viewport'); return; }
+    await T.evaluate(() => window.__t.eng.nextTrack());
+    await poll(async () => ({ ok: (await state(T)).idx === 1 }), 10000);
+    await poll(() => audible(T), 20000);
+    await sleep(6000);
+    await openFull(C);
+    const box = await artBox(C);
+    const before = await state(T);
+    await cdpTouch(Cctx, C, [0, 1, 2, 3, 4].map(i => ({ x: box.x - 60 + i * 35, y: box.y })));
+    const a = await poll(async () => { const s = await state(T); return { ok: s.idx === before.idx - 1, s }; }, 8000);
+    R.check(`F7 ${P}`, 'swipe right on the art goes back a track on the target', before.t > 3 && a.ok, `idx ${before.idx} -> ${a.s.idx}, was ${before.t}s in`);
+  });
+
+  // F1 — two seeks while the target reloads a progressive stream: the second wins.
+  await block(`STEP ${P}`, async () => {
+    await restart(long);
+    const dur = (await state(T)).dur || long[0].duration_ms / 1000;
+    const slow = async (route) => {
+      if (!route.request().url().includes('progressive=1')) await sleep(2500);
+      await route.continue().catch(() => {});
+    };
+    await T.context().route('**/api/player/stream?**', slow);
+    try {
+      // Precondition: the deck holds its track as a stream that is still being built.
+      await T.evaluate(async () => {
+        const a = window.__t.eng.getAudio();
+        const item = window.__t.store.playerQueue[window.__t.store.playerIndex];
+        const q = new URLSearchParams({ name: item.name, artist: item.artist, token: window.__t.store.streamToken, quality: 'mp3', progressive: '1' });
+        a.src = new URL(`/api/player/stream?${q}`, location.href).href;
+        await a.play().catch(() => {});
+      });
+      await poll(async () => ({ ok: (await state(T)).playing }), 15000);
+      await sleep(3500);
+      let at = Date.now();
+      await dragBar(0.2, 0.3);
+      await poll(async () => ({ ok: cmdsSince(at, 'seek').length === 1 }), 3000, 100);
+      await sleep(400);
+      at = Date.now();
+      await dragBar(0.5, 0.7);
+      const a = await poll(async () => { const s = await state(T); return { ok: s.playing && Math.abs(s.t - dur * 0.7) < 14, s }; }, 20000);
+      await sleep(3000);
+      const s = await state(T);
+      R.check(`F1 ${P}`, 'a second seek during the reload is where the target ends up', a.ok && s.t > dur * 0.6, `target ${s.t}s of ${dur}s (first 30 %, second 70 %)`);
+    } finally {
+      await T.context().unroute('**/api/player/stream?**', slow);
+    }
+  });
+
+  // F2 — a seek before the target's first Play after a reload is where Play starts.
+  await block(`STEP ${P}`, async () => {
+    await restart(long);
+    await T.evaluate(() => { window.__t.eng.getAudio().currentTime = 40; });
+    await sleep(2500);
+    await T.evaluate(async () => { window.__t.eng.pauseLocal(); await window.__t.eng.flushQueue(); });
+    await sleep(1500);
+    await T.reload({ waitUntil: 'load' });
+    await T.waitForFunction(() => getComputedStyle(document.querySelector('#loginScreen')).display === 'none', null, { timeout: 25000 });
+    await sleep(2000);
+    await gesture(T);
+    await bind(T);
+    await ready(20000);
+    await sleep(4000);
+    const dur = long[0].duration_ms / 1000;
+    await dragBar(0.3, 0.65);
+    await sleep(1500);
+    await press(C, vp, '#fpPlayPause');   // the drag left the full player open
+    const a = await poll(async () => { const s = await state(T); return { ok: s.playing && s.t >= dur * 0.6 && s.t < dur * 0.8, s }; }, 20000);
+    R.check(`F2 ${P}`, 'seek before the first Play, then Play: the target starts there', a.ok, `target ${a.s.t}s of ${dur}s (sought 65 %), playing ${a.s.playing}`);
+  });
+
+  // F5 — a song chosen while the target is reconnecting is sent once it is back.
+  await block(`STEP ${P}`, async () => {
+    const before = await state(T);
+    const pick = fx.find(t => t.name !== before.cur);
+    let refused = 0;
+    const once = async (route) => {
+      if (!refused && /"action":"transfer"/.test(route.request().postData() || '')) {
+        refused++;
+        return route.fulfill({ status: 404, contentType: 'application/json', body: '{"detail":"Device offline"}' });
+      }
+      return route.continue();
+    };
+    await Cctx.route('**/api/remote/command', once);
+    try {
+      await C.evaluate((tr) => window.__t.upnext.playTracks([tr], 0), pick);
+      const a = await poll(async () => { const s = await state(T); return { ok: s.cur === pick.name && s.playing, s }; }, 20000);
+      R.check(`F5 ${P}`, 'the chosen song reaches the target after a refused first attempt', refused === 1 && a.ok, `refused ${refused}, target cur ${a.s.cur} (wanted ${pick.name})`);
+    } finally {
+      await Cctx.unroute('**/api/remote/command', once);
+    }
+  });
+
+  // F6 — volume keys: presses spread over several target reports lose no step.
+  await block(`STEP ${P}`, async () => {
+    if (vp === 'phone') { R.skip(`F6 ${P}`, 'arrow keys', 'no keyboard on a phone'); return; }
+    await closeFull(C);
+    await C.evaluate(() => { const el = document.querySelector('#playerVolume'); el.value = 30; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); el.blur(); });
+    await poll(async () => ({ ok: Math.abs((await state(T)).vol - 0.3) < 0.01 }), 6000);
+    await sleep(3500);
+    for (let i = 0; i < 10; i++) { await C.keyboard.down('ArrowUp'); await sleep(150); }   // held: auto-repeat
+    await C.keyboard.up('ArrowUp');
+    const a = await poll(async () => { const s = await state(T); return { ok: Math.abs(s.vol - 0.8) < 0.01, s }; }, 6000);
+    R.check(`F6 ${P}`, 'a held Arrow Up (ten repeats) is ten steps', a.ok, `target volume ${a.s.vol} (0.3 + 10 x 0.05)`);
+  });
+
+  // F4 — a slider drag while the target's stream is down ends on the last value.
+  await block(`STEP ${P}`, async () => {
+    if (vp === 'phone') { R.skip(`F4 ${P}`, 'volume drag while reconnecting', 'no volume slider on a phone'); return; }
+    await closeFull(C);
+    await T.evaluate(() => window.__t.store.remoteEventSource.close());
+    await sleep(500);
+    await C.evaluate(async () => {
+      const el = document.querySelector('#playerVolume');
+      for (let v = 10; v <= 54; v++) { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); await new Promise(r => setTimeout(r, 160)); }
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await T.evaluate(() => window.dispatchEvent(new Event('online')));
+    const a = await poll(async () => { const s = await state(T); return { ok: Math.abs(s.vol - 0.54) < 0.005, s }; }, 12000);
+    R.check(`F4 ${P}`, 'after the reconnect the target has the last volume of the drag', a.ok, `target volume ${a.s.vol} (drag ended at 0.54)`);
+  });
+  await T.evaluate((v) => { const el = document.querySelector('#playerVolume'); el.value = Math.round(v * 100); el.dispatchEvent(new Event('input', { bubbles: true })); }, 0.8);
+  await closeFull(C);
+}
+
 // Local regression (no remote control): the queue is a COPY of the list it started
 // from. Adding to the queue must not grow the list, and an album's Play all + Add all
 // must not stall the page. Streams are stubbed (404): nothing here needs sound, and no
@@ -1110,10 +1307,24 @@ try {
 
       await scenarioUI({ vp, C, Cctx, T, first: vi === 0, last: vi === VPS.length - 1, fx });
       if (vi === 0) T = await scenarioOnce({ vp, C, T, Tctx, fx, tgtUpnextId, ctlUpnextId, tgtVol: TGT_VOL });
+      CUR.T = T;
+      await scenarioReview({ vp, C, Cctx, T, fx });
 
       // B8 — Clear on the controller clears the TARGET's queue (last viewport only).
       if (vi === VPS.length - 1) {
         const tb = await state(T);
+        // F9b — the full player's own Clear button: Cancel leaves the full player open.
+        if (vp !== 'phone') {
+          await openFull(C);
+          const before = (await state(T)).names.length;
+          await C.click('#fpClearQueue', { timeout: 4000 });
+          await C.click('.confirm-cancel', { timeout: 4000 }).catch(() => {});
+          await sleep(1500);
+          const open = await C.evaluate(() => window.__t.store.fullPlayerOpen);
+          const after = (await state(T)).names.length;
+          R.check(`F9b [${vp}]`, 'Cancel on the full player\'s Clear keeps the full player open and the queue', open && after === before, `full player open ${open}; ${before} -> ${after} rows`);
+          await closeFull(C);
+        }
         await openQueue(C, vp);
         const clicked = await C.evaluate((QLIST) => {
           const id = eval(QLIST).id;
@@ -1122,6 +1333,15 @@ try {
           if (!b) return null;
           b.click(); return sel;
         }, QLIST);
+        // F9 — asked first; Cancel keeps the target's queue.
+        const dialog = async (cls) => { try { await C.click(cls, { timeout: 4000 }); return true; } catch { return false; } };
+        const asked = await dialog('.confirm-cancel');
+        await sleep(2500);
+        const kept = (await state(T)).names.length;
+        R.check(`F9 [${vp}]`, 'Clear under remote asks first, and Cancel keeps the target\'s queue', asked && kept === tb.names.length, `dialog ${asked}; ${tb.names.length} -> ${kept} rows`);
+        if (!await C.evaluate((QLIST) => !!eval(QLIST).el, QLIST)) await openQueue(C, vp).catch(() => {});
+        await C.evaluate((sel) => document.querySelector(sel)?.click(), clicked);
+        await dialog('.confirm-ok');
         const a = await poll(async () => { const s = await state(T); return { ok: s.names.length === 0, s }; }, 8000);
         R.check(`B8 [${vp}]`, 'Clear on the controller clears the TARGET\'s queue', !!clicked && a.ok, `${clicked}; target ${tb.names.length} -> ${a.s.names.length} rows`);
         await checkSilent(`B8 [${vp}]`, 'Clear', C);

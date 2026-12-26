@@ -463,6 +463,9 @@ def test_an_out_of_range_index_is_clamped():
     ("energy_dir", "up", 202, "up"),
     ("energy_dir", "sideways", 400, None),
     ("toggle", "ignored", 202, None),
+    ("prev", {"skip_restart": True, "x": 1}, 202, {"skip_restart": True}),
+    ("prev", {"skip_restart": "yes"}, 202, None),
+    ("next", {"skip_restart": True}, 202, None),
     ("explode", None, 400, None),
     ("enqueue", [{"name": "a"}] * 250, 202, 200),
     ("enqueue", ["a"], 400, None),
@@ -1200,11 +1203,11 @@ def test_a_device_gone_longer_than_the_grace_gets_404(monkeypatch, tmp_path):
 def test_the_waiting_list_is_capped():
     _drop(remote.register_listener("alice", "pc", "t"))
     for i in range(remote.PENDING_MAX):
-        assert _cmd("alice", "pc", "seek", i).status_code == 202
-    r = _cmd("alice", "pc", "seek", 999)
+        assert _cmd("alice", "pc", "repeat", "one").status_code == 202
+    r = _cmd("alice", "pc", "next")
     assert r.status_code == 503
     new = remote.register_listener("alice", "pc", "t")
-    assert [c["value"] for c in commands(new)] == [float(i) for i in range(remote.PENDING_MAX)]
+    assert [c["action"] for c in commands(new)] == ["repeat"] * remote.PENDING_MAX
 
 
 def test_waiting_commands_stay_with_their_user():
@@ -1369,3 +1372,24 @@ def test_a_moved_command_survives_the_5_s_check_on_the_stream():
 
     events, _ = asyncio.run(scenario())
     assert [d["action"] for e, d in events if e == "command"] == ["pause"]
+
+
+def test_while_reconnecting_only_the_newest_volume_seek_and_mute_wait():
+    c = remote.register_listener("alice", "pc", "tab")
+    remote.unregister_listener(c)
+    for i in range(45):
+        assert remote.send_command("alice", "pc", "volume", i / 100) is not None
+    remote.send_command("alice", "pc", "seek", 30)
+    remote.send_command("alice", "pc", "next", None)
+    remote.send_command("alice", "pc", "next", None)   # two skips are two skips
+    remote.send_command("alice", "pc", "seek", 10)
+    remote.send_command("alice", "pc", "mute", True)
+    remote.send_command("alice", "pc", "mute", False)
+    back = remote.register_listener("alice", "pc", "tab")
+    got = [(c["action"], c["value"]) for c in commands(back)]
+    assert got == [("volume", 0.44), ("next", None), ("next", None), ("seek", 10), ("mute", False)]
+
+
+def test_the_refused_seek_is_passed_on():
+    assert remote.sanitize_state({"seek_refused": "1a:7"})["seek_refused"] == remote.sanitize_state({"ack": "1a:7"})["ack"]
+    assert remote.sanitize_state({"seek_refused": {"x": 1}})["seek_refused"] == 0

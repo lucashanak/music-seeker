@@ -188,7 +188,17 @@ function _scheduleReconnect(fast = false) {
 
 /** A token for /api/remote/events, minted fresh for every (re)connect: the server
  *  closes the stream when it expires (1 h) and the reconnect then needs a new one. */
-async function _mintRemoteToken() {
+// A token request that never answers would leave the device without a stream and without
+// a timer to try again.
+const MINT_TIMEOUT_MS = 10000;
+
+function _mintRemoteToken() {
+  let timer = null;
+  const late = new Promise(resolve => { timer = setTimeout(() => resolve(null), MINT_TIMEOUT_MS); });
+  return Promise.race([_requestRemoteToken(), late]).finally(() => clearTimeout(timer));
+}
+
+async function _requestRemoteToken() {
   try {
     const d = await apiJson(`/api/remote/token?device_id=${encodeURIComponent(store.deviceId || '')}`);
     if (d && typeof d.token === 'string' && d.token) {
@@ -243,6 +253,34 @@ function _reconnectNow() {
 
 let _connGen = 0;
 
+// The server pings every 10 s. A connection that stays silent this long is dead without
+// having said so (NAT timeout, sleep, a proxy): the browser raises no error, this device
+// still looks online and every command for it vanishes. A second connection is opened
+// beside it (the same make-before-break as the token rotation), so a stream that was
+// only late keeps delivering until the new one is live.
+const SILENT_MS = 27000;
+// Both clocks: the wall clock may be set back, the monotonic one stands still while some
+// devices sleep. Whichever says longer wins.
+let _heardAt = 0;
+let _heardWall = 0;
+function _heard() { _heardAt = performance.now(); _heardWall = Date.now(); }
+
+function _checkStream(silentMs = SILENT_MS) {
+  const es = store.remoteEventSource;
+  if (_stopped || !es || Math.max(performance.now() - _heardAt, Date.now() - _heardWall) < silentMs) return;
+  _heard();   // the next attempt after another whole window, not every tick
+  if (_retiring !== es) _closeRetiring();
+  _retiring = es;
+  connectSSE();
+}
+
+/** The page woke or the network came back: timers were frozen or the socket is gone. */
+function _onWake(silentMs) {
+  if (_stopped || !_wired) return;
+  if (!store.remoteEventSource) { _connFails = 0; _reconnectNow(); return; }
+  _checkStream(silentMs);
+}
+
 async function connectSSE() {
   if (_stopped) return;
   const gen = ++_connGen;   // a later connect (new tab id, reconnect) supersedes this one
@@ -256,12 +294,17 @@ async function connectSSE() {
     _connFails++; _scheduleReconnect(); return;
   }
   const token = minted.token;
+  clearTimeout(store.remoteReconnectTimer);   // the old stream may have errored meanwhile
   try {
     const url = `/api/remote/events?token=${encodeURIComponent(token)}`
       + `&device_id=${encodeURIComponent(store.deviceId)}`
       + `&tab_id=${encodeURIComponent(store.tabId)}`;
     const es = new EventSource(url);
+    // A reconnect that raced this one left a live stream nobody would ever close.
+    const prev = store.remoteEventSource;
+    if (prev && prev !== _retiring) { try { prev.close(); } catch {} }
     store.remoteEventSource = es;
+    _heard();
     _armRotation(minted.expiresIn);
     _offsetFresh = true;
     _lowRun = [];
@@ -269,6 +312,7 @@ async function connectSSE() {
 
     es.addEventListener('devices', e => {
       if (store.remoteEventSource !== es) return;
+      _heard();
       try {
         const d = JSON.parse(e.data);
         if (!delivered && _retiring) _closeRetiring();   // the new connection is live
@@ -282,6 +326,7 @@ async function connectSSE() {
 
     es.addEventListener('command', e => {
       if (store.remoteEventSource !== es && _retiring !== es) return;
+      if (store.remoteEventSource === es) _heard();
       let c = null;
       try { c = JSON.parse(e.data); } catch { return; }
       _onCommand(c);
@@ -297,6 +342,7 @@ async function connectSSE() {
 
     es.addEventListener('ping', e => {
       if (store.remoteEventSource !== es) return;
+      _heard();
       try { _noteServerTime(JSON.parse(e.data || '{}').server_time); } catch {}
       _reportIfDue();
     });
@@ -329,6 +375,9 @@ async function connectSSE() {
 
 // ── Inbound commands (this tab is the target) ──
 let _lastAck = 0;     // number (old server) or "<epoch>:<id>"
+let _seekRefused = 0; // ack of the last seek this device could not do (reported)
+let _received = 0;    // inbound commands in arrival order, and the newest one acknowledged
+let _ackedOrder = 0;
 const _seenIds = [];  // epoch+id+ts of commands already applied (a replay must not apply twice)
 
 /** The ack as reported: "<epoch>:<id>" when the server stamps an epoch (ids restart
@@ -359,15 +408,18 @@ function _onCommand(c) {
   // (its engine turns a load into `remote:play`) — and two devices controlling each
   // other would ping-pong forever. Being controlled ends controlling.
   if (store.remoteTarget) exitRemoteMode();
-  _applyInbound(c.action, c.value)
+  const order = ++_received;
+  _applyInbound(c.action, c.value, typeof c.id === 'number' ? _ackOf(c) : 0)
     .catch(() => {})
     .finally(() => {
-      if (typeof c.id === 'number') _lastAck = _ackOf(c);
+      // A command that takes longer (a seek in a streamed mix asks the server first)
+      // must not move the ack back behind a newer one.
+      if (typeof c.id === 'number' && order > _ackedOrder) { _ackedOrder = order; _lastAck = _ackOf(c); }
       reportState();
     });
 }
 
-async function _applyInbound(action, value) {
+async function _applyInbound(action, value, ack) {
   switch (action) {
     case 'mute': {
       const fp = await _fp();
@@ -406,7 +458,15 @@ async function _applyInbound(action, value) {
     default: {
       // play, pause, toggle, next, prev, seek, volume, enqueue, transfer
       const m = await getPlayerModule();
-      await m.applyRemoteCommand?.(action, value);
+      const done = m.applyRemoteCommand?.(action, value);
+      if (action !== 'seek') return done;
+      // A seek in a streamed mix asks the server first: the command is acknowledged now
+      // (the controller would call a slow target dead), a refusal follows on its own.
+      Promise.resolve(done).then(ok => {
+        if (ok !== false || !ack) return;
+        _seekRefused = ack;
+        reportState();
+      }).catch(() => {});
     }
   }
 }
@@ -508,6 +568,7 @@ async function reportState() {
     radio: !!store.radioMode,
     cue_listen: canListen(),
     ack: _lastAck || 0,
+    seek_refused: _seekRefused || 0,
   };
   apiJson('/api/remote/state', { method: 'POST', body }).catch(() => {});
 }
@@ -541,6 +602,7 @@ function _reportIfDue() {
 // keeps it at most one report per 3 s.
 function _tick() {
   if (_stopped) return;
+  _checkStream();
   _reportIfDue();
   _maybeRestoreTarget();
   // Re-render the devices popover only when a row's greyness changed — a rebuild
@@ -550,6 +612,7 @@ function _tick() {
   if (store.remoteTarget) {
     _checkTarget();
     _checkPending(_targetDev());
+    _flushHeldTransfer();
     if (store.remoteTarget) { showControllingBanner(); renderRemoteNowPlaying(); }
   }
 }
@@ -621,7 +684,7 @@ function _checkPending(dev) {
  *  or a command to it is still waiting in the server's queue. */
 function _targetReconnecting() {
   const dev = _targetDev();
-  return !dev || !dev.online || !!_offlineSince
+  return !dev || !dev.online || !!_offlineSince || !!_held?.waiting
     || !!(_pending && _pending.target === store.remoteTarget && _pending.sent.queued);
 }
 
@@ -644,9 +707,11 @@ async function _postCommand(target, action, value) {
 
 async function sendCommand(action, value, target = store.remoteTarget) {
   if (!target) return null;
+  const carrier = _overtakeHeld(action, value, target);
   const seq = (_sendSeq[target] = (_sendSeq[target] || 0) + 1);
   const accepted = (sent) => {
     _acceptedSeq[target] = Math.max(_acceptedSeq[target] || 0, seq);
+    if (action === 'seek') _noteSentSeek(sent);
     _notePending(target, sent);
     return sent;
   };
@@ -656,13 +721,33 @@ async function sendCommand(action, value, target = store.remoteTarget) {
     if (err && err.status === 404 && RETRY_404_ACTIONS.has(action)) {
       await new Promise(r => setTimeout(r, RETRY_404_MS));
       if ((_acceptedSeq[target] || 0) > seq) return null;   // a newer command landed first
+      if (carrier && carrier.delivered) return null;        // the held song took these rows along
       if (_looksReachable(target)) {
         try { return accepted(await _postCommand(target, action, value)); } catch (err2) { err = err2; }
       }
     }
-    _commandFailed(err);
+    _commandFailed(err, target);
     return null;
   }
+}
+
+// Seeks this controller sent, by ack: a target that had to refuse one reports which.
+const _sentSeeks = [];
+
+function _noteSentSeek(sent) {
+  if (!sent || !(sent.id > 0)) return;
+  _sentSeeks.push(`${sent.epoch ?? ''}:${sent.id}`);
+  if (_sentSeeks.length > 20) _sentSeeks.shift();
+}
+
+function _checkSeekRefused(dev) {
+  const r = dev && _parseAck(dev.seek_refused);
+  if (!r) return;
+  const i = _sentSeeks.indexOf(`${r.epoch ?? ''}:${r.id}`);
+  if (i < 0) return;
+  _sentSeeks.splice(i, 1);
+  _relSeek.refused();
+  showToast(`${_devName(store.remoteTarget)} can't seek that far yet — still building the mix`, true);
 }
 
 function _parseAck(ack) {
@@ -689,9 +774,126 @@ function _ackCovers(ack, sent) {
   return a.id >= sent.id;
 }
 
-function _commandFailed(err) {
-  if (err && err.status === 409) showToast('That device is controlling another device', true);
-  else showToast('Device offline', true);
+// One gesture (a volume drag, a held key) sends dozens of commands: the same failure is
+// said once and stays quiet while it keeps failing.
+const FAIL_QUIET_MS = 4000;
+let _failText = '';
+let _failAt = 0;
+
+function _commandFailed(err, target = store.remoteTarget) {
+  const text = err && err.status === 409 ? 'That device is controlling another device'
+    : err && err.status === 503 ? `${_devName(target)} is still reconnecting`
+      : 'Device offline';
+  const repeat = text === _failText && Date.now() - _failAt < FAIL_QUIET_MS;
+  _failText = text; _failAt = Date.now();
+  if (!repeat) showToast(text, true);
+}
+
+// ── A chosen song, held while the target reconnects ──
+// The server refuses a transfer to a target without a stream (it would rewrite the queue
+// file of a tab that may never apply it), so the controller keeps the LATEST one and
+// sends it when the target is back.
+const HELD_TRANSFER_MS = OFFLINE_GRACE_MS + 2000;   // a target gone for good is reported by the offline exit
+// { target, value, seq, sending, waiting (refused once, to be sent again), until, nextTry,
+//   dropped (the user did something else), delivered }
+let _held = null;
+
+function _transferAccepted(target, seq, sent) {
+  if ((_acceptedSeq[target] || 0) > seq) return;   // a newer command is the one to watch
+  _acceptedSeq[target] = seq;
+  _notePending(target, sent);
+}
+
+function _sayNotSent(target) {
+  showToast(`Not sending the music to ${_devName(target)}`, true);
+}
+
+function _sendTransfer(target, value) {
+  const seq = (_sendSeq[target] = (_sendSeq[target] || 0) + 1);
+  _held = { target, value, seq, sending: false, waiting: false, until: 0, nextTry: 0 };
+  return _postHeld(_held);
+}
+
+async function _postHeld(h) {
+  h.sending = true;
+  let sent;
+  try {
+    sent = await _postCommand(h.target, 'transfer', h.value);
+  } catch (err) {
+    h.sending = false;
+    if (h.dropped) { _sayNotSent(h.target); return; }
+    if (_held !== h) return;   // a newer choice, or remote control was left
+    // No status = the request never got an answer: keep it. A lost answer to a command
+    // that did arrive sends the same song twice, which only restarts it.
+    if (!err?.status || (err.status === 404 && (h.waiting || _looksReachable(h.target)))) {
+      if (!h.waiting) {
+        h.waiting = true;
+        h.until = Date.now() + HELD_TRANSFER_MS;
+        h.nextTry = Date.now() + 1000;
+        showControllingBanner();
+      }
+      return;
+    }
+    _held = null;
+    _commandFailed(err, h.target);
+    showControllingBanner();
+    return;
+  }
+  h.sending = false;
+  h.delivered = true;
+  if (_held !== h && !h.dropped) return;
+  _transferAccepted(h.target, h.seq, sent);
+  if (_held === h) { _held = null; showControllingBanner(); }
+}
+
+/** Songs added while the chosen list is still to be sent go along with it. */
+function _addToHeld(h, items, next) {
+  if (!Array.isArray(items) || !items.length) return;
+  const queue = h.value.queue.slice();
+  const at = next ? Math.min(queue.length, h.value.current_index + 1) : queue.length;
+  queue.splice(at, 0, ...items);
+  let order = h.value.shuffle_order;
+  if (Array.isArray(order)) {
+    order = order.map(i => (i >= at ? i + items.length : i));
+    const place = next ? order.indexOf(h.value.current_index) + 1 : order.length;
+    order.splice(place, 0, ...items.map((_, k) => at + k));
+  }
+  h.value = { ...h.value, queue, shuffle_order: order };
+}
+
+/** The user did something after choosing a song that is still held. Pausing, skipping,
+ *  jumping or clearing means it must not start later; added songs join it. Returns the
+ *  held entry that took rows along. */
+function _overtakeHeld(action, value, target) {
+  const h = _held;
+  if (!h || h.target !== target) return null;
+  const op = action === 'queue_op' ? value?.op : null;
+  if (action === 'enqueue') { _addToHeld(h, value, false); return h; }
+  if (op === 'insert_next') { _addToHeld(h, value.items, true); return h; }
+  if (['pause', 'toggle', 'next', 'prev'].includes(action) || ['jump', 'clear', 'play_now'].includes(op)) {
+    _held = null;
+    h.dropped = true;
+    if (!h.sending) _sayNotSent(h.target);   // one on the wire says so only if it fails
+    showControllingBanner();
+  }
+  return null;
+}
+
+function _flushHeldTransfer() {
+  const h = _held;
+  if (!h || !h.waiting) return;
+  if (store.remoteTarget !== h.target) { _held = null; return; }
+  if (h.sending) return;
+  if (Date.now() >= h.until) {
+    _held = null;
+    showToast(`Couldn't send the music to ${_devName(h.target)}`, true);
+    showControllingBanner();
+    return;
+  }
+  const dev = store.remoteDevices[h.target];
+  if (!dev || !dev.online || Date.now() < h.nextTry) return;
+  h.nextTry = Date.now() + 1000;
+  _postHeld(h);
 }
 
 function _localPosition(m) {
@@ -755,6 +957,7 @@ async function transferTo(targetId) {
   const from = store.remoteTarget;   // controlling X: X's music moves to the new device
   const fromDev = from ? _targetDev() : null;
   const fromWasPlaying = !!(fromDev && _effectivePlaying(fromDev));
+  if (from && _held) { _held.dropped = !!_held.sending; _held = null; }
   let pausedFrom = false;
   try {
     if (!from) {
@@ -848,9 +1051,12 @@ function _playIntent(action) {
   });
 }
 
-function _skipIntent(action) {
+function _skipIntent(action, value) {
   const dev = _targetDev();
-  if (!_skipReleased(dev)) return;   // B12: one press per move of the target
+  if (!_skipReleased(dev)) {   // B12: one press per move of the target — said, not silent
+    showToast(`Still waiting for ${_devName(store.remoteTarget)} to skip`);
+    return;
+  }
   const l = { index: dev ? dev.index : undefined, key: _trackKey(dev), sent: null, until: Date.now() + SKIP_LOCK_MS };
   _skipLock = l;
   _paintSkipLock();
@@ -861,7 +1067,7 @@ function _skipIntent(action) {
     _skipLock = null; _paintSkipLock();
   };
   setTimeout(expire, SKIP_LOCK_MS + 50);
-  sendCommand(action).then(sent => {
+  sendCommand(action, value).then(sent => {
     if (_skipLock !== l) return;
     if (sent === null) { _skipLock = null; _paintSkipLock(); return; }
     l.sent = sent;
@@ -892,6 +1098,7 @@ function _seekPctIntent(pct) {
   const dur = _remoteDuration(dev);
   if (!(dur > 0)) { showToast("Can't seek: track length unknown", true); return; }
   const sec = Math.max(0, Math.min(1, Number(pct) || 0)) * dur;
+  _relSeek.cancel();
   dev.position_seconds = sec;          // optimistic, replaced by the next report
   if (_offset !== null) dev.updated_at = _nowServer();
   renderRemoteNowPlaying();
@@ -929,6 +1136,7 @@ let _volTimer = null;
 let _volLastSent = 0;
 let _volDragging = false;
 let _volHoldUntil = 0;
+let _volWanted = null;   // the last level asked for; reports may still carry an older one
 
 function _volumeIntent(v) {
   const dev = _targetDev();
@@ -936,6 +1144,7 @@ function _volumeIntent(v) {
   v = Math.max(0, Math.min(1, Number(v) || 0));
   dev.volume = v;                      // optimistic
   _volHoldUntil = Date.now() + VOLUME_HOLD_MS;
+  _volWanted = v;
   _volPending = v;
   const wait = VOLUME_THROTTLE_MS - (Date.now() - _volLastSent);
   if (wait <= 0) _flushVolume();
@@ -967,7 +1176,7 @@ function _handleCmd(action, value) {
     case 'toggle': case 'play': case 'pause':
       _playIntent(action); break;
     case 'next': case 'prev':
-      _skipIntent(action); break;
+      _skipIntent(action, value); break;
     case 'seek_pct':
       _seekPctIntent(value); break;
     case 'seek_rel':
@@ -985,7 +1194,8 @@ function _handleCmd(action, value) {
       let d = Number(value);
       if (!d) break;
       if (Math.abs(d) >= 1) d = Math.sign(d) * 0.05;
-      const base = typeof dev.volume === 'number' ? dev.volume : store.playerVolume;
+      const base = _volWanted !== null && Date.now() < _volHoldUntil ? _volWanted
+        : typeof dev.volume === 'number' ? dev.volume : store.playerVolume;
       _volumeIntent(base + d);
       renderRemoteNowPlaying();
       break;
@@ -1192,6 +1402,7 @@ function enterRemoteMode(targetId, { transferred = false } = {}) {
   _offlineSince = 0;
   _optimistic = null; _skipLock = null; _paintSkipLock();
   _pending = null;
+  _held = null; _volWanted = null; _sentSeeks.length = 0; _failText = '';
   _lastPaintedKey = null;
   try { sessionStorage.setItem('ms_remote_target', targetId); } catch {}
   document.body.classList.add('remote-active');
@@ -1226,6 +1437,7 @@ function exitRemoteMode() {
   clearTimeout(_rqLater); _rqLater = null;
   _offlineSince = 0;
   _pending = null;
+  _held = null; _volWanted = null; _sentSeeks.length = 0; _failText = '';
   _optimistic = null; _skipLock = null; _paintSkipLock();
   clearTimeout(_volTimer); _volTimer = null; _volPending = null;
   try { sessionStorage.removeItem('ms_remote_target'); } catch {}
@@ -1285,8 +1497,9 @@ function _checkTarget() {
   if (!_offlineSince) { _offlineSince = Date.now(); showControllingBanner(); return; }
   if (Date.now() - _offlineSince >= OFFLINE_GRACE_MS) {
     const name = _devName(id);
+    const unsent = !!_held?.waiting;
     exitRemoteMode();
-    showToast(`${name} went offline`, true);
+    showToast(unsent ? `${name} went offline — the music was not sent` : `${name} went offline`, true);
   }
 }
 
@@ -1294,6 +1507,7 @@ function _bannerState() {
   const dev = _targetDev();
   const name = _devName(store.remoteTarget);
   const p = _pending;
+  if (_held?.waiting && _held.target === store.remoteTarget) return { text: `Waiting for ${name}…`, warn: true };
   if (p && p.target === store.remoteTarget && (p.sent.queued || Date.now() - p.since >= WAITING_SHOW_MS)) {
     return { text: `Waiting for ${name}…`, warn: true };
   }
@@ -1407,6 +1621,11 @@ function renderRemoteNowPlaying() {
   const fpIcon = $('#fpPlayPauseIcon'); if (fpIcon) fpIcon.innerHTML = iconHtml;
 
   _paintVolume(dev);
+  // Greyed out by the engine for THIS device's track ("Already in library").
+  for (const sel of ['#playerDownloadBtn', '#fpDownload']) {
+    const el = $(sel);
+    if (el && el.disabled) { el.disabled = false; el.style.opacity = ''; el.title = 'Download'; }
+  }
   // Like, mute, shuffle, repeat and the "Next" row belong to the full player.
   try { _mods.fp?.paintRemoteState?.({ ...dev, playing }); } catch {}
   _paintMediaSession(dev, playing);
@@ -1424,6 +1643,7 @@ function renderRemoteNowPlaying() {
 function _onDevices() {
   if (_skipLock && _skipReleased(_targetDev())) { _skipLock = null; _paintSkipLock(); }
   _checkPending(_targetDev());
+  _checkSeekRefused(_targetDev());
   renderDevicesPanel();
   _maybeRestoreTarget();
   if (store.remoteTarget) {
@@ -1432,6 +1652,7 @@ function _onDevices() {
     showControllingBanner();
     renderRemoteNowPlaying();
     _maybeFetchRemoteQueue(false);
+    _flushHeldTransfer();   // after _checkTarget: a target given up on gets one message
   }
 }
 
@@ -1538,7 +1759,9 @@ function installInterceptors() {
     const rect = bar.getBoundingClientRect();
     return rect.width > 0 ? Math.max(0, Math.min(1, (x - rect.left) / rect.width)) : 0;
   };
-  for (const sel of ['#playerProgressBar', '#fpProgressBar']) {
+  // The full player's bar is not here: fullplayer.js drags it (seekdrag.js), one
+  // `seek_pct` per gesture, under remote control too.
+  for (const sel of ['#playerProgressBar']) {
     const bar = $(sel);
     if (!bar) continue;
     bar.addEventListener('click', e => {
@@ -1610,12 +1833,7 @@ function installPlaybackBridge() {
     // Built synchronously, before any await: the list must be the one the user just
     // chose, not one a search top-up has meanwhile grown (queue.js is loaded by now).
     const value = _transferPayload(0);
-    try {
-      await apiJson('/api/remote/command', {
-        method: 'POST',
-        body: { target_device_id: target, action: 'transfer', value },
-      });
-    } catch (err) { _commandFailed(err); }
+    _sendTransfer(target, value);
   });
   document.addEventListener('remote:enqueue', e => {
     if (!store.remoteTarget) return;
@@ -1652,6 +1870,9 @@ function wireUI() {
   installInterceptors();
   installPlaybackBridge();
   bindOutsideClick();
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') _onWake(); });
+  window.addEventListener('pageshow', () => _onWake());
+  window.addEventListener('online', () => _onWake(0));
 }
 
 // ── Lifecycle ──

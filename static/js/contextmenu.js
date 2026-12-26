@@ -261,7 +261,7 @@ export function buildActionsFor(item, type, context = {}) {
     // (queue.js draws it under store.remoteTarget); its edits go there.
     // On the row that is playing both are dead entries. While a recommendation plays
     // outside the queue the current row is not playing: Play now goes back to it.
-    const current = !context.remote && context.queueIndex === store.playerIndex;
+    const current = context.remote ? !!context.current : context.queueIndex === store.playerIndex;
     const eng = playerModuleNow();
     if (!current || (eng && eng.playingRec())) actions.push({
       label: 'Play now', icon: '&#9654;',

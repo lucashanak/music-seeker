@@ -727,6 +727,20 @@ test('pausing during a manual mix before half the fader takes it back: the old t
   assert.equal(info.loan, key, 'the new deck is back on the desk');
 });
 
+for (const [label, seek] of [['a seek bar tap', () => P.seekToFraction(0.5)], ['a remote seek', () => P.applyRemoteCommand('seek', 90)]]) {
+  test(`${label} during a mix below half the fader never puts the old track at the new one's second`, async () => {
+    const { oldKey } = await beginMix(2);
+    el(oldKey).currentTime = 150;
+    P.deskMixLevel(0.2);
+    await seek();
+    await flush();
+    if (el(oldKey).readyState === 0) { ready(el(oldKey), 200); await flush(); }
+    assert.equal(P.deskInfo().active, oldKey, 'settled: taken back');
+    // The bar is a fraction of what plays now (200 s); seconds meant for the other track are dropped.
+    assert.equal(el(oldKey).currentTime, label === 'a seek bar tap' ? 100 : 150);
+  });
+}
+
 test('the OUTGOING deck ending mid-mix commits the mix (a take-back would be silence)', async () => {
   const { oldKey, key } = await beginMix(2);
   const o = el(oldKey);

@@ -193,6 +193,8 @@ def _queue_op(v) -> dict:
 
 
 def _command_value(action: str, v):
+    if action == "prev" and isinstance(v, dict) and v.get("skip_restart") is True:
+        return {"skip_restart": True}   # the track before, not "restart this one"
     if action in _NO_VALUE or action == "transfer":
         return None
     if action == "seek":

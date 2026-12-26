@@ -1,6 +1,7 @@
 // fullplayer.js — Full player UI, open/close, sync, volume, desktop split
 
-import { store } from './store.js';
+import { downloadFields } from './mixstream.js';
+import { store, remoteTrack } from './store.js';
 import { $, fmtTime, showToast, historyBack, setArt, rememberFocus, returnFocus, keyActivate } from './utils.js';
 import { apiJson } from './api.js';
 import { castToggle } from './cast.js';
@@ -502,8 +503,7 @@ async function _openArtistPage(name) {
 // user, so liking the reported item is liking it for the target's user too.
 function _currentItem() {
   if (store.remoteTarget) {
-    const dev = _remoteDev();
-    const tr = dev && dev.track;
+    const tr = remoteTrack();
     return tr && (tr.name || tr.id) ? tr : null;
   }
   return (store.playerIndex >= 0 && store.playerIndex < store.playerQueue.length)
@@ -590,26 +590,9 @@ export function init() {
   // Desktop inline queue clear button
   $('#fpClearQueue').addEventListener('click', async () => {
     // queue.js owns what "clear" means in both modes (local: pause, clear, hide the
-    // bar, save; remote: queue_op clear to the target, nothing local touched).
-    if (typeof queueMod.clearQueueAction === 'function') {
-      await queueMod.clearQueueAction();
-      closeFullPlayer();
-      return;
-    }
-    if (store.remoteTarget) {
-      // The target clears its own queue (and its Up Next); nothing local changes —
-      // no pause, no hidePlayerBar (the bar shows the target's track).
-      _remoteCmd('queue_op', { op: 'clear' });
-      closeFullPlayer();
-      return;
-    }
-    audio().pause();
-    const u = await import('./upnext.js');
-    await u.clearActiveQueue();
-    hidePlayerBar();
-    renderQueue();
-    closeFullPlayer();
-    saveQueueDebounced();
+    // bar, save; remote: asked first, then queue_op clear to the target). False = the
+    // user said no: the full player stays.
+    if ((await queueMod.clearQueueAction()) !== false) closeFullPlayer();
   });
 
   // Full player controls
@@ -642,12 +625,16 @@ export function init() {
   // cast status, a track change) cannot pull it from under the finger.
   const fpBar = $('#fpProgressBar');
   const fpProgress = fpBar.parentElement;
-  const _dragLength = () => (_engineDuration && _engineDuration()) || 0;
+  // Under remote control the bar spans the TARGET's track and the release is one `seek_pct`.
+  const _remoteLength = () => {
+    const dev = _remoteDev();
+    return (dev && (dev.duration || (dev.track && dev.track.duration_ms / 1000))) || 0;
+  };
+  const _dragLength = () => (store.remoteTarget ? _remoteLength() : (_engineDuration && _engineDuration()) || 0);
   attachSeekDrag(fpBar, {
-    // Under remote control remote.js answers the bar's click and touchstart itself.
-    blocked: () => !!store.remoteTarget,
+    blocked: () => false,
     duration: _dragLength,
-    key: () => [store.playerIndex, $('#playerTitle').textContent, store.castDevice ? store.castDevice.id : ''].join('\u0001'),
+    key: () => [store.remoteTarget || '', store.playerIndex, $('#playerTitle').textContent, store.castDevice ? store.castDevice.id : ''].join('\u0001'),
     preview: (frac, dur) => {
       fpProgress.classList.toggle('dragging', frac !== null);
       if (frac === null) return;
@@ -655,23 +642,18 @@ export function init() {
       $('#fpTimeDrag').textContent = fmtTime(frac * dur);
     },
     seek: (frac, dur) => {
+      if (store.remoteTarget) { _remoteCmd('seek_pct', frac); return; }   // remote.js paints it
       paintPosition(frac * dur, dur, fmtTime);
       // While casting, the element holds another track (or nothing): the receiver seeks.
       if (store.castDevice) apiJson('/api/dlna/seek', { method: 'POST', body: { position_seconds: frac * dur } }).catch(() => {});
       else if (_engineSeek) _engineSeek(frac);
     },
   });
-  // Under remote control a seek must reach the target and never this device's own
-  // paused deck. remote.js has capture-phase interceptors for click AND touchstart
-  // that preventDefault(); these handlers send `seek_pct` only when no interceptor
-  // did (remote.js converts it with the TARGET's duration and refuses an unknown one).
-  const _remoteSeekPct = (e, x) => {
-    if (!store.remoteTarget || e.defaultPrevented) return;
-    e.preventDefault();
-    _remoteCmd('seek_pct', barFraction(fpBar.getBoundingClientRect(), x));
-  };
-  fpBar.addEventListener('click', (e) => _remoteSeekPct(e, e.clientX ?? 0));
-  fpBar.addEventListener('touchstart', (e) => _remoteSeekPct(e, e.touches?.[0]?.clientX ?? 0), { passive: false });
+  // With no length known the drag does not start; under remote control the press still
+  // goes out, so remote.js can say why nothing happens.
+  fpBar.addEventListener('pointerdown', (e) => {
+    if (store.remoteTarget && !(_dragLength() > 0)) _remoteCmd('seek_pct', barFraction(fpBar.getBoundingClientRect(), e.clientX));
+  });
 
   // Both bars are sliders for the keyboard and screen readers. The arrow keys already
   // seek wherever the focus is (seekkeys.js); this only says where the playhead stands.
@@ -720,6 +702,7 @@ export function init() {
         url: item.url || '', title: `${item.artist || ''} - ${item.name || ''}`,
         method: store.appSettings.default_method || 'yt-dlp', format: store.appSettings.default_format || 'flac',
         type: item.type || 'track',
+        ...downloadFields(item),
       }});
       showToast('Download started');
     } catch (e) { showToast('Download failed: ' + e.message); }
@@ -777,8 +760,10 @@ export function init() {
         // Under remote control the row is the target's current queue row.
         if (store.remoteTarget) {
           const dev = _remoteDev();
-          const qi = dev && Number.isInteger(dev.index) ? dev.index : -1;
-          return { item, type: 'queue-track', context: { queueIndex: qi, remote: true } };
+          const row = dev && store.remoteQueue && store.remoteQueue.queue[dev.index];
+          // A track playing outside the target's queue has no row to edit.
+          if (!row || row.name !== item.name || row.artist !== item.artist) return { item, type: 'track', context: {} };
+          return { item, type: 'queue-track', context: { queueIndex: dev.index, remote: true, current: true } };
         }
         return { item, type: 'queue-track', context: { queueIndex: store.playerIndex } };
       });
@@ -873,7 +858,8 @@ export function init() {
           art.style.transform = `translateX(${enterFrom}px)`;
           art.style.opacity = '0';
           if (store.remoteTarget) {
-            _remoteCmd(goNext ? 'next' : 'prev');
+            // Back means the track before there too, not "restart this one".
+            _remoteCmd(goNext ? 'next' : 'prev', goNext ? undefined : { skip_restart: true });
           } else if (goNext) {
             nextTrack();
           } else {

@@ -2,7 +2,7 @@
 
 import { mirrorIndex } from './deskpool.js';
 import { store } from './store.js';
-import { $, $$, esc, historyBack, showToast, showInputModal, rememberFocus, returnFocus } from './utils.js';
+import { $, $$, esc, historyBack, showToast, showInputModal, showConfirmModal, rememberFocus, returnFocus } from './utils.js';
 import { getCachedBpm, isBpmUnavailable, energyBadgeFor, displayBpm } from './bpm.js';
 import { attachContextMenu, wasLongPress, makeKebabButton } from './contextmenu.js';
 import { makeHeartButton } from './likes.js';
@@ -824,7 +824,7 @@ export function removeQueueIndex(idx, { mirror = false } = {}) {
   // A row the DJ desk took from elsewhere is not in a named playlist (only Up Next /
   // Radio mirror it): removing by its name could take the playlist's own copy.
   const named = !_activeTempId();
-  if (mirror && store.playlistMode && removed && !(named && removed.desk) && !_tempMirrorBusy(store.playlistMode.id)) {
+  if (mirror && store.playlistMode && removed && !(named && removed.desk) && !tempMirrorBusy(store.playlistMode.id)) {
     import('./api.js').then(m => m.apiJson(`/api/library/playlist/${store.playlistMode.id}/remove-by-name`, {
       method: 'POST',
       body: { name: removed.name || '', artist: removed.artist || '', index: named ? mirrorIndex([...store.playerQueue.slice(0, idx), removed], idx) : idx },
@@ -843,7 +843,7 @@ export function removeQueueIndex(idx, { mirror = false } = {}) {
 // name (seconds for a long queue), so two in flight could land in either order, and
 // one built before a ✕ would put the removed row back. While one runs, further
 // changes only mark it dirty and ONE more replace follows with the queue as it is
-// then; a ✕ meanwhile skips its own remove-by-index (see _tempMirrorBusy).
+// then; a ✕ meanwhile skips its own remove-by-index (see tempMirrorBusy).
 const _UPNEXT = 'Up Next', _RADIO = 'Radio';   // upnext.js display names
 const _mirrors = new Map();   // playlist id -> { busy, again }
 
@@ -852,7 +852,7 @@ function _activeTempId() {
   return pm && pm.id && (pm.name === _UPNEXT || pm.name === _RADIO) ? pm.id : null;
 }
 
-function _tempMirrorBusy(id) {
+export function tempMirrorBusy(id) {
   const st = id && _mirrors.get(id);
   if (!st || !st.busy) return false;
   st.again = true;
@@ -933,11 +933,22 @@ async function _clearLocalQueue() {
  *  remote control it clears the TARGET's queue and leaves this device alone —
  *  hiding the player bar would hide the remote now-playing. */
 export async function clearQueueAction() {
-  if (store.remoteTarget) { sendQueueOp({ op: 'clear' }); return; }
+  if (store.remoteTarget) return clearRemoteQueue();
   // Nothing to put back, but a recommendation may be playing outside the queue: it stops.
-  if (!store.playerQueue.length) { await _clearLocalQueue(); return; }
+  if (!store.playerQueue.length) { await _clearLocalQueue(); return true; }
   const undo = await _undoableClear();
   showToast('Queue cleared', false, { actionLabel: 'Undo', duration: 6000, onAction: undo });
+  return true;
+}
+
+/** Clear the controlled device's queue. It cannot be undone from here, so it is asked
+ *  first. Resolves to whether the command went out. */
+export async function clearRemoteQueue() {
+  const target = store.remoteTarget;
+  const ok = await showConfirmModal(`Clear the queue on ${remoteDeviceName()}?`, 'This cannot be undone.', { okLabel: 'Clear' });
+  if (!ok || store.remoteTarget !== target) return false;
+  sendQueueOp({ op: 'clear' });
+  return true;
 }
 
 // Clear, and return what puts everything back. The queue ARRAY itself is kept, not a

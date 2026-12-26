@@ -1,5 +1,6 @@
 // downloads.js — Download modal (openModal/closeModal), downloads panel (openPanel/closePanel), refreshJobs, job management
 
+import { downloadFields } from './mixstream.js';
 import { store } from './store.js';
 import { $, $$, esc, showToast, historyBack, setArt, showConfirmModal, rememberFocus, returnFocus, trapFocus } from './utils.js';
 import { apiJson } from './api.js';
@@ -455,6 +456,7 @@ export function init() {
       if (store.modalItem.type === 'show' && store.currentShowEpisodes.length) {
         dlBody.playlist_tracks = store.currentShowEpisodes;
       }
+      Object.assign(dlBody, downloadFields(store.modalItem));
       await apiJson('/api/download', { method: 'POST', body: dlBody });
       closeModal();
       openPanel();

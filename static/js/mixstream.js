@@ -59,6 +59,10 @@ export function withStreamToken(src, token) {
 
 // A streamed mix is "live" while it is built: a growing body (progressive=1) or, on WebKit, a growing
 // HLS playlist (hls=1). Same rules for both: the finished file is what a position beyond the built part waits for.
+/** What a download of this queue row must ask for: a streamed mix is addressed by its own
+ *  URL, a title search would fetch something else. */
+export const downloadFields = (item) => (item && item.mix_url
+  ? { url: item.mix_url, type: 'mix', method: 'yt-dlp' } : {});
 export const isHlsSrc = (src) => /[?&]hls=1(&|$)/.test(String(src || ''));
 const isProgressive = (src) => String(src || '').includes('progressive=1') || isHlsSrc(src);
 

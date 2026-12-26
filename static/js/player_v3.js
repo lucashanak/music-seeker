@@ -1,13 +1,13 @@
 // player_v3.js — DJ Player with 3-band EQ transitions
 // Drop-in replacement for player.js — same exports, same API.
 
-import { store } from './store.js';
+import { store, remoteTrack } from './store.js';
 import { $, $$, fmtTime, showToast, setArt} from './utils.js';
 import { apiJson, refreshStreamToken, streamToken, freshStreamToken, mixPlayUrl, MIX_TOKEN_MAX_AGE_MS, freshStreamTokenWithin } from './api.js';
 import { mixLog, watchMixSrc, watchMixEvents } from './mixlog.js';
-import { isMixStreamSrc, isPrematureMixEnd, mixKnownDuration, mixStatus, awaitFinished, keepMixAlive, planMixSeek, toastSeekBeyondBuilt, explainMixFailure, resumeWhenBuilt, streamTokenExpired, streamTokenExp, tokenExpired, withStreamToken, finishedMixSrc, isHlsSrc } from './mixstream.js';
+import { isMixStreamSrc, isPrematureMixEnd, mixKnownDuration, mixStatus, awaitFinished, keepMixAlive, planMixSeek, toastSeekBeyondBuilt, explainMixFailure, resumeWhenBuilt, streamTokenExpired, streamTokenExp, tokenExpired, withStreamToken, finishedMixSrc, isHlsSrc, downloadFields } from './mixstream.js';
 import { openModal } from './downloads.js';
-import { renderQueue, shuffleNext, shufflePrev, peekShuffleNext, playOrder, resetShuffleOrder, serializeShuffleOrder, restoreShuffleOrder, autoplayStart, markAutoplayStart, appendAutoplayRows, capAutoplayTail, adoptShuffleIndex, moveInPlayOrder, noteShuffleJump, undoShuffleJump, snapshotPlayingPlaylist, mirrorQueueToTemp } from './queue.js';
+import { renderQueue, shuffleNext, shufflePrev, peekShuffleNext, playOrder, resetShuffleOrder, serializeShuffleOrder, restoreShuffleOrder, autoplayStart, markAutoplayStart, appendAutoplayRows, capAutoplayTail, adoptShuffleIndex, moveInPlayOrder, noteShuffleJump, undoShuffleJump, snapshotPlayingPlaylist, mirrorQueueToTemp, tempMirrorBusy } from './queue.js';
 import { syncFullPlayer, syncSourceLabel } from './fullplayer.js';
 import { getCachedUrl, waitForCache, getStatus as getPrefetchStatus, prefetchTrack, cleanup as prefetchCleanup, pausePrefetch, abortStale, keyFor as prefetchKey, resumePrefetch, streamQuality, setUpcomingProvider } from './prefetch.js';
 import { fetchDjData, scheduleDjTransitionV3, resetDeckAfterTransitionV3, scheduleDjTransition, resetDeckAfterTransition, findCrossfadeStartBeat, findCrossfadeStartDownbeat, pickSmartNext, markPlayed, resetSmartQueuePlayed, rankSmartCandidates, CrossfadeBeatSyncV3, IS_WEBKIT, webkitCrossfadeDuration, resolveTransitionStyle, dropCutLead, clearPendingSeek, fadeBeatsFor } from './djmix.js';
@@ -1417,14 +1417,32 @@ function _remotePause() {
   _pauseLocalPlayback();
 }
 
-// Seek from a remote, in seconds. A fade in progress is finished first: moving only
-// the incoming deck lost the beat alignment. seekLocal handles a progressive stream,
-// where setting currentTime is silently dropped (B6).
+// Seek from a remote, in seconds, the same way as the arrow keys and the bar (_seekPlaying).
+// Resolves to false when a streamed mix refused it, so the controller can say why.
 function _remoteSeek(sec) {
   if (!(sec >= 0) || !isFinite(sec)) return;
-  if (store.castDevice) { apiJson('/api/dlna/seek', { method: 'POST', body: { position_seconds: sec } }).catch(() => {}); return; }
+  _arrowSeek.cancel();   // a key press still waiting would land on top of this one
+  if (_crossfading) {
+    const was = store.playerIndex;
+    _finalizeCrossfadeOnPause();
+    if (store.playerIndex !== was) return;   // the second was meant for the track taken back
+  }
+  return _seekPlaying(sec);
+}
+
+/** THE seek of what is playing (arrow keys, seek bars, a remote). A cast goes to the
+ *  receiver. A track restored but not played yet: the position Play will start from. A
+ *  fade in progress is finished first: moving only the incoming deck lost the beat
+ *  alignment. A reload for an earlier seek still loading takes the new target (a
+ *  currentTime set now would be overwritten by that reload's own seek). Else seekLocal,
+ *  which handles a stream that cannot be sought by currentTime (B6). */
+function _seekPlaying(to) {
+  if (store.castDevice) { apiJson('/api/dlna/seek', { method: 'POST', body: { position_seconds: to } }).catch(() => {}); return; }
+  if (_restoreLive()) { _restorePos = to; return; }
   if (_crossfading) _finalizeCrossfadeOnPause();
-  seekLocal(sec);
+  const d = _activeDeckEl();
+  if (d.readyState === 0 && d._mixTarget && d._mixTarget.src === d.src) { d._mixTarget.pos = to; return; }
+  return seekLocal(to);
 }
 
 function _remoteVolume(value) {
@@ -1479,18 +1497,21 @@ export function applyRemoteCommand(action, value) {
   // loadAndPlay would relay it as a transfer and two devices would ping-pong. remote.js
   // leaves remote mode BEFORE it hands a command over; this is the backstop.
   if (store.remoteTarget) return;
+  let result;
   switch (action) {
     case 'play':   _remotePlay(); break;
     case 'pause':  _remotePause(); break;
     case 'toggle': if (_localPlaying()) _remotePause(); else _remotePlay(); break;
     case 'next':   nextTrack(); break;
-    case 'prev':   prevTrack(); break;
-    case 'seek':   _remoteSeek(Number(value)); break;
+    // `skip_restart`: the controller swiped the art back, which means the track before.
+    case 'prev':   prevTrack({ skipRestart: !!(value && value.skip_restart) }); break;
+    case 'seek':   result = _remoteSeek(Number(value)); break;
     case 'volume': _remoteVolume(value); break;
     case 'enqueue': addToQueue(Array.isArray(value) ? value : [value], false); break;
     case 'transfer': _applyTransfer(value); break;
   }
   _remoteReport();
+  return result;
 }
 
 // ── Remote: what this device reports, and how a controller gets its own view back ──
@@ -1717,7 +1738,7 @@ export function seekLocal(to) {
   // plays on (reloading would wait for the whole build and end in an error and a skip).
   if (isMixStreamSrc(d.src) && !_crossfading) {
     const src0 = d.src;
-    planMixSeek(d, to).then((plan) => {
+    return planMixSeek(d, to).then((plan) => {
       if (d !== _activeDeckEl()) return;
       if (d.src !== src0) {
         // An earlier seek's reload of THIS mix is loading: it lands here instead (two arrow
@@ -1732,9 +1753,9 @@ export function seekLocal(to) {
         // The bars show the target already, and a paused deck sends no timeupdate to correct them.
         _arrowSeek.refused();
         paintPosition(_arrowSeek.display() ?? _mixPos(d), _getDuration(), fmtTime);
+        return false;
       }
     });
-    return;
   }
   // Decided by the URL alone, never by `d.duration`: the element can know the length of a
   // body that has no Range (Navidrome's MP3 transcode opens with an Info header carrying the
@@ -1830,16 +1851,7 @@ const _arrowSeek = createSeekNudger({
     const d = _activeDeckEl(), src = String(d.src || '');
     return !isMixStreamSrc(src) && !src.includes('progressive=1') && !(d.readyState === 0 && d._mixTarget);
   },
-  seek: (t) => {
-    if (store.castDevice) { apiJson('/api/dlna/seek', { method: 'POST', body: { position_seconds: t } }).catch(() => {}); return; }
-    if (_restoreLive()) { _restorePos = t; return; }
-    if (_crossfading) _finalizeCrossfadeOnPause();
-    const d = _activeDeckEl();
-    // A reload for an earlier press is still loading: move its target, do not start another
-    // (a currentTime set now would be overwritten by that reload's own seek).
-    if (d.readyState === 0 && d._mixTarget && d._mixTarget.src === d.src) { d._mixTarget.pos = t; return; }
-    seekLocal(t);
-  },
+  seek: (t) => { _seekPlaying(t); },
   paint: (t, dur) => paintPosition(t, dur, fmtTime),
   track: () => `${store.playerIndex}|${(_currentRecItem || store.playerQueue[store.playerIndex] || {}).name || ''}`,
 });
@@ -1850,16 +1862,12 @@ export function seekDuration() { return cast.castSeekDuration(_getDuration) || 0
 
 /** Fraction → seconds with the engine's own idea of the duration (learned lengths included). */
 export function seekToFraction(pct) {
+  _arrowSeek.cancel();   // a key press still waiting would land on top of this one
+  // Settle a fade first: a hand mix taken back changes the track, and with it the length.
+  if (_crossfading) _finalizeCrossfadeOnPause();
   const dur = _getDuration();
   if (!dur) return;
-  const to = pct * dur;
-  _arrowSeek.cancel();   // a key press still waiting would land on top of this one
-  // The same two cases the arrow keys know: not played since the restore, and a reload
-  // for an earlier seek still loading (it would put its own position over this one).
-  if (_restoreLive()) { _restorePos = to; return; }
-  const d = _activeDeckEl();
-  if (d.readyState === 0 && d._mixTarget && d._mixTarget.src === d.src) { d._mixTarget.pos = to; return; }
-  seekLocal(to);
+  _seekPlaying(pct * dur);
 }
 
 // ── Play Track ──
@@ -1895,8 +1903,9 @@ export function addToQueue(items, playNow = false) {
   renderQueue();
   saveQueueDebounced();
   showToast(`Added ${items.length} track${items.length > 1 ? 's' : ''} to playlist`);
-  // Playlist mode: add tracks to Navidrome playlist (one batch call)
-  if (store.playlistMode) {
+  // Playlist mode: add tracks to Navidrome playlist (one batch call). While a temp
+  // playlist is being replaced, the follow-up replace carries these rows instead.
+  if (store.playlistMode && !tempMirrorBusy(store.playlistMode.id)) {
     apiJson(`/api/library/playlist/${store.playlistMode.id}/add-and-download-batch`, {
       method: 'POST',
       // Queue mirror only — never download missing tracks just for queueing.
@@ -3675,7 +3684,7 @@ export function init() {
     if (store.castDevice) {
       apiJson('/api/dlna/seek', { method: 'POST', body: { position_seconds: pct * dur } }).catch(() => {});
     } else {
-      seekLocal(pct * dur);
+      seekToFraction(pct);
     }
   }
   const miniBar = $('#playerProgressBar');
@@ -3684,7 +3693,7 @@ export function init() {
 
   // Under remote control the bar shows the target's track; the per-track buttons act on
   // that one (B7), never on this device's stale queue row.
-  const _remoteTrack = () => (store.remoteDevices[store.remoteTarget] || {}).track || null;
+  const _remoteTrack = () => remoteTrack();
 
   // Add to playlist
   async function _addToPlaylist() {
@@ -3759,6 +3768,7 @@ export function init() {
         url: item.url || '', title: `${item.artist || ''} - ${item.name || ''}`,
         method: store.appSettings.default_method || 'yt-dlp', format: store.appSettings.default_format || 'flac',
         type: item.type || 'track',
+        ...downloadFields(item),
       }});
       showToast('Download started');
     } catch (e) { showToast('Download failed: ' + e.message); }

@@ -383,16 +383,14 @@ body.remote-active .remote-pending { opacity: .45; }
    playback — not the target's — and nothing forwards them to the target:
    cast (B16; casting is the target's business), the source badge and prefetch
    strip (the controller's frozen decks), the playlist badge (the controller's own
-   playlist mode), and add-to/remove-from playlist, download and the kebab, which
-   take the controller's item (B7). !important beats the inline display the engines
+   playlist mode), and remove-from-playlist (the target's playlist is not known
+   here). Add to playlist, download and the kebab take the target's track. !important beats the inline display the engines
    and cast.js set on some of them. */
 body.remote-active #playerCastBtn, body.remote-active #fpCastBtn, body.remote-active #fpCastVol,
 body.remote-active #playerSourceBadge, body.remote-active #fpSourceBadge,
 body.remote-active #prefetchStatus, body.remote-active #fpPrefetchStatus,
 body.remote-active #fpPlaylistBadge,
-body.remote-active #playerAddToPlaylist, body.remote-active #fpAddToPlaylist,
-body.remote-active #playerRemoveFromPlaylist, body.remote-active #fpRemoveFromPlaylist,
-body.remote-active #playerDownloadBtn, body.remote-active #fpDownload, body.remote-active #fpKebab { display: none !important; }
+body.remote-active #playerRemoveFromPlaylist, body.remote-active #fpRemoveFromPlaylist { display: none !important; }
 
 /* ── DJ panel: energy direction (segmented; thumb-sized on a phone) ── */
 .dj-energy-dir { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
