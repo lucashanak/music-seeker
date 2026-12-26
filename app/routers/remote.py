@@ -1,5 +1,7 @@
 import asyncio
 import json
+import logging
+import os
 import re
 import uuid
 import weakref
@@ -13,6 +15,7 @@ from app.services import auth, player, remote
 from app.dependencies import _get_device_id, _DEVICE_ID_RE, bind_navidrome_creds
 
 router = APIRouter(prefix="/api/remote", tags=["remote"])
+logger = logging.getLogger("musicseeker.remote")
 
 _ACTIONS = {"play", "pause", "toggle", "next", "prev", "seek", "volume", "mute",
             "shuffle", "repeat", "transfer", "enqueue", "queue_op", "energy_dir"}
@@ -405,3 +408,113 @@ async def update_state(request: Request, body: Any = Body(...), user: dict = Dep
     remote.update_state(user["username"], device_id, remote.sanitize_state(body),
                         tab_id=remote.norm_tab(body.get("tab_id")))
     return {"status": "ok"}
+
+
+# ── headphones on another device: WebRTC signalling ──
+# static/js/deskrtc.js describes the protocol. The server only carries the messages
+# between two devices of ONE user and bounds them; it never sees the audio.
+
+_SIGNAL_MAX_BODY = 32 * 1024
+_SDP_MAX = 20000
+_CANDIDATE_MAX = 1024
+_SIGNAL_KINDS = {"invite", "ringing", "accept", "decline", "offer", "answer", "ice", "bye"}
+_SID_RE = re.compile(r'^[A-Za-z0-9_-]{1,64}$')
+_REASON_RE = re.compile(r'^[a-z]{1,24}$')
+
+
+def _signal_data(kind: str, v) -> dict:
+    """Only the fields the kind has, each bounded."""
+    if not isinstance(v, dict):
+        raise HTTPException(400, "data must be an object")
+    if kind in ("decline", "bye"):
+        reason = v.get("reason")
+        return {"reason": reason} if isinstance(reason, str) and _REASON_RE.match(reason) else {}
+    if kind not in ("offer", "answer", "ice"):
+        return {}
+    gen = v.get("gen")
+    if not _is_int(gen) or not 0 < gen < 1_000_000:
+        raise HTTPException(400, "gen must be a positive integer")
+    if kind != "ice":
+        sdp = v.get("sdp")
+        if not isinstance(sdp, str) or not sdp or len(sdp) > _SDP_MAX:
+            raise HTTPException(400, "sdp missing or too long")
+        return {"gen": gen, "sdp": sdp}
+    cand, mid, line = v.get("candidate"), v.get("sdpMid"), v.get("sdpMLineIndex")
+    if not isinstance(cand, str) or len(cand) > _CANDIDATE_MAX:
+        raise HTTPException(400, "candidate missing or too long")
+    if mid is not None and (not isinstance(mid, str) or len(mid) > 64):
+        raise HTTPException(400, "Invalid sdpMid")
+    if line is not None and (not _is_int(line) or not 0 <= line < 64):
+        raise HTTPException(400, "Invalid sdpMLineIndex")
+    return {"gen": gen, "candidate": cand, "sdpMid": mid, "sdpMLineIndex": line}
+
+
+@router.post("/signal", status_code=202)
+async def send_signal(request: Request, user: dict = Depends(auth.get_current_user)):
+    username = user["username"]
+    chunks, size = [], 0
+    async for chunk in request.stream():          # capped while reading: a chunked body has no length
+        size += len(chunk)
+        if size > _SIGNAL_MAX_BODY:
+            raise HTTPException(413, "Message too large")
+        chunks.append(chunk)
+    try:
+        body = json.loads(b"".join(chunks))
+    except (ValueError, RecursionError):
+        body = None
+    if not isinstance(body, dict):
+        raise HTTPException(400, "Invalid message")
+    sender = _get_device_id(request)
+    target = body.get("target_device_id")
+    kind, sid = body.get("kind"), body.get("sid")
+    if not isinstance(target, str) or not _DEVICE_ID_RE.match(target) or not _DEVICE_ID_RE.match(sender):
+        raise HTTPException(400, "Invalid device ID")
+    if target == sender:
+        raise HTTPException(400, "A device cannot signal itself")
+    if not isinstance(kind, str) or kind not in _SIGNAL_KINDS:
+        raise HTTPException(400, "Invalid kind")
+    if not isinstance(sid, str) or not _SID_RE.match(sid):
+        raise HTTPException(400, "Invalid session ID")
+    target_tab = body.get("target_tab")
+    if target_tab is not None and not (isinstance(target_tab, str) and remote.TAB_ID_RE.match(target_tab)):
+        raise HTTPException(400, "Invalid tab ID")
+    data = _signal_data(kind, body.get("data", {}))
+    if not remote.signal_allowed(username):
+        raise HTTPException(429, "Too many messages")
+    name = auth.get_user_devices(username).get(sender, {}).get("name", "")
+    message = {"kind": kind, "sid": sid, "data": data, "from": sender,
+               "from_tab": remote.norm_tab(body.get("tab_id")), "from_name": str(name)[:100]}
+    if not remote.send_signal(username, target, message, tab_id=target_tab):
+        raise HTTPException(404, "Device offline")
+    return {"ok": True}
+
+
+def ice_servers() -> list[dict]:
+    """DESK_ICE_SERVERS: a JSON list of RTCIceServer objects. Empty by default: on one
+    network the devices reach each other directly, and no third party is contacted."""
+    raw = os.environ.get("DESK_ICE_SERVERS", "").strip()
+    if not raw:
+        return []
+    try:
+        items = json.loads(raw)
+        out = []
+        for item in items[:8]:
+            urls = item["urls"]
+            urls = [urls] if isinstance(urls, str) else urls
+            if not urls or not all(isinstance(u, str) and u.startswith(("stun:", "stuns:", "turn:", "turns:"))
+                                   for u in urls):
+                raise ValueError("urls")
+            entry = {"urls": urls}
+            for key in ("username", "credential"):
+                if isinstance(item.get(key), str):
+                    entry[key] = item[key]
+            out.append(entry)
+        return out
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        logger.warning("DESK_ICE_SERVERS is not a list of {urls, username?, credential?}; ignored")
+        return []
+
+
+@router.get("/ice")
+async def get_ice(user: dict = Depends(auth.get_current_user)):
+    return {"ice_servers": ice_servers()}

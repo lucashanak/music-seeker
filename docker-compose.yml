@@ -11,6 +11,8 @@ services:
       - NAVIDROME_URL=http://navidrome:4533
       - SLSKD_URL=http://slskd:5030
       # SLSKD_DOWNLOAD_DIR defaults to /music/.slskd-downloads (bundled slskd layout)
+      # STUN/TURN for "headphones on another device" (JSON list); empty = LAN only
+      - DESK_ICE_SERVERS=${DESK_ICE_SERVERS:-}
     volumes:
       - ${MUSIC_DIR:-./music}:/music
       - ./data:/app/data

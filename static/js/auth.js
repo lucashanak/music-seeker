@@ -51,6 +51,8 @@ export async function logout() {
   // of listening would be saved under whoever signs in next. It has to happen
   // while currentUser is still set — that is who the save is attributed to.
   try { await getPlayerModule().then(m => m.flushQueue && m.flushQueue()); } catch {}
+  // The headphone feed's goodbye needs the token (cuesend.js, cuelisten.js).
+  try { document.dispatchEvent(new CustomEvent('remote:stopped')); } catch {}
   store.authToken = '';
   store.currentUser = null;
   store.streamToken = null;

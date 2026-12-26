@@ -23,6 +23,7 @@ import { $, $$, esc, fmtTime, showToast, setArt } from './utils.js';
 import { apiJson, refreshStreamToken } from './api.js';
 import { getPlayerModule } from './player_active.js';
 import { createSeekNudger } from './seekkeys.js';
+import { canListen } from './cuesignal.js';
 
 // Modules owned by other files are loaded lazily and called through optional
 // chaining, so an export that is missing (or renamed) degrades instead of throwing,
@@ -286,6 +287,14 @@ async function connectSSE() {
       _onCommand(c);
     });
 
+    // Headphones on another device (cuesend.js / cuelisten.js).
+    es.addEventListener('signal', e => {
+      if (store.remoteEventSource !== es && _retiring !== es) return;
+      let d = null;
+      try { d = JSON.parse(e.data); } catch { return; }
+      document.dispatchEvent(new CustomEvent('remote:signal', { detail: d }));
+    });
+
     es.addEventListener('ping', e => {
       if (store.remoteEventSource !== es) return;
       try { _noteServerTime(JSON.parse(e.data || '{}').server_time); } catch {}
@@ -497,6 +506,7 @@ async function reportState() {
     queue_rev: _queueRev,
     controlling: store.remoteTarget || null,
     radio: !!store.radioMode,
+    cue_listen: canListen(),
     ack: _lastAck || 0,
   };
   apiJson('/api/remote/state', { method: 'POST', body }).catch(() => {});
@@ -1661,6 +1671,8 @@ export function initRemote() {
 }
 
 export function stopRemote() {
+  // First: ends the headphone feed (on sign-out auth.js already did, with the token).
+  document.dispatchEvent(new CustomEvent('remote:stopped'));
   _stopped = true;
   clearTimeout(_rotateTimer); _rotateTimer = null;
   if (_retiring) { try { _retiring.close(); } catch {} _retiring = null; }

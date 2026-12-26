@@ -103,3 +103,26 @@ body.keyboard-open #cueMini { display: none; }
   .cuesetup { max-width: none; border-radius: 16px 16px 0 0; max-height: 90vh; }
 }
 /* ── /cuesetup ── */
+
+/* ── cue-listen: the other device's headphones (static/js/cuelisten.js) ── */
+/* Under the top bar, so it covers neither the player bar nor the bottom nav; below the toast
+   (999). The page and the full player move down by its height (--cue-listen-h, set by the
+   script), so it hides nothing that has to be tapped. */
+.cue-listen {
+  position: fixed; z-index: 950; left: 50%; transform: translateX(-50%);
+  top: calc(var(--nav-height, 0px) + 8px + env(safe-area-inset-top, 0px)); width: max-content; max-width: calc(100vw - 16px);
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; padding: 8px 12px;
+  background: var(--bg-card); color: var(--text); border: 1px solid var(--accent); border-radius: 12px;
+  box-shadow: 0 8px 32px rgba(0,0,0,.5); font-size: 13px;
+}
+.cue-listen [hidden] { display: none; }
+.cue-listen input[type="range"] { width: 90px; accent-color: var(--accent); }
+.cue-listen-text { max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body.cue-listening main { margin-top: var(--cue-listen-h, 0px); }
+body.cue-listening .full-player { padding-top: var(--cue-listen-h, 0px); }
+body.cue-listening .search-container { top: calc(var(--nav-height) + env(safe-area-inset-top, 0px) + var(--cue-listen-h, 0px)); }
+.cue-listen-btn {
+  min-height: 40px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--border);
+  background: none; color: var(--text); cursor: pointer; font-size: 13px;
+}
+.cue-listen-primary { border: none; background: var(--accent); color: #000; font-weight: 600; }

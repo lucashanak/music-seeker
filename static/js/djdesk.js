@@ -273,7 +273,11 @@ async function _openCueSetup() {
 async function _togglePfl(key) {
   if (!_cueApi()) { showToast('Headphone cue is not available here', true); return; }
   if (_cueMode() === 'off') { await _openCueSetup(); if (_cueMode() === 'off') return; }
-  if (!_cueHeld) await _acquireCue();
+  if (!_cueHeld) {
+    const held = await _acquireCue();
+    // Calling the other device again: a PFL that was on stays on, or the feed comes back silent.
+    if (held && _cueMode() === 'remote' && cuebus.cueSettings().pfl[key]) { _syncCueUi(); return; }
+  }
   const on = !cuebus.cueSettings().pfl[key];
   cuebus.setDeckCue(key, on);
   _syncCueUi();
@@ -306,12 +310,23 @@ function _syncCueUi(error) {
   if (!note) return;
   if (mode === 'off') note.textContent = 'Headphone output is off. Set it up with the headphones button at the top.';
   else if (error) note.textContent = 'The headphone output could not start. Check it with the headphones button at the top.';
-  else if (s.deviceLabel && typeof cuebus.isBluetoothLabel === 'function' && cuebus.isBluetoothLabel(s.deviceLabel)) {
+  else if (mode === 'remote') note.textContent = _remoteNote(s);
+  else if (mode === 'devices' && s.deviceLabel && typeof cuebus.isBluetoothLabel === 'function' && cuebus.isBluetoothLabel(s.deviceLabel)) {
     note.textContent = 'Bluetooth headphones lag 100–300 ms: fine for choosing a track, not for beatmatching by ear.';
   } else {
     const label = { devices: s.deviceLabel || 'second output', multichannel: 'channels 3–4', split: 'right channel (split)' }[mode] || mode;
     note.textContent = `Cue: ${label}`;
   }
+}
+
+function _remoteNote(s) {
+  let peer = null;
+  try { peer = cuebus.cueStatus().peer; } catch {}
+  const tail = {
+    inviting: ' — calling…', ringing: ' — tap Listen there', connecting: ' — connecting…',
+    live: '', reconnecting: ' — reconnecting…',
+  }[peer && peer.phase] ?? ' — not connected';
+  return `Cue: ${(peer && peer.name) || s.remoteName || 'another device'}${tail}`;
 }
 
 // ───────────────────────── state refresh ─────────────────────────
@@ -1066,7 +1081,8 @@ async function _loadToFree(item, idx = null) {
   try { const pv = cuebus.previewState && cuebus.previewState(); if (pv && pv.key === key) cuebus.stopPreview(); } catch {}
   if (!_eng.deskInfo().loan) { try { key = _eng.deskLend(); } catch { key = null; } if (!key) return; }
   if (_cueApi() && _cueMode() !== 'off') {
-    if (!_cueHeld) await _acquireCue();
+    // A device that turned the headphones down is not rung again by a load.
+    if (!_cueHeld && !(cuebus.cueStatus && cuebus.cueStatus().refused)) await _acquireCue();
     cuebus.setDeckCue(key, true);
     _syncCueUi();
   }

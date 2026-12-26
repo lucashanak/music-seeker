@@ -13,10 +13,12 @@ import {
   cueSupport, cueSettings, setCueSettings, listOutputs, cueGraph, isBluetoothLabel,
 } from './cuebus.js';
 import { isExplicitDevice, sameAsMainOutput } from './cuemath.js';
+import { deviceName } from './cuesignal.js';
 
 const MODE_TEXT = {
   devices: ['Separate output', 'Headphones on a second audio device; the main output keeps playing.'],
   multichannel: ['Multichannel sound card (experimental)', 'Master on outputs 1–2, cue on 3–4. Check it on your interface first.'],
+  remote: ['Headphones on another device', 'Your phone or another signed-in device plays the headphones over the network, with some delay.'],
   split: ['Split cue', 'Left ear master, right ear cue (both mono). Works with one output.'],
   off: ['Off', 'No headphone cue.'],
 };
@@ -106,6 +108,12 @@ async function _build(resolve) {
         <p class="cuesetup-err" data-r="err" role="alert" hidden></p>
         <p class="cuesetup-bt" data-r="bt" hidden>${BT_SENTENCE}</p>
       </div>
+      <div class="cuesetup-dev" data-r="rem">
+        <label class="cuesetup-label" for="cuesetupRemote">Listening device</label>
+        <select id="cuesetupRemote" data-r="remote"></select>
+        <p class="cuesetup-note" data-r="none" hidden>Open MusicSeeker on the other device and sign in.</p>
+        <p class="cuesetup-err" data-r="remerr" role="alert" hidden></p>
+      </div>
       <label class="cuesetup-label" for="cuesetupVol">Cue volume</label>
       <input type="range" id="cuesetupVol" data-r="vol" min="0" max="100" value="${Math.round(orig.volume * 100)}">
       <label class="cuesetup-label" for="cuesetupMix">Mix in headphones</label>
@@ -133,13 +141,41 @@ async function _build(resolve) {
       syncBt();
     };
     const showErr = (msg) => { R.err.textContent = msg || ''; R.err.hidden = !msg; };
+    const showRemErr = (msg) => { R.remerr.textContent = msg || ''; R.remerr.hidden = !msg; };
+    // Online devices whose page says it can play (an older app does not say so).
+    let remoteList = null;
+    const fillRemotes = () => {
+      const all = store.remoteDevices || {};
+      const ids = Object.keys(all).filter((id) => id !== store.deviceId && all[id].online && all[id].cue_listen);
+      const online = ids.length;
+      // The saved device stays listed while it is away, or nothing here could be saved.
+      const away = orig.remoteId && !ids.includes(orig.remoteId) ? orig.remoteId : '';
+      if (away) ids.push(away);
+      const label = (id) => {
+        const name = (all[id] && all[id].name) || deviceName(id, id === orig.remoteId ? orig.remoteName : '');
+        return id === away ? `${name} (offline)` : name;
+      };
+      const sig = ids.map((id) => `${id}=${label(id)}`).join('|');
+      if (sig === remoteList) return;
+      remoteList = sig;
+      const want = R.remote.value || orig.remoteId;
+      R.remote.innerHTML = `<option value="" disabled>${ids.length ? 'Choose a device' : 'No other device is online'}</option>`
+        + ids.map((id) => `<option value="${escAttr(id)}">${esc(label(id))}</option>`).join('');
+      R.remote.value = ids.includes(want) ? want : '';
+      R.none.hidden = online > 0;
+    };
     const selectedLabel = () => {
       const o = R.device.selectedOptions && R.device.selectedOptions[0];
       return o ? o.textContent : '';
     };
     const syncBt = () => { R.bt.hidden = !isBluetoothLabel(selectedLabel()); };
     const mode = () => (ov.querySelector('input[name="cuesetupMode"]:checked') || {}).value || 'off';
-    const syncMode = () => { R.dev.hidden = mode() !== 'devices'; showErr(''); };
+    const syncMode = () => {
+      R.dev.hidden = mode() !== 'devices';
+      R.rem.hidden = mode() !== 'remote';
+      showErr(''); showRemErr('');
+    };
+    R.remote.addEventListener('change', () => showRemErr(''));
 
     R.device.addEventListener('change', () => { showErr(''); syncBt(); });
     ov.querySelectorAll('input[name="cuesetupMode"]').forEach((r) => r.addEventListener('change', syncMode));
@@ -154,6 +190,12 @@ async function _build(resolve) {
     R.save.addEventListener('click', () => {
       const m = mode();
       const patch = { mode: m, volume: R.vol.value / 100, mix: R.mix.value / 100 };
+      if (m === 'remote') {
+        const id = R.remote.value;
+        if (!id) { showRemErr('Choose a device first.'); R.remote.focus(); return; }
+        patch.remoteId = id;
+        patch.remoteName = ((store.remoteDevices || {})[id] || {}).name || (id === orig.remoteId ? orig.remoteName : '') || deviceName(id);
+      }
       if (m === 'devices') {
         const id = R.device.value;
         if (!isExplicitDevice(id)) {
@@ -175,6 +217,8 @@ async function _build(resolve) {
     });
     syncMode();
     fillDevices();
+    fillRemotes();
+    const remoteTimer = setInterval(() => { if (closed) clearInterval(remoteTimer); else fillRemotes(); }, 1000);
     listOutputs().then((l) => { if (!closed) { outputs = l; fillDevices(); } }).catch(() => {});
   }
 
