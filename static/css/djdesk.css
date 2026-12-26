@@ -250,6 +250,7 @@
   .dd-next { min-height: 0; }
   .dd-list { overflow: visible; flex: none; min-height: 0; }
   .dd-tabs { overflow-x: auto; }
+  .dd-tabs button { padding: 10px 2px; font-size: 11px; }
   .dd-row { flex-wrap: wrap; }
   .dd-row-main { flex-basis: 55%; }
   .dd-row-acts { margin-left: auto; }
