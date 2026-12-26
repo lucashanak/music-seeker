@@ -11,6 +11,7 @@ import { showToast } from './utils.js';
 
 const _likedKeys = new Set();   // keys currently liked
 const _inFlight = new Map();     // key -> its last like/unlike request
+const LIKE_LIMIT_MS = 15000;
 let _likedTracks = [];          // full liked track objects (newest first), for the Liked Songs view
 let _loaded = false;
 let _loadPromise = null;
@@ -91,7 +92,13 @@ export async function toggleLike(item) {
 
   // One request per track at a time: an unlike overtaking a slow like was written over by it.
   const request = (_inFlight.get(key) || Promise.resolve()).catch(() => {})
-    .then(() => apiJson(wasLiked ? '/api/library/unlike' : '/api/library/like', { method: 'POST', body }));
+    .then(() => {
+      // A request that never answers would hold back every later press on this track.
+      const abort = new AbortController();
+      const limit = setTimeout(() => abort.abort(), LIKE_LIMIT_MS);
+      return apiJson(wasLiked ? '/api/library/unlike' : '/api/library/like', { method: 'POST', body, signal: abort.signal })
+        .finally(() => clearTimeout(limit));
+    });
   _inFlight.set(key, request);
   try {
     await request;

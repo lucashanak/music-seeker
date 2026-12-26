@@ -207,7 +207,9 @@ before(async () => {
     try { body = opts.body ? JSON.parse(opts.body) : null; } catch { body = opts.body; }
     calls.push({ url: String(url), method, body });
     // A request held back until the test lets it go (matched by a piece of the url).
-    for (const [part, gate] of gates) if (String(url).includes(part)) await gate;
+    for (const [part, gate] of gates) if (String(url).includes(part)) await Promise.race([gate, new Promise((_, reject) => {
+      opts.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+    })]);
     if (String(url).startsWith('/api/remote/command') && lostCommands > 0) { lostCommands--; throw new TypeError('Failed to fetch'); }
     if (String(url).startsWith('/api/remote/command') && failCommands > 0) {
       failCommands--;
@@ -1486,4 +1488,97 @@ test('held: a newer choice replaces the held song', async () => {
   sendPlay(); await settle();
   await tick(2100); await settle();
   assert.deepEqual(transfers().map(c => c.body.value.queue[0].name), ['Old', 'New']);
+});
+
+// ── Round 2 ──
+/** Run `fn` with timers of exactly `ms` shortened to 50 ms. */
+async function withShortTimer(ms, fn) {
+  const realSet = globalThis.setTimeout;
+  globalThis.setTimeout = (f, d, ...a) => realSet(f, d === ms ? 50 : d, ...a);
+  try { return await fn(); } finally { globalThis.setTimeout = realSet; }
+}
+
+for (const [label, wall, mono] of [['both clocks', 600000, 600000], ['only the wall clock (the device slept)', 600000, 0]]) {
+  test(`R2-1 a request failing long after the tap is not sent again: ${label}`, async () => {
+    await startControlling();
+    lostCommands = 1;
+    const release = hold('/api/remote/command');
+    elFor('#toastMsg').textContent = '';
+    sendPlay(); await settle();
+    await withClocks(wall, mono, async () => { release(); await settle(); });
+    assert.equal(toast(), "Couldn't send the music to Target");
+    await tick(2100); await settle();
+    assert.equal(transfers().length, 1);
+  });
+}
+
+test('R2-2 "play next" into a held song keeps the shuffle order right', async () => {
+  await startControlling();
+  failCommands = 1;
+  store.shuffleEnabled = true;
+  store.playerQueue = tracks('A', 'B', 'C', 'D'); store.playerIndex = 0;
+  Q.restoreShuffleOrder({ played: [], tail: [2, 3, 1] });
+  sendPlay(); await settle();
+  queueOp({ op: 'insert_next', items: tracks('Next') });
+  await settle(); await tick(2100); await settle();
+  const v = transfers().at(-1).body.value;
+  assert.deepEqual(v.queue.map(t => t.name), ['A', 'Next', 'B', 'C', 'D']);
+  assert.deepEqual(v.shuffle_order, { played: [], tail: [1, 3, 4, 2] });
+});
+
+test('R2-5 a resend that never answers is aborted and the window still ends', async () => {
+  await holdSong();
+  const release = hold('/api/remote/command');
+  await withShortTimer(10000, async () => { await tick(2100); });
+  await settle();
+  await withClocks(20000, 20000, async () => { await tick(1100); await settle(); });
+  assert.notEqual(R.remoteStatusText(), 'Waiting for Target…');
+  assert.equal(toast(), "Couldn't send the music to Target");
+  release();
+});
+
+test('R2-5 a like that never answers does not block the next press', async () => {
+  const L = await import('../../static/js/likes.js');
+  const release = hold('/api/library/like');
+  const item = { name: 'Hang', artist: 'H' };
+  calls.length = 0;
+  // Raced against a clock: without the limit neither press ever settles.
+  await withShortTimer(15000, () => Promise.race([L.toggleLike(item), tick(500)]));
+  gates.clear();
+  await Promise.race([L.toggleLike(item), tick(500)]);
+  assert.equal(calls.filter(c => c.url === '/api/library/like').length, 2);
+  release();
+});
+
+test('R2-5 a hanging Up Next replace stops blocking, and its late end is followed by the current list', async () => {
+  store.playlistMode = { id: 'up2', name: 'Up Next' };
+  const release = hold('/api/library/playlist/up2/replace-by-name');
+  calls.length = 0;
+  const replaces = () => calls.filter(c => c.url.includes('/up2/replace-by-name'));
+  await withShortTimer(30000, async () => {
+    await Q.applyQueueOp({ op: 'move', from: 1, to: 2, name: 'L2', artist: 'L2-artist' });
+    for (let i = 0; i < 40 && !replaces().length; i++) await tick(25);
+    gates.clear();               // later requests go through, the first one still hangs
+    await tick(150);
+  });
+  V3.addToQueue(tracks('Added'));
+  await settle();
+  assert.equal(calls.filter(c => c.url.includes('/up2/add-and-download-batch')).length, 1, 'no longer busy');
+  release(); await settle(); await tick(50); await settle();
+  assert.equal(replaces().length, 2, 'written again after the old one ended');
+  assert.ok(replaces()[1].body.tracks.some(t => t.name === 'Added'));
+  clearTimeout(store.playerSaveTimer);
+});
+
+test('R2-4 the download dialog does not look a streamed mix up by title', async () => {
+  const { openModal } = await import('../../static/js/downloads.js');
+  calls.length = 0;
+  const find = document.querySelector;
+  document.querySelector = (sel) => find(sel) || elFor(sel);   // the dialog's own compound selectors
+  try {
+    openModal({ name: 'Set', artist: 'DJ', type: 'track', mix_url: 'https://soundcloud.com/a/b' });
+    await settle();
+  } finally { document.querySelector = find; }
+  assert.equal(calls.filter(c => c.url.startsWith('/api/discover/resolve')).length, 0);
+  assert.ok(!elFor('#modalDownload').disabled);
 });
