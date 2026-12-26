@@ -684,10 +684,10 @@ function _looksReachable(target) {
   return !!dev && (!!dev.online || !!_offlineSince);
 }
 
-async function _postCommand(target, action, value) {
+async function _postCommand(target, action, value, signal) {
   const body = { target_device_id: target, action };
   if (value !== undefined) body.value = value;
-  const r = await apiJson('/api/remote/command', { method: 'POST', body });
+  const r = await apiJson('/api/remote/command', { method: 'POST', body, ...(signal ? { signal } : {}) });
   return {
     id: r && typeof r.id === 'number' ? r.id : 0,
     epoch: r && r.epoch !== undefined && r.epoch !== null ? r.epoch : null,
@@ -784,14 +784,27 @@ function _commandFailed(err, target = store.remoteTarget) {
 // file of a tab that may never apply it), so the controller keeps the LATEST one and
 // sends it when the target is back.
 const HELD_TRANSFER_MS = OFFLINE_GRACE_MS + 2000;   // a target gone for good is reported by the offline exit
-// { target, value, seq, sending, waiting (refused once, to be sent again), until, nextTry,
-//   dropped (the user did something else), delivered }
+// { target, value, seq, sending, waiting (refused once, to be sent again), tapMono, tapWall,
+//   nextTry, dropped (the user did something else), delivered }
 let _held = null;
+const TRANSFER_LIMIT_MS = 10000;
 
 function _transferAccepted(target, seq, sent) {
   if ((_acceptedSeq[target] || 0) > seq) return;   // a newer command is the one to watch
   _acceptedSeq[target] = seq;
   _notePending(target, sent);
+}
+
+/** Too long since the TAP, however late a request fails or the target returns: music must
+ *  not start minutes later. Both clocks, as the stream watchdog (sleep counts). */
+function _heldExpired(h) {
+  return Math.max(performance.now() - h.tapMono, Date.now() - h.tapWall) >= HELD_TRANSFER_MS;
+}
+
+function _giveUpHeld(h) {
+  _held = null;
+  showToast(`Couldn't send the music to ${_devName(h.target)}`, true);
+  showControllingBanner();
 }
 
 function _sayNotSent(target) {
@@ -800,15 +813,17 @@ function _sayNotSent(target) {
 
 function _sendTransfer(target, value) {
   const seq = (_sendSeq[target] = (_sendSeq[target] || 0) + 1);
-  _held = { target, value, seq, sending: false, waiting: false, until: 0, nextTry: 0 };
+  _held = { target, value, seq, sending: false, waiting: false, tapMono: performance.now(), tapWall: Date.now(), nextTry: 0 };
   return _postHeld(_held);
 }
 
 async function _postHeld(h) {
   h.sending = true;
   let sent;
+  const abort = new AbortController();
+  const limit = setTimeout(() => abort.abort(), TRANSFER_LIMIT_MS);
   try {
-    sent = await _postCommand(h.target, 'transfer', h.value);
+    sent = await _postCommand(h.target, 'transfer', h.value, abort.signal).finally(() => clearTimeout(limit));
   } catch (err) {
     h.sending = false;
     if (h.dropped) { _sayNotSent(h.target); return; }
@@ -816,9 +831,9 @@ async function _postHeld(h) {
     // No status = the request never got an answer: keep it. A lost answer to a command
     // that did arrive sends the same song twice, which only restarts it.
     if (!err?.status || (err.status === 404 && (h.waiting || _looksReachable(h.target)))) {
+      if (_heldExpired(h)) { _giveUpHeld(h); return; }
       if (!h.waiting) {
         h.waiting = true;
-        h.until = Date.now() + HELD_TRANSFER_MS;
         h.nextTry = Date.now() + 1000;
         showControllingBanner();
       }
@@ -842,11 +857,12 @@ function _addToHeld(h, items, next) {
   const queue = h.value.queue.slice();
   const at = next ? Math.min(queue.length, h.value.current_index + 1) : queue.length;
   queue.splice(at, 0, ...items);
-  let order = h.value.shuffle_order;
-  if (Array.isArray(order)) {
-    order = order.map(i => (i >= at ? i + items.length : i));
-    const place = next ? order.indexOf(h.value.current_index) + 1 : order.length;
-    order.splice(place, 0, ...items.map((_, k) => at + k));
+  let order = h.value.shuffle_order;   // {played, tail}: queue positions (serializeShuffleOrder)
+  if (order) {
+    const shift = (list) => (list || []).map(i => (i >= at ? i + items.length : i));
+    order = { played: shift(order.played), tail: shift(order.tail) };
+    // "Play next" heads what is still to come; appended rows are dealt on arrival.
+    if (next) order.tail.unshift(...items.map((_, k) => at + k));
   }
   h.value = { ...h.value, queue, shuffle_order: order };
 }
@@ -858,8 +874,9 @@ function _overtakeHeld(action, value, target) {
   const h = _held;
   if (!h || h.target !== target) return null;
   const op = action === 'queue_op' ? value?.op : null;
-  if (action === 'enqueue') { _addToHeld(h, value, false); return h; }
-  if (op === 'insert_next') { _addToHeld(h, value.items, true); return h; }
+  // The entry counts as carrying the rows only if no request left without them.
+  if (action === 'enqueue') { _addToHeld(h, value, false); return h.sending ? null : h; }
+  if (op === 'insert_next') { _addToHeld(h, value.items, true); return h.sending ? null : h; }
   if (['pause', 'toggle', 'next', 'prev'].includes(action) || ['jump', 'clear', 'play_now'].includes(op)) {
     _held = null;
     h.dropped = true;
@@ -874,12 +891,7 @@ function _flushHeldTransfer() {
   if (!h || !h.waiting) return;
   if (store.remoteTarget !== h.target) { _held = null; return; }
   if (h.sending) return;
-  if (Date.now() >= h.until) {
-    _held = null;
-    showToast(`Couldn't send the music to ${_devName(h.target)}`, true);
-    showControllingBanner();
-    return;
-  }
+  if (_heldExpired(h)) { _giveUpHeld(h); return; }
   const dev = store.remoteDevices[h.target];
   if (!dev || !dev.online || Date.now() < h.nextTry) return;
   h.nextTry = Date.now() + 1000;

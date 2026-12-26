@@ -812,6 +812,22 @@ export function tempMirrorBusy(id) {
   return true;
 }
 
+// A replace that hangs stops counting as busy after this. It is not aborted: the server
+// may still write its older list, so when it ends the current one is sent once more.
+const REPLACE_LIMIT_MS = 30000;
+
+function _outlasts(promise, ms) {
+  let timer = null;
+  const late = new Promise(resolve => { timer = setTimeout(() => resolve(true), ms); });
+  return Promise.race([promise.then(() => false), late]).finally(() => clearTimeout(timer));
+}
+
+function _mirrorAgain(id) {
+  if (_activeTempId() !== id) return;
+  if (store.playerQueue.length) _mirrorOrderToTemp();
+  else import('./upnext.js').then(u => u.replaceByName(id, [])).catch(() => {});
+}
+
 function _mirrorOrderToTemp() {
   const id = _activeTempId();
   if (!id) return;
@@ -826,7 +842,8 @@ function _mirrorOrderToTemp() {
         st.again = false;
         if (_activeTempId() !== id || !store.playerQueue.length) break;
         const tracks = store.playerQueue.map(t => ({ name: t.name || '', artist: t.artist || '', album: t.album || '' }));
-        try { await u.replaceByName(id, tracks); } catch {}
+        const sent = u.replaceByName(id, tracks).catch(() => {});
+        if (await _outlasts(sent, REPLACE_LIMIT_MS)) sent.then(() => _mirrorAgain(id));
       } while (st.again);
     } catch {} finally {
       st.busy = false;

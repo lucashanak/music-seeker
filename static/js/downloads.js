@@ -105,7 +105,7 @@ export function openModal(item) {
   }
 
   // Last.fm items have no Spotify URL — resolve it (skip for playlists/podcasts)
-  if (!item.url && item.type !== 'playlist' && !isPodcast) {
+  if (!item.url && !item.mix_url && item.type !== 'playlist' && !isPodcast) {
     if (!item.inLibrary) {
       dlBtn.disabled = true;
       dlBtn.textContent = 'Resolving...';
