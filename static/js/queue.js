@@ -1,6 +1,7 @@
 // queue.js — Queue panel rendering (renderQueue), small player queue panel
 
 import { mirrorIndex } from './deskpool.js';
+import { matchRows, orderAfterMove } from './plorder.js';
 import { store } from './store.js';
 import { $, $$, esc, historyBack, showToast, showInputModal, rememberFocus, returnFocus } from './utils.js';
 import { getCachedBpm, isBpmUnavailable, energyBadgeFor, displayBpm } from './bpm.js';
@@ -544,33 +545,36 @@ export function playlistIndex(idx) {
   return store.playerQueue[idx]?.desk ? null : mirrorIndex(store.playerQueue, idx);
 }
 
-// ── Rewriting a named playlist from the queue ──
-// A rewrite must never take away a row the server holds: a track added elsewhere, or a
-// desk row that joined the playlist by a path this page did not see. Read first; a desk
-// row the playlist holds is written back (and unmarked), and if anything else would
-// still be lost, nothing is written.
+// ── A drag in the queue, written to the named playlist behind it ──
+// One drag moves one row there, by song id (plorder.js). The server applies it only to
+// the list this page read; if that changed meanwhile (409), read and apply once more.
 let _namedMirror = Promise.resolve();
-function _mirrorNamedOrder(id) {
+function _mirrorNamedMove(id, moved) {
   const rows = store.playerQueue.slice();
   _namedMirror = _namedMirror.then(async () => {
     const { apiJson } = await import('./api.js');
-    const pl = await apiJson(`/api/library/playlist/${encodeURIComponent(id)}`);
-    const left = ((pl && pl.tracks) || []).slice();
-    const take = (row) => {
-      const i = left.findIndex((t) => _sameSong(row, t));
-      if (i >= 0) left.splice(i, 1);
-      return i >= 0;
-    };
-    for (const row of rows) if (!row.desk) take(row);
-    const keep = rows.filter((row) => {
-      if (!row.desk) return true;
-      if (!take(row)) return false;
-      clearDeskMarks([row]);
-      return true;
-    });
-    if (left.length) { showToast('Order not saved: the playlist has tracks this queue does not'); return; }
-    const m = await import('./upnext.js');
-    await m.replaceByName(id, keep.map((t) => ({ name: t.name || '', artist: t.artist || '', album: t.album || '' })));
+    const url = `/api/library/playlist/${encodeURIComponent(id)}`;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const pl = await apiJson(url);
+      const tracks = (pl && pl.tracks) || [];
+      const at = matchRows(rows, tracks);
+      // A desk row the playlist holds is an ordinary row of it from now on.
+      clearDeskMarks([...at.keys()]);
+      const order = orderAfterMove(rows, moved, tracks, at);
+      if (!order) {
+        if (!moved.desk) showToast('That track is not in the playlist — its order is unchanged');
+        return;
+      }
+      const read = tracks.map((t) => t.id);
+      if (order.every((x, i) => x === read[i])) return;
+      try {
+        await apiJson(`${url}/reorder`, { method: 'PUT', body: { song_ids: order, read_ids: read } });
+        return;
+      } catch (e) {
+        if (e.status !== 409) throw e;
+      }
+    }
+    showToast('Order not saved: the playlist is changing elsewhere');
   }).catch(() => { showToast('Order not saved to the playlist'); });
 }
 
@@ -1325,7 +1329,7 @@ function _moveQueueItem(from, to) {
     // Up Next / Radio: through the serialised mirror, so it cannot cross a Play next.
     _mirrorOrderToTemp();
   } else if (store.playlistMode) {
-    _mirrorNamedOrder(store.playlistMode.id);
+    _mirrorNamedMove(store.playlistMode.id, item);
   }
 }
 
@@ -1354,90 +1358,91 @@ export function closeFpQueuePanel(fromPopstate) {
   if (!fromPopstate) historyBack();
 }
 
+// Save: promote current Up Next to a named playlist, then spawn a fresh Up Next.
+export async function saveQueueAsPlaylist(btn, ask = showInputModal) {
+  // Under remote control: save the TARGET's queue (the list on screen) as a new
+  // playlist. Never the Up Next rename — that would rename the target's Up Next
+  // without the target spawning a new one — and never touch playlistMode here,
+  // which is only this device's scratch while it controls another.
+  const remote = !!store.remoteTarget;
+  const tracks = remote ? (_remoteView().queue || []).slice() : store.playerQueue;
+  if (!tracks.length) return;
+  const name = await ask('Save as playlist', '', { okLabel: 'Save', placeholder: 'Playlist name' });
+  if (!name || !name.trim()) return;
+  btn.disabled = true;
+  btn.textContent = 'Saving...';
+  try {
+    const { apiJson } = await import('./api.js');
+    // Promote an existing "Up Next" context via rename; otherwise (no playlist
+    // context, or already a named playlist) create a fresh playlist and copy.
+    const isUpNext = !remote && !!store.playlistMode && store.playlistMode.name === 'Up Next';
+    if (isUpNext) {
+      // Rename Up Next → user's chosen name. The Navidrome playlist sheds the
+      // __upnext_ prefix, becoming a regular library entry. Tracks unchanged.
+      await apiJson(`/api/library/playlist/${store.playlistMode.id}/rename`, {
+        method: 'PUT', body: { name: name.trim() },
+      });
+      store.playlistMode = { id: store.playlistMode.id, name: name.trim() };
+      clearDeskMarks(store.playerQueue);      // the renamed playlist holds these rows
+      saveQueueDebounced();
+      // Spawn a fresh Up Next for the next round of ad-hoc playback.
+      const u = await import('./upnext.js');
+      // Don't override playlistMode (now points to the named playlist),
+      // but ensure a new Up Next exists for later use.
+      const prev = store.playlistMode;
+      store.playlistMode = null;
+      await u.initUpNext();
+      store.playlistMode = prev;
+      showToast(`Saved as "${name.trim()}"`);
+    } else {
+      // Already in a named playlist — fall back to the legacy create-and-copy.
+      // Guard against name collision: creating is idempotent by name, so re-using
+      // an existing name would append the whole queue to that playlist (doubling it).
+      const existing = await apiJson('/api/library/playlists');
+      if ((existing.playlists || []).some(p => p.name === name.trim())) {
+        showToast(`Playlist "${name.trim()}" already exists — pick another name`);
+        return;
+      }
+      await apiJson('/api/library/playlist', { method: 'POST', body: { name: name.trim() } });
+      const data = await apiJson('/api/library/playlists');
+      const pl = (data.playlists || []).find(p => p.name === name.trim());
+      if (!pl) throw new Error('Playlist not created');
+      let added = 0;
+      for (const track of tracks) {
+        try {
+          await apiJson(`/api/library/playlist/${pl.id}/add-by-name`, {
+            method: 'POST',
+            body: { name: track.name || '', artist: track.artist || '', album: track.album || '' },
+          });
+          added++;
+        } catch {}
+      }
+      showToast(`Saved "${name.trim()}" (${added}/${tracks.length} tracks)`);
+      if (remote) return;
+      store.playlistMode = { id: pl.id, name: name.trim() };
+      clearDeskMarks(store.playerQueue);
+      saveQueueDebounced();
+    }
+    getPlayerModule().then(m => m.updatePlaylistBadge());
+    const badge = $('#fpPlaylistBadge');
+    if (badge && store.playlistMode) { badge.textContent = store.playlistMode.name; badge.style.display = ''; }
+    updateSaveButton();
+  } catch (e) {
+    showToast('Failed to save: ' + (e.message || ''));
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Save as playlist';
+  }
+}
+
 // ── Init ──
 export function init() {
   $('#playerQueueBtn').addEventListener('click', () => {
     store.queuePanelOpen ? closeQueuePanel() : openQueuePanel();
   });
-  // Save: promote current Up Next to a named playlist, then spawn a fresh Up Next.
-  async function _saveQueueAsPlaylist(btn) {
-    // Under remote control: save the TARGET's queue (the list on screen) as a new
-    // playlist. Never the Up Next rename — that would rename the target's Up Next
-    // without the target spawning a new one — and never touch playlistMode here,
-    // which is only this device's scratch while it controls another.
-    const remote = !!store.remoteTarget;
-    const tracks = remote ? (_remoteView().queue || []).slice() : store.playerQueue;
-    if (!tracks.length) return;
-    const name = await showInputModal('Save as playlist', '', { okLabel: 'Save', placeholder: 'Playlist name' });
-    if (!name || !name.trim()) return;
-    btn.disabled = true;
-    btn.textContent = 'Saving...';
-    try {
-      const { apiJson } = await import('./api.js');
-      // Promote an existing "Up Next" context via rename; otherwise (no playlist
-      // context, or already a named playlist) create a fresh playlist and copy.
-      const isUpNext = !remote && !!store.playlistMode && store.playlistMode.name === 'Up Next';
-      if (isUpNext) {
-        // Rename Up Next → user's chosen name. The Navidrome playlist sheds the
-        // __upnext_ prefix, becoming a regular library entry. Tracks unchanged.
-        await apiJson(`/api/library/playlist/${store.playlistMode.id}/rename`, {
-          method: 'PUT', body: { name: name.trim() },
-        });
-        store.playlistMode = { id: store.playlistMode.id, name: name.trim() };
-        clearDeskMarks(store.playerQueue);      // the renamed playlist holds these rows
-        saveQueueDebounced();
-        // Spawn a fresh Up Next for the next round of ad-hoc playback.
-        const u = await import('./upnext.js');
-        // Don't override playlistMode (now points to the named playlist),
-        // but ensure a new Up Next exists for later use.
-        const prev = store.playlistMode;
-        store.playlistMode = null;
-        await u.initUpNext();
-        store.playlistMode = prev;
-        showToast(`Saved as "${name.trim()}"`);
-      } else {
-        // Already in a named playlist — fall back to the legacy create-and-copy.
-        // Guard against name collision: creating is idempotent by name, so re-using
-        // an existing name would append the whole queue to that playlist (doubling it).
-        const existing = await apiJson('/api/library/playlists');
-        if ((existing.playlists || []).some(p => p.name === name.trim())) {
-          showToast(`Playlist "${name.trim()}" already exists — pick another name`);
-          return;
-        }
-        await apiJson('/api/library/playlist', { method: 'POST', body: { name: name.trim() } });
-        const data = await apiJson('/api/library/playlists');
-        const pl = (data.playlists || []).find(p => p.name === name.trim());
-        if (!pl) throw new Error('Playlist not created');
-        let added = 0;
-        for (const track of tracks) {
-          try {
-            await apiJson(`/api/library/playlist/${pl.id}/add-by-name`, {
-              method: 'POST',
-              body: { name: track.name || '', artist: track.artist || '', album: track.album || '' },
-            });
-            added++;
-          } catch {}
-        }
-        showToast(`Saved "${name.trim()}" (${added}/${tracks.length} tracks)`);
-        if (remote) return;
-        store.playlistMode = { id: pl.id, name: name.trim() };
-        clearDeskMarks(store.playerQueue);
-        saveQueueDebounced();
-      }
-      getPlayerModule().then(m => m.updatePlaylistBadge());
-      const badge = $('#fpPlaylistBadge');
-      if (badge && store.playlistMode) { badge.textContent = store.playlistMode.name; badge.style.display = ''; }
-      updateSaveButton();
-    } catch (e) {
-      showToast('Failed to save: ' + (e.message || ''));
-    } finally {
-      btn.disabled = false;
-      btn.textContent = 'Save as playlist';
-    }
-  }
   for (const id of SAVE_BTN_IDS) {
     const b = $(id);
-    if (b) b.addEventListener('click', () => _saveQueueAsPlaylist(b));
+    if (b) b.addEventListener('click', () => saveQueueAsPlaylist(b));
   }
 
   // Click playlist badge: if a named playlist is active, switch back to Up Next;

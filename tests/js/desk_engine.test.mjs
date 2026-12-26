@@ -209,7 +209,7 @@ before(async () => {
     const u = new URL(String(url), BASE);
     if (u.pathname.startsWith('/api/library/playlist')) apiCalls.push({ path: u.pathname, method: opts.method || 'GET', body: opts.body ? JSON.parse(opts.body) : null });
     const fake = apiFake && apiFake(u, opts);
-    if (fake) return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => fake, text: async () => JSON.stringify(fake), blob: async () => new Blob([]), body: null };
+    if (fake) return { ok: !fake.__status, status: fake.__status || 200, headers: { get: () => 'application/json' }, json: async () => fake, text: async () => JSON.stringify(fake), blob: async () => new Blob([]), body: null };
     if (u.pathname === '/api/player/mix-stream-status') {
       mixStatusCalls.push(u.searchParams.get('url'));
       return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => mixStatusAnswer, text: async () => '{}', blob: async () => new Blob([]), body: null };
@@ -2574,10 +2574,9 @@ const restore = () => {
 const names = () => store.playerQueue.map((t) => t.name);
 
 test('deskInsert: into the queue only — nothing is written to the named playlist', async () => {
-  await fresh({ n: 3 });
+  await fresh({ n: 5 });
   store.playlistMode = { id: 'pl1', name: 'MyZouk' };
-  const held = names().map((n) => ({ name: n, artist: 'a' }));
-  apiFake = (u) => (u.pathname === '/api/library/playlist/pl1' ? { tracks: held.slice() } : null);
+  const srv = server(names());
   apiCalls.length = 0;
   const same = store.playerQueue;
   const at = P.deskInsert({ name: 'outside', artist: 'x' });
@@ -2597,14 +2596,17 @@ test('deskInsert: into the queue only — nothing is written to the named playli
   await flush();
   assert.equal(apiCalls.length, 1);
   assert.equal(apiCalls[0].body.index, last - 1);
-  held.splice(apiCalls[0].body.index, 1);
+  srv.rows.splice(apiCalls[0].body.index, 1);
   // A drag rewrites the playlist from the queue — without the desk row.
   apiCalls.length = 0;
-  Q.moveInPlayOrder(1, 3);
+  const from = store.playerQueue.findIndex((t, i) => i > 0 && !t.desk);
+  Q.moveInPlayOrder(from, store.playerQueue.length - 1);
   await flush(20);
-  const put = apiCalls.find((c) => c.path.endsWith('/replace-by-name'));
+  const put = apiCalls.find((c) => c.path.endsWith('/reorder'));
   assert.ok(put, 'the drag is mirrored');
-  assert.ok(!put.body.tracks.some((t) => t.name.startsWith('outside')), JSON.stringify(put.body.tracks));
+  assert.deepEqual([...put.body.song_ids].sort(), srv.rows.map((r) => r.id).sort(), 'a permutation of the playlist');
+  assert.ok(!srv.names().some((n) => n.startsWith('outside')), srv.names().join());
+  assert.ok(!apiCalls.some((c) => c.path.endsWith('/replace-by-name')));
   restore();
 });
 
@@ -2686,15 +2688,29 @@ test('reach outside works while the previous transition is still fading', async 
 });
 
 // ── review fixes ──
-/** A fake named playlist on the server: adds append, replace-by-name replaces. */
-function server(names) {
-  const rows = names.map((n) => ({ name: n, artist: 'a' }));
+/** A fake named playlist on the server: song ids, adds append, reorder checks what was read. */
+function server(initial) {
+  let n = 0;
+  const mk = (t) => ({ id: `id${++n}`, name: t.name, artist: t.artist });
+  const rows = initial.map((name) => mk({ name, artist: 'a' }));
+  const srv = { rows, add: (t) => rows.push(mk(t)), names: () => rows.map((r) => r.name), conflicts: 0, puts: 0, onRead: null };
   apiFake = (u, o) => {
-    if (u.pathname === '/api/library/playlist/pl1') return { tracks: rows.slice() };
-    if (u.pathname.endsWith('/replace-by-name')) { const b = JSON.parse(o.body); rows.splice(0, rows.length, ...b.tracks); return { ok: true }; }
+    if (u.pathname === '/api/library/playlist/pl1') {
+      const tracks = rows.map((r) => ({ ...r }));
+      const hook = srv.onRead; srv.onRead = null;
+      if (hook) hook();
+      return { tracks };
+    }
+    if (u.pathname.endsWith('/pl1/reorder')) {
+      const b = JSON.parse(o.body);
+      srv.puts++;
+      if (JSON.stringify(b.read_ids) !== JSON.stringify(rows.map((r) => r.id))) { srv.conflicts++; return { __status: 409, detail: 'changed' }; }
+      rows.splice(0, rows.length, ...b.song_ids.map((id) => rows.find((r) => r.id === id)));
+      return { ok: true };
+    }
     return null;
   };
-  return { rows, add: (t) => rows.push({ name: t.name, artist: t.artist }), names: () => rows.map((r) => r.name) };
+  return srv;
 }
 async function namedSet() {
   await fresh({ n: 3 });
@@ -2733,14 +2749,77 @@ for (const [how, reload] of [['', false], [', after a save and restore of the qu
   });
 }
 
-test('a drag writes nothing when it would drop a row the server holds', async () => {
+test('a drag keeps a row the queue does not show, and is not refused', async () => {
   const srv = await namedSet();
   srv.add({ name: 'from-the-phone', artist: 'a' });
-  apiCalls.length = 0;
+  const before = srv.names();
   await drag();
-  assert.ok(!apiCalls.some((c) => c.path.endsWith('/replace-by-name')), JSON.stringify(apiCalls));
+  assert.notDeepEqual(srv.names(), before, 'the order was written');
+  assert.deepEqual([...srv.names()].sort(), [...before].sort());
   restore();
 });
+
+test('a playlist changed between read and write is read again, once', async () => {
+  const srv = await namedSet();
+  srv.onRead = () => srv.add({ name: 'added-meanwhile', artist: 'a' });
+  await drag();
+  assert.equal(srv.conflicts, 1);
+  assert.equal(srv.puts, 2);
+  assert.ok(srv.names().includes('added-meanwhile'));
+  assert.equal(srv.names().at(-1), 'added-meanwhile');
+  restore();
+});
+
+test('two quick drags are written one after the other', async () => {
+  const srv = await namedSet();
+  apiCalls.length = 0;
+  let release;
+  const gate = new Promise((res) => { release = res; });
+  const fake = apiFake;              // the server is slow: the first read is still out
+  apiFake = (u, o) => ((o.method || 'GET') === 'GET' ? gate.then(() => fake(u, o)) : fake(u, o));
+  Q.moveInPlayOrder(3, 1);           // two playlist rows, one after the other
+  Q.moveInPlayOrder(2, 1);
+  await flush(20);
+  assert.equal(apiCalls.length, 1, 'the second drag waits for the first');
+  release();
+  await flush(40);
+  assert.deepEqual(apiCalls.map((c) => c.method), ['GET', 'PUT', 'GET', 'PUT'], JSON.stringify([names(), apiCalls]));
+  assert.equal(srv.conflicts, 0);
+  restore();
+});
+
+test('a desk row is unmarked as soon as it is placed in the playlist', async () => {
+  const srv = await namedSet();
+  const place = await Q.snapshotPlayingPlaylist('pl1');
+  const row = store.playerQueue.find((t) => t.name === 'added');
+  row.smartAdded = true;
+  srv.add(row);
+  place(row);
+  const marked = store.playerQueue.filter((t) => t.name === 'added' && !('desk' in t) && !('smartAdded' in t));
+  assert.equal(marked.length, 1, 'the playlist row carries no mark');
+  restore();
+});
+
+for (const branch of ['rename', 'copy']) {
+  test(`save as playlist (${branch}) unmarks the desk rows`, async () => {
+    await fresh({ n: 3 });
+    store.playlistMode = branch === 'rename' ? { id: 'tmp', name: 'Up Next' } : null;
+    let made = false;
+    apiFake = (u, o) => {
+      if (u.pathname === '/api/library/playlists') return { playlists: made ? [{ id: 'new', name: 'zz-saved' }] : [] };
+      if (u.pathname === '/api/library/playlist' && o.method === 'POST') { made = true; return { id: 'new' }; }
+      if (u.pathname.startsWith('/api/library/')) return { id: 'x', name: '__upnext_t', tracks: [] };
+      return null;
+    };
+    P.deskInsert({ name: 'added', artist: 'a' });
+    await flush();
+    assert.ok(store.playerQueue.some((t) => t.desk));
+    await Q.saveQueueAsPlaylist({}, async () => 'zz-saved');
+    assert.equal(store.playlistMode?.name, 'zz-saved');
+    assert.ok(!store.playerQueue.some((t) => t.desk));
+    restore();
+  });
+}
 
 let slowN = 0;
 /** Smart set whose pool is one chosen playlist; `answer` releases it. */
@@ -2807,5 +2886,27 @@ test('at the end of the queue, the setting turned off meanwhile is honoured', as
   p.answer();
   await flush(12);
   assert.ok(!names().includes('r-off'), names().join());
+  poolOff();
+});
+
+test('at the end of the queue, a desk mix started meanwhile is left to itself', async () => {
+  const p = await slowPool([84], [DJ('r-mix', 84)]);
+  store.playerQueue.unshift({ name: 'earlier', artist: 'a' });   // a played row to mix back into
+  store.playerIndex = 1;
+  const { markPlayed } = await import('../../static/js/djmix.js');
+  markPlayed(store.playerQueue[0]);
+  P.nextTrack({ reason: 'ended' });          // the request goes out
+  await flush();
+  const key = await lendAndLoad(0);
+  await el(key).play();
+  await flush();
+  assert.equal(P.deskBeginMix(), true, 'the mix starts');
+  const playing = store.playerIndex;
+  p.answer();
+  await flush(12);
+  assert.ok(!names().includes('r-mix'), names().join());
+  assert.equal(store.playerIndex, playing);
+  assert.equal(P.deskInfo().mix != null || P.deskInfo().crossfading, true, 'still mixing');
+  P.deskEndMix(true);
   poolOff();
 });

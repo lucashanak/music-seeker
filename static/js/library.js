@@ -605,9 +605,11 @@ async function _commitLibReorder(playlistId, from, to) {
   if (filter) filter._refreshCoverage();
   _setLibDetailCount();
   const songIds = currentLibPlaylistTracks.map(t => t.id).filter(Boolean);
+  const before = songIds.slice();                       // what was drawn before this drag
+  before.splice(from, 0, ...before.splice(to, 1));
   try {
     await apiJson(`/api/library/playlist/${playlistId}/reorder`, {
-      method: 'PUT', body: { song_ids: songIds },
+      method: 'PUT', body: { song_ids: songIds, read_ids: before },
     });
   } catch (e) {
     showToast('Failed to reorder — reloading');
