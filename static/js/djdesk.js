@@ -1147,7 +1147,7 @@ function _onKey(e) {
     // those anyway), and so does the Auto / Manual radio group, which handles them on
     // its own element — a stop here, in the capture phase, would never let them reach it.
     const a = document.activeElement;
-    const own = a && (['INPUT', 'SELECT', 'TEXTAREA'].includes(a.tagName) || a.isContentEditable || a.closest?.('#ddMode'));
+    const own = a && (['INPUT', 'SELECT', 'TEXTAREA'].includes(a.tagName) || a.isContentEditable || a.closest?.('#ddMode, #ddTabs'));
     if (!own) e.stopPropagation();       // no preventDefault: the lists still scroll
     return;
   }

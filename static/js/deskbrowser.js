@@ -173,7 +173,7 @@ export function render(force) {
     const order = playOrder();
     const at = order.indexOf(info.index);
     const upcoming = at >= 0 ? order.slice(at) : order;
-    paint($('#ddQueue'), upcoming.slice(0, Math.max(200, shown)).map((i, n) =>
+    paint($('#ddQueue'), upcoming.slice(0, 150 + shown).map((i, n) =>
       rowHtml(q[i], { qi: i, pos: n === 0 ? '▶' : n, info, loaded })), upcoming.length, 'The queue is empty.');
     sub(upcoming.length ? `${upcoming.length - 1} to come${store.shuffleEnabled ? ' · shuffle' : ''}` : '');
     return;
@@ -215,7 +215,7 @@ export function render(force) {
     const match = (it) => !text || `${it.artist} ${it.name}`.toLowerCase().includes(text);
     if (tab === 'library') {
       const found = (s.items || []).filter(match);
-      paintRefs(found.map((it) => [it, []]), s.error ? 'Could not load the library.' : s.items ? 'No downloaded track with BPM.' : 'Loading…', info, loaded);
+      paintRefs(found.map((it) => [it, []]), s.error ? 'Could not load the library.' : s.items ? 'No analysed track found in your download folder.' : 'Loading…', info, loaded);
       sub(s.items ? `${found.length} tracks with BPM` : '');
       return;
     }

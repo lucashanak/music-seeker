@@ -53,6 +53,16 @@ def test_matches_the_downloader_file_names_and_shape(tmp_path):
     assert data["fields"] == desklib.FIELDS
 
 
+def test_a_leading_track_number_still_matches_and_the_rest_is_counted(tmp_path):
+    put(tmp_path, "me", "A", "B", "03 - Intro.flac")
+    put(tmp_path, "me", "A", "B", "04. Outro.mp3")
+    put(tmp_path, "me", "A", "B", "1999.flac")
+    put(tmp_path, "me", "A", "B", "Never analysed.flac")
+    data, got = rows(tmp_path, "me", [entry("Intro", "A"), entry("Outro", "A"), entry("1999", "A")])
+    assert sorted(r["name"] for r in got) == ["1999", "Intro", "Outro"]
+    assert (data["files"], data["unmatched"]) == (4, 1)
+
+
 def test_unknown_energy_stays_null(tmp_path):
     for n in ("None", "Old"):
         put(tmp_path, "me", "A", "B", f"{n}.flac")

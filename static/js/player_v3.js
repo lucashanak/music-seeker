@@ -262,10 +262,11 @@ function _curDjData() {
 function _queueRanked(data) {
   return rankSmartCandidates(store.playerQueue, store.playerIndex, data, _djSetting('smart_queue', 'off'), false);
 }
+const _tempoBand = () => parseFloat(_djSetting('dj_tempo_band', '8')) || 8;
 function _queueHasSuitable(data) {
   const q = store.playerQueue, cur = q[store.playerIndex];
   const f = deskdata.filters();
-  const band = parseFloat(_djSetting('dj_tempo_band', '8')) || 8;
+  const band = _tempoBand();
   return _queueRanked(data).some(({ index }) => deskpool.isSuitable(f, data, cur, q[index],
     getDjData(_decodeEntities(q[index].name || ''), _decodeEntities(q[index].artist || '')), band));
 }
@@ -277,9 +278,11 @@ async function _outsidePick(data) {
   const f = { ...deskdata.filters(), hidePlayed: true }; // never a repeat, whatever the list shows
   const played = deskdata.playedKeys();
   const inQueue = new Set(store.playerQueue.map(deskpool.songKey));
+  // The same "suitable" as the queue check: a pick that check would reject is no pick.
+  const band = _tempoBand();
   const cands = deskpool.dedupe(items, inQueue).filter((it) => {
     const d = deskdata.dataOf(it);
-    return d && d.bpm > 0 && deskpool.passes(f, data, cur, it, d, played);
+    return d && d.bpm > 0 && deskpool.isSuitable(f, data, cur, it, d, band) && deskpool.passes(f, data, cur, it, d, played);
   });
   const virtual = [cur, ...cands];
   const top = rankSmartCandidates(virtual, 0, data, _djSetting('smart_queue', 'off'), false, { lookup: deskdata.dataOf })[0];
@@ -315,6 +318,7 @@ function _retryOutside() {
 export function reachOutside() {
   if (_outsideWait || !_outsideAllowed()) return _outsideWait;
   if (_outsideBusy()) { _retryOutside(); return null; }
+  if (_upcomingItem()?.smartAdded) return null;   // one pick is already waiting
   const q = store.playerQueue, cur = q[store.playerIndex];
   const data = _curDjData();
   if (!cur || !data?.bpm || _queueHasSuitable(data)) return null;
@@ -340,6 +344,10 @@ function _outsideAtEnd() {
     .catch(() => null).then((item) => {
       _outsideTerminal = false;
       if (gen !== _loadGen || store.playerQueue !== q || store.remoteTarget || store.castDevice) return;
+      if (_deskMix) return;                     // the desk's own mix settles what plays
+      // The wait was long: a next picked or queued meanwhile, or shuffle / repeat / radio
+      // switched on, comes first.
+      if (!_outsideAllowed() || _upcomingIdx() != null) { nextTrack({ reason: 'ended' }); return; }
       if (!item) { _autofillFromRecs(); return; }
       markPlayed(q[store.playerIndex]);
       _deskSplice(item, q.length, true);
@@ -3724,7 +3732,8 @@ export function init() {
       return;
     }
     const item = store.playerIndex >= 0 ? store.playerQueue[store.playerIndex] : null;
-    if (!item || !store.playlistMode || item.desk) return;
+    if (!item || !store.playlistMode) return;
+    if (item.desk) { showToast('Not in this playlist'); return; }
     try {
       const cleanName = _decodeEntities(item.name || '');
       const cleanArtist = _decodeEntities(item.artist || '');

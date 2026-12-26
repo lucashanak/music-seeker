@@ -55,6 +55,104 @@ async function playlist(name, tracks) {
 }
 const rowsOf = async (id) => ((await api(`/api/library/playlist/${id}`)).tracks || []).map((t) => t.name);
 
+/** A desk row that really joins a playlist must survive the next drag: both ways in. */
+async function playlistFlows(vp, page, base) {
+  const extra = row(local[5]);
+  const settle = () => page.waitForTimeout(2500);
+  const setQueue = (mode) => page.evaluate(([tracks, mode]) => {
+    const { store, queue } = window.__m;
+    store.playlistMode = mode; store.playerQueue = tracks.map((t) => ({ ...t })); store.playerIndex = 0;
+    queue.resetShuffleOrder();
+  }, [PLAYING, mode]);
+  const addDeskRow = () => page.evaluate((t) => { window.__m.eng.deskInsert({ ...t }); }, extra);
+  const saveRestoreDrag = async () => {
+    await page.evaluate(() => {
+      const { store, queue } = window.__m;
+      store.playerQueue = JSON.parse(JSON.stringify(store.playerQueue));
+      queue.moveInPlayOrder(1, store.playerQueue.length - 1);
+    });
+    await settle();
+  };
+
+  // a) "add to playlist" for the playing named playlist
+  const a = await playlist(`zz-desk-add-${vp}-${Date.now()}`, PLAYING);
+  await setQueue(a);
+  await addDeskRow();
+  const placed = await page.evaluate(async ([id, t]) => {
+    const { store, queue } = window.__m;
+    const item = store.playerQueue.find((r) => r.name === t.name);
+    const place = await queue.snapshotPlayingPlaylist(id);
+    const { apiJson } = await import(`/static/js/api.js?v=${[...document.scripts].map((x) => x.src).find((x) => /app\.js\?v=/.test(x)).split('?v=')[1]}`);
+    await apiJson(`/api/library/playlist/${id}/add-by-name`, { method: 'POST', body: { name: item.name, artist: item.artist, album: '' } });
+    return place ? place(item) : null;
+  }, [a.id, extra]);
+  const added = await rowsOf(a.id);
+  await saveRestoreDrag();
+  const dragged = await rowsOf(a.id);
+  check(vp, 'desk row added to the playlist survives a drag', placed === true && added.includes(extra.name) && dragged.includes(extra.name) && dragged.length === added.length, { placed, added, dragged });
+
+  // b) Up Next with a desk row, "Save as playlist" (rename), then a drag
+  for (const [kind, mode] of [['rename', await upNext(vp)], ['copy', a]]) {
+    await setQueue(mode);
+    if (kind === 'rename') await page.evaluate(() => window.__m.queue.mirrorQueueToTemp());
+    await addDeskRow();
+    await settle();
+    const name = `zz-desk-save-${kind}-${vp}-${Date.now()}`;
+    await page.evaluate(() => window.__m.queue.openQueuePanel());
+    await page.evaluate(() => document.querySelector('#queuePanelSave').click());
+    const input = page.locator('input[placeholder="Playlist name"]');
+    await input.waitFor({ timeout: 10000 });
+    await input.fill(name);
+    await input.press('Enter');
+    await page.waitForFunction((n) => window.__m.store.playlistMode?.name === n, name, { timeout: 60000 });
+    const saved = await page.evaluate(() => window.__m.store.playlistMode);
+    made.push(saved.id);
+    await settle();
+    const held = await rowsOf(saved.id);
+    await saveRestoreDrag();
+    const after = await rowsOf(saved.id);
+    check(vp, `save as playlist (${kind}): the desk row survives a drag`, held.includes(extra.name) && after.includes(extra.name) && after.length === held.length, { held, after });
+    await page.evaluate(() => { window.__m.queue.closeQueuePanel(); });
+    await page.waitForTimeout(500);
+  }
+}
+
+/** A desk row is not in the playlist: neither engine may offer to remove it from there. */
+async function deskRowRemoval(vp, s, page) {
+  const sent = [];
+  await s.context.route('**/remove-by-name', (r) => { sent.push(r.request().postData()); return r.fulfill({ status: 200, contentType: 'application/json', body: '{}' }); });
+  for (const engine of ['dj', 'classic']) {
+    await page.evaluate((e) => localStorage.setItem('ms_player_engine', e), engine);
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForTimeout(2500);
+    const menu = await page.evaluate(async (t) => {
+      const v = [...document.scripts].map((x) => x.src).find((x) => /app\.js\?v=/.test(x)).split('?v=')[1];
+      const imp = (f) => import(`/static/js/${f}.js?v=${v}`);
+      const { store } = await imp('store'); await (await imp('player_active')).getPlayerModule();
+      const q = await imp('queue');
+      store.playlistMode = { id: 'none', name: 'Some playlist' };
+      store.playerQueue = [{ ...t, desk: true }]; store.playerIndex = 0;
+      q.openQueuePanel();
+      await new Promise((r) => setTimeout(r, 700));
+      [...document.querySelectorAll('.queue-item[data-qi="0"]')].find((r) => r.offsetParent !== null || r.closest('#queuePanel')).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 300, clientY: 300 }));
+      await new Promise((r) => setTimeout(r, 700));
+      const text = document.body.innerText;
+      const out = { opened: text.includes('Remove from queue'), offered: text.includes('Remove from playlist') };
+      document.querySelector('#playerRemoveFromPlaylist').click();
+      await new Promise((r) => setTimeout(r, 1000));
+      return out;
+    }, PLAYING[0]);
+    check(vp, `${engine}: desk row menu has no "Remove from playlist"`, menu.opened && !menu.offered, menu);
+    check(vp, `${engine}: the player button sends nothing for a desk row`, sent.length === 0, sent);
+    sent.length = 0;
+  }
+}
+
+async function upNext(vp) {
+  const p = await playlist(`zz-desk-upnext-${vp}-${Date.now()}`, []);
+  return { id: p.id, name: 'Up Next' };
+}
+
 async function run(vp, mine, other) {
   const s = await open({ viewport: vp, device: 'deskbrowser', login: true, worktree: TREE });
   const { page } = s;
@@ -174,6 +272,27 @@ async function run(vp, mine, other) {
     const after = await rowsOf(mine.id);
     check(vp, 'the playing playlist is unchanged on the server', JSON.stringify(after) === JSON.stringify(before), { before, after });
 
+    // Keyboard: the arrow keys walk the tabs.
+    await page.focus('#ddTabs [data-tab="playlists"]');
+    await page.keyboard.press('ArrowRight');
+    const focused = await page.evaluate(() => [document.activeElement?.dataset?.tab, document.querySelector('#ddTabs [aria-selected="true"]')?.dataset.tab]);
+    check(vp, 'keyboard: ArrowRight moves to the next tab', focused[0] === 'library' && focused[1] === 'library', focused);
+
+    // Show more on a long queue.
+    await tabTo('queue');
+    await page.evaluate((t) => {
+      const { store } = window.__m, cur = store.playerQueue[store.playerIndex];
+      store.playlistMode = null;
+      store.playerQueue = [cur, ...Array.from({ length: 260 }, () => ({ ...t }))]; store.playerIndex = 0;
+    }, PLAYING[1]);
+    await page.waitForFunction(() => document.querySelectorAll('#ddQueue .dd-row').length >= 200, null, { timeout: 15000 });
+    await page.click('#ddQueue [data-more]');
+    await page.waitForTimeout(1000);
+    const long = await page.locator('#ddQueue .dd-row').count();
+    check(vp, 'show more adds rows on a long queue', long === 250, String(long));
+
+    await playlistFlows(vp, page, before);
+
     // Reach outside: a one-track queue goes on with a matched track.
     await page.evaluate(async (t) => {
       const { store, eng } = window.__m;
@@ -191,6 +310,7 @@ async function run(vp, mine, other) {
     await page.evaluate(() => { const i = window.__m.eng.deskInfo(), el = window.__m.eng.deskGraph().els[i.active]; if (Number.isFinite(el.duration)) el.currentTime = el.duration - 25; });
     await page.waitForFunction(() => window.__m.store.playerIndex === 1, null, { timeout: 60000 }).catch(() => {});
     check(vp, 'reach outside: playback continues with it', await page.evaluate(() => window.__m.store.playerIndex === 1));
+    if (vp === 'desktop') await deskRowRemoval(vp, s, page);
     check(vp, 'no page errors', !s.errors.length, s.errors.slice(0, 3));
   } catch (e) {
     check(vp, 'scenario ran', false, String(e.message).split('\n')[0]);

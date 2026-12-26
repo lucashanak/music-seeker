@@ -510,6 +510,7 @@ export function placeAddedInPlaylist(item) {
     // An autoplay row still to come while the playlist is still playing: it MOVES
     // up. It now plays as the playlist's last track, and once, not twice.
     q.splice(r, 1);
+    clearDeskMarks([item]);
     q.splice(end, 0, item);
     _placed.add(item);
   } else {
@@ -518,6 +519,7 @@ export function placeAddedInPlaylist(item) {
     // would play again. Its playlist row lands behind the playing one instead, so
     // nothing in what plays next changes.
     const row = { ...item };
+    clearDeskMarks([row]);
     q.splice(end, 0, row);
     _placed.add(row);
     if (store.playerIndex >= end) store.playerIndex++;
@@ -529,6 +531,47 @@ export function placeAddedInPlaylist(item) {
   else _autoFirst = null;
   renderQueue();
   if (saveQueueDebounced) saveQueueDebounced();
+}
+
+/** These rows are in the playlist now: they are no longer the desk's queue-only rows. */
+export function clearDeskMarks(rows) {
+  for (const t of rows) if (t) { delete t.desk; delete t.smartAdded; }
+}
+
+/** The index "remove from playlist" sends for queue row `idx`; null when the row is the
+ *  desk's own and therefore not in the playlist at all. */
+export function playlistIndex(idx) {
+  return store.playerQueue[idx]?.desk ? null : mirrorIndex(store.playerQueue, idx);
+}
+
+// ── Rewriting a named playlist from the queue ──
+// A rewrite must never take away a row the server holds: a track added elsewhere, or a
+// desk row that joined the playlist by a path this page did not see. Read first; a desk
+// row the playlist holds is written back (and unmarked), and if anything else would
+// still be lost, nothing is written.
+let _namedMirror = Promise.resolve();
+function _mirrorNamedOrder(id) {
+  const rows = store.playerQueue.slice();
+  _namedMirror = _namedMirror.then(async () => {
+    const { apiJson } = await import('./api.js');
+    const pl = await apiJson(`/api/library/playlist/${encodeURIComponent(id)}`);
+    const left = ((pl && pl.tracks) || []).slice();
+    const take = (row) => {
+      const i = left.findIndex((t) => _sameSong(row, t));
+      if (i >= 0) left.splice(i, 1);
+      return i >= 0;
+    };
+    for (const row of rows) if (!row.desk) take(row);
+    const keep = rows.filter((row) => {
+      if (!row.desk) return true;
+      if (!take(row)) return false;
+      clearDeskMarks([row]);
+      return true;
+    });
+    if (left.length) { showToast('Order not saved: the playlist has tracks this queue does not'); return; }
+    const m = await import('./upnext.js');
+    await m.replaceByName(id, keep.map((t) => ({ name: t.name || '', artist: t.artist || '', album: t.album || '' })));
+  }).catch(() => { showToast('Order not saved to the playlist'); });
 }
 
 export function setPlayerRefs(refs) {
@@ -1282,10 +1325,7 @@ function _moveQueueItem(from, to) {
     // Up Next / Radio: through the serialised mirror, so it cannot cross a Play next.
     _mirrorOrderToTemp();
   } else if (store.playlistMode) {
-    const tracks = store.playerQueue.filter(t => !t.desk).map(t => ({
-      name: t.name || '', artist: t.artist || '', album: t.album || '',
-    }));
-    import('./upnext.js').then(m => m.replaceByName(store.playlistMode.id, tracks)).catch(() => {});
+    _mirrorNamedOrder(store.playlistMode.id);
   }
 }
 
@@ -1344,6 +1384,8 @@ export function init() {
           method: 'PUT', body: { name: name.trim() },
         });
         store.playlistMode = { id: store.playlistMode.id, name: name.trim() };
+        clearDeskMarks(store.playerQueue);      // the renamed playlist holds these rows
+        saveQueueDebounced();
         // Spawn a fresh Up Next for the next round of ad-hoc playback.
         const u = await import('./upnext.js');
         // Don't override playlistMode (now points to the named playlist),
@@ -1379,6 +1421,8 @@ export function init() {
         showToast(`Saved "${name.trim()}" (${added}/${tracks.length} tracks)`);
         if (remote) return;
         store.playlistMode = { id: pl.id, name: name.trim() };
+        clearDeskMarks(store.playerQueue);
+        saveQueueDebounced();
       }
       getPlayerModule().then(m => m.updatePlaylistBadge());
       const badge = $('#fpPlaylistBadge');

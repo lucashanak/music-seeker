@@ -2576,6 +2576,8 @@ const names = () => store.playerQueue.map((t) => t.name);
 test('deskInsert: into the queue only — nothing is written to the named playlist', async () => {
   await fresh({ n: 3 });
   store.playlistMode = { id: 'pl1', name: 'MyZouk' };
+  const held = names().map((n) => ({ name: n, artist: 'a' }));
+  apiFake = (u) => (u.pathname === '/api/library/playlist/pl1' ? { tracks: held.slice() } : null);
   apiCalls.length = 0;
   const same = store.playerQueue;
   const at = P.deskInsert({ name: 'outside', artist: 'x' });
@@ -2595,10 +2597,11 @@ test('deskInsert: into the queue only — nothing is written to the named playli
   await flush();
   assert.equal(apiCalls.length, 1);
   assert.equal(apiCalls[0].body.index, last - 1);
+  held.splice(apiCalls[0].body.index, 1);
   // A drag rewrites the playlist from the queue — without the desk row.
   apiCalls.length = 0;
   Q.moveInPlayOrder(1, 3);
-  await flush();
+  await flush(20);
   const put = apiCalls.find((c) => c.path.endsWith('/replace-by-name'));
   assert.ok(put, 'the drag is mirrored');
   assert.ok(!put.body.tracks.some((t) => t.name.startsWith('outside')), JSON.stringify(put.body.tracks));
@@ -2666,7 +2669,7 @@ for (const [why, arrange, opts] of [
 }
 
 test('reach outside works while the previous transition is still fading', async () => {
-  await smartSet([84, 130, 132]);
+  await smartSet([84, 86, 132]);
   store.playerQueue.length = 2;
   const inKey = other(P.deskInfo().active);
   const incoming = () => el(inKey).src.includes(encodeURIComponent(store.playerQueue[1].name));
@@ -2680,4 +2683,129 @@ test('reach outside works while the previous transition is still fading', async 
   await flush();
   assert.ok(names().includes('lib-good'), names().join());
   restore();
+});
+
+// ── review fixes ──
+/** A fake named playlist on the server: adds append, replace-by-name replaces. */
+function server(names) {
+  const rows = names.map((n) => ({ name: n, artist: 'a' }));
+  apiFake = (u, o) => {
+    if (u.pathname === '/api/library/playlist/pl1') return { tracks: rows.slice() };
+    if (u.pathname.endsWith('/replace-by-name')) { const b = JSON.parse(o.body); rows.splice(0, rows.length, ...b.tracks); return { ok: true }; }
+    return null;
+  };
+  return { rows, add: (t) => rows.push({ name: t.name, artist: t.artist }), names: () => rows.map((r) => r.name) };
+}
+async function namedSet() {
+  await fresh({ n: 3 });
+  store.playlistMode = { id: 'pl1', name: 'MyZouk' };
+  const srv = server(names());
+  P.deskInsert({ name: 'added', artist: 'a' });
+  await flush();
+  return srv;
+}
+const drag = async () => { Q.moveInPlayOrder(1, store.playerQueue.length - 1); await flush(20); };
+const restoreQueue = () => { store.playerQueue = JSON.parse(JSON.stringify(store.playerQueue)); };
+
+for (const [how, reload] of [['', false], [', after a save and restore of the queue', true]]) {
+  test(`a desk row added to the playing playlist survives the next drag${how}`, async () => {
+    const srv = await namedSet();
+    const place = await Q.snapshotPlayingPlaylist('pl1');
+    assert.ok(place);
+    const row = store.playerQueue.find((t) => t.name === 'added');
+    srv.add(row);
+    place(row);
+    if (reload) restoreQueue();
+    await drag();
+    assert.ok(srv.names().includes('added'), srv.names().join());
+    assert.equal(srv.rows.length, 4);
+    restore();
+  });
+  test(`a desk row the server got by another path survives a drag${how}`, async () => {
+    const srv = await namedSet();
+    srv.add({ name: 'added', artist: 'a' });
+    if (reload) restoreQueue();
+    await drag();
+    assert.ok(srv.names().includes('added'), srv.names().join());
+    assert.equal(srv.rows.length, 4);
+    assert.ok(!store.playerQueue.some((t) => t.desk), 'the mark is healed');
+    restore();
+  });
+}
+
+test('a drag writes nothing when it would drop a row the server holds', async () => {
+  const srv = await namedSet();
+  srv.add({ name: 'from-the-phone', artist: 'a' });
+  apiCalls.length = 0;
+  await drag();
+  assert.ok(!apiCalls.some((c) => c.path.endsWith('/replace-by-name')), JSON.stringify(apiCalls));
+  restore();
+});
+
+let slowN = 0;
+/** Smart set whose pool is one chosen playlist; `answer` releases it. */
+async function slowPool(queueBpms, pool) {
+  const { primeBpmCache } = await import('../../static/js/bpm.js');
+  await smartSet(queueBpms);
+  primeBpmCache(pool);
+  const id = `slow${++slowN}`;
+  let answer;
+  const gate = new Promise((res) => { answer = () => res({ tracks: pool.map((t) => ({ name: t.name, artist: t.artist })) }); });
+  localStorage.setItem('ms_desk_pool', 'lists');
+  localStorage.setItem('ms_desk_lists', JSON.stringify([id]));
+  apiFake = (u) => (u.pathname === `/api/library/playlist/${id}` ? gate : null);
+  return { answer };
+}
+const poolOff = () => { localStorage.setItem('ms_desk_pool', 'queue'); localStorage.setItem('ms_desk_filters', ''); restore(); };
+
+test('reach outside adds nothing when nothing in the pool is within reach', async () => {
+  const p = await slowPool([84, 130], [DJ('r-far', 120), DJ('r-far2', 124)]);
+  p.answer();
+  for (let k = 0; k < 4; k++) { await P.reachOutside(); await flush(); }
+  assert.equal(store.playerQueue.length, 2, names().join());
+  poolOff();
+});
+
+test('reach outside does not add a second pick while one is waiting', async () => {
+  const other84 = { ...DJ('r-other', 84), artist: 'z' };
+  const p = await slowPool([84, 130], [DJ('r-first', 84), other84]);
+  p.answer();
+  localStorage.setItem('ms_desk_filters', '');
+  await P.reachOutside();
+  await flush();
+  assert.equal(store.playerQueue.length, 3, names().join());
+  // The waiting pick no longer passes (a filter changed): still no second one.
+  localStorage.setItem('ms_desk_filters', JSON.stringify({ noSameArtist: true }));
+  await P.reachOutside();
+  await flush();
+  assert.equal(store.playerQueue.length, 3, names().join());
+  poolOff();
+});
+
+for (const [what, meanwhile, expected] of [
+  ['a next picked by hand', () => { const at = P.deskInsert({ name: 'my-pick', artist: 'x' }, { asNext: true }); assert.equal(P.deskSetNext(at), true); }, 'my-pick'],
+  ['a track queued meanwhile', () => { store.playerQueue.push({ name: 'my-queued', artist: 'x' }); }, 'my-queued'],
+]) {
+  test(`at the end of the queue, ${what} beats the pick still on its way`, async () => {
+    const p = await slowPool([84], [DJ('r-late', 84)]);
+    P.nextTrack({ reason: 'ended' });
+    await flush();
+    meanwhile();
+    p.answer();
+    await flush(12);
+    assert.equal(store.playerQueue[store.playerIndex].name, expected, names().join());
+    assert.ok(!names().includes('r-late'), names().join());
+    poolOff();
+  });
+}
+
+test('at the end of the queue, the setting turned off meanwhile is honoured', async () => {
+  const p = await slowPool([84], [DJ('r-off', 84)]);
+  P.nextTrack({ reason: 'ended' });
+  await flush();
+  localStorage.setItem('ms_desk_outside', '0');
+  p.answer();
+  await flush(12);
+  assert.ok(!names().includes('r-off'), names().join());
+  poolOff();
 });

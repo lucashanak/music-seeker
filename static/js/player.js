@@ -6,7 +6,7 @@ import { apiJson, mixPlayUrl, freshStreamToken, freshStreamTokenWithin, MIX_TOKE
 import { mixLog, watchMixSrc, watchMixEvents } from './mixlog.js';
 import { isMixStreamSrc, isPrematureMixEnd, mixKnownDuration, mixStatus, awaitFinished, keepMixAlive, planMixSeek, toastSeekBeyondBuilt, explainMixFailure, resumeWhenBuilt, streamTokenExpired, streamTokenExp, tokenExpired, withStreamToken, finishedMixSrc, isHlsSrc } from './mixstream.js';
 import { openModal } from './downloads.js';
-import { renderQueue, shuffleNext, shufflePrev, peekShuffleNext, adoptShuffleIndex, resetShuffleOrder, serializeShuffleOrder, restoreShuffleOrder, autoplayStart, markAutoplayStart, appendAutoplayRows, capAutoplayTail, snapshotPlayingPlaylist } from './queue.js';
+import { renderQueue, shuffleNext, shufflePrev, peekShuffleNext, adoptShuffleIndex, resetShuffleOrder, serializeShuffleOrder, restoreShuffleOrder, autoplayStart, markAutoplayStart, appendAutoplayRows, capAutoplayTail, snapshotPlayingPlaylist, playlistIndex } from './queue.js';
 import { syncFullPlayer, syncMuteUI, syncSourceLabel } from './fullplayer.js';
 import { getCachedUrl, waitForCache, prefetchUpcoming, cleanup as prefetchCleanup, pausePrefetch, resumePrefetch, streamQuality } from './prefetch.js';
 import * as cast from './cast.js';
@@ -1469,11 +1469,13 @@ export function init() {
     const idx = store.playerIndex;
     const item = idx >= 0 ? store.playerQueue[idx] : null;
     if (!item || !store.playlistMode) return;
+    const at = playlistIndex(idx);
+    if (at == null) { showToast('Not in this playlist'); return; }
     try {
       const cleanName = _decodeEntities(item.name || '');
       const cleanArtist = _decodeEntities(item.artist || '');
       await apiJson(`/api/library/playlist/${store.playlistMode.id}/remove-by-name`, {
-        method: 'POST', body: { name: cleanName, artist: cleanArtist, index: idx },
+        method: 'POST', body: { name: cleanName, artist: cleanArtist, index: at },
       });
       showToast(`Removed from ${store.playlistMode.name}`);
       // Mirror the backend removal in the local queue / now-playing UI.
