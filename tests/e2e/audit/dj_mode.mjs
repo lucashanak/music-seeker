@@ -22,7 +22,7 @@ import pw from '/home/lucas/music-seeker/node_modules/playwright/index.js';
 import { serveWorktree, URL as BASE, USER, PASS } from '/home/lucas/music-seeker/tests/e2e/audit/helpers.mjs';
 
 const { chromium } = pw;
-const TREE = process.argv.includes('--tree') ? '/home/lucas/music-seeker' : null;
+const TREE = process.argv.includes('--tree') ? new URL('../../..', import.meta.url).pathname.replace(/\/$/, '') : null;
 const want = process.argv.slice(2).filter(a => !a.startsWith('--'));
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
