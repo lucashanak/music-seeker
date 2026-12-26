@@ -1,5 +1,8 @@
 """POST /api/library/playlist/{id}/replace-by-name — the write behind Up Next.
 
+The playlists here are temp queues: a user's own playlist is refused any rewrite by
+name that would drop a row (tests/test_playlist_order.py and the last test here).
+
 An explicit empty list clears the playlist (Clear on Up Next, also the remote
 target's queue_op clear); a non-empty list none of whose names matched is still
 never applied. Navidrome refuses a write with HTTP 200 + status "failed", and a
@@ -19,6 +22,12 @@ def names(monkeypatch):
     async def fake_find(name, artist="", album=""):
         return KNOWN.get(name)
     monkeypatch.setattr(library, "find_song_id", fake_find)
+
+
+@pytest.fixture(autouse=True)
+def temp_queues(env):
+    fake, _ = env
+    fake.title = {p: f"__upnext_alice_{p}" for p in fake.pl}
 
 
 def _replace(client, pid, names_):
@@ -84,3 +93,11 @@ def test_a_read_only_playlist_answers_an_error_and_is_untouched(env):
         r = _replace(c, "R", names_)
         assert r.status_code == 502, names_
         assert fake.pl["R"] == ["5"]
+
+
+def test_a_users_own_playlist_is_not_emptied_by_name(env):
+    fake, c = env
+    fake.title = {}
+    assert _replace(c, "A", []).status_code == 409
+    assert _replace(c, "A", ["seven", "unknown"]).status_code == 409
+    assert fake.pl["A"] == ["1", "2", "3", "4"]

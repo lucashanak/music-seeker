@@ -344,7 +344,6 @@ function _outsideAtEnd() {
     .catch(() => null).then((item) => {
       _outsideTerminal = false;
       if (gen !== _loadGen || store.playerQueue !== q || store.remoteTarget || store.castDevice) return;
-      if (_deskMix) return;                     // the desk's own mix settles what plays
       // The wait was long: a next picked or queued meanwhile, or shuffle / repeat / radio
       // switched on, comes first.
       if (!_outsideAllowed() || _upcomingIdx() != null) { nextTrack({ reason: 'ended' }); return; }

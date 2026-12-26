@@ -1,3 +1,4 @@
+from collections import Counter
 import hashlib
 import os
 import re
@@ -561,6 +562,18 @@ async def reorder_playlist(playlist_id: str, song_ids: list[str]) -> bool:
             raise
 
 
+async def reorder_if_unchanged(playlist_id: str, read_ids: list[str], song_ids: list[str]) -> bool | None:
+    """reorder_playlist, only while the playlist still is what the caller read — under
+    one hold of the lock. None when it changed (nothing written)."""
+    async with playlist_lock(playlist_id):
+        pl = await get_playlist(playlist_id)
+        if not pl:
+            return False
+        if [t.get("id") for t in pl["tracks"]] != read_ids:
+            return None
+        return await reorder_playlist(playlist_id, song_ids)
+
+
 async def _undo_append(playlist_id: str, old: list[str], tail: list[str], wanted: list[str]) -> bool:
     """After a failed reorder: remove what it appended, and ONLY that — the rows
     are stripped only when the playlist is exactly the old list plus a prefix of
@@ -1012,6 +1025,15 @@ async def replace_playlist_by_names(playlist_id: str, tracks: list[dict]) -> dic
     # original tracks intact. Only remove the originals after adds succeed.
     # Locked from here only: resolving the names above can take seconds.
     async with playlist_lock(playlist_id):
+        # By name a row Navidrome's search misses is simply gone. Tolerable for the
+        # per-device temp queues; a user's own playlist is refused instead.
+        pl = await get_playlist(playlist_id)
+        if not pl:      # which playlist this is, and what it holds, is unknown: write nothing
+            return {"matched": 0, "missing": missing, "error": "Could not read the playlist"}
+        if not str(pl.get("name", "")).startswith((UPNEXT_PREFIX, RADIO_PREFIX)):
+            held = Counter(t.get("id") for t in pl["tracks"])
+            if missing or held - Counter(song_ids):
+                return {"matched": 0, "missing": missing, "refused": True}
         return await _replace_ids(playlist_id, song_ids, missing)
 
 

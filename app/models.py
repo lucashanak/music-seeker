@@ -143,6 +143,13 @@ class AddTracksByIdRequest(BaseModel):
     song_ids: list[str]
 
 
+class ReorderRequest(BaseModel):
+    song_ids: list[str]
+    # What the client read before it built song_ids. When given, the write happens only
+    # if the playlist still holds exactly that, and only as a reordering of it.
+    read_ids: list[str] | None = None
+
+
 class RemoveTracksRequest(BaseModel):
     indices: list[int]
 

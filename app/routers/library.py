@@ -1,3 +1,4 @@
+from collections import Counter
 from fastapi import APIRouter, HTTPException, Depends, Request
 
 import asyncio
@@ -11,7 +12,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from app.models import CreatePlaylistRequest, PlaylistDetailsRequest, PlaylistCoverRequest, AddTracksByIdRequest, RemoveTracksRequest, AddTrackByNameRequest, DeleteAlbumRequest, LikeRequest
+from app.models import CreatePlaylistRequest, PlaylistDetailsRequest, PlaylistCoverRequest, AddTracksByIdRequest, ReorderRequest, RemoveTracksRequest, AddTrackByNameRequest, DeleteAlbumRequest, LikeRequest
 from app.services import auth, library, downloader, player, navidrome_admin
 from app.services.jobs import create_job
 from app.dependencies import _get_device_id, bind_navidrome_creds
@@ -210,6 +211,8 @@ async def replace_playlist_by_name(playlist_id: str, req: ReplaceByNameRequest, 
     """Atomically replace a playlist's tracks by name/artist matching."""
     await _own_playlist(playlist_id, user)
     result = await library.replace_playlist_by_names(playlist_id, req.tracks)
+    if result.get("refused"):
+        raise HTTPException(409, "Not saved: rewriting by name would drop tracks from this playlist")
     if result.get("error"):
         raise HTTPException(502, result["error"])
     return result
@@ -323,10 +326,17 @@ async def delete_playlist_cover(playlist_id: str, user: dict = Depends(bind_navi
 
 
 @router.put("/playlist/{playlist_id}/reorder")
-async def reorder_playlist(playlist_id: str, req: AddTracksByIdRequest, user: dict = Depends(bind_navidrome_creds)):
+async def reorder_playlist(playlist_id: str, req: ReorderRequest, user: dict = Depends(bind_navidrome_creds)):
     """Reorder playlist tracks. Receives full ordered list of song_ids."""
     await _own_playlist(playlist_id, user)
-    ok = await library.reorder_playlist(playlist_id, req.song_ids)
+    if req.read_ids is None:
+        ok = await library.reorder_playlist(playlist_id, req.song_ids)
+    else:
+        if Counter(req.song_ids) != Counter(req.read_ids):
+            raise HTTPException(400, "A reorder must keep the same tracks")
+        ok = await library.reorder_if_unchanged(playlist_id, req.read_ids, req.song_ids)
+        if ok is None:
+            raise HTTPException(409, "The playlist changed meanwhile")
     if not ok:
         raise HTTPException(500, "Failed to reorder playlist")
     return {"status": "ok"}
