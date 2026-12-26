@@ -70,6 +70,18 @@ def test_by_name_still_rewrites_a_temp_queue(nd):
     assert nd.ids == ["b", "a", "d"]
 
 
+def test_by_name_writes_nothing_when_the_playlist_cannot_be_read(nd, monkeypatch):
+    reads = []
+
+    async def once_none(pid):
+        reads.append(pid)
+        return None if len(reads) == 1 else await nd.get_playlist(pid)
+
+    monkeypatch.setattr(library, "get_playlist", once_none)
+    assert by_name("c", "a")["error"]
+    assert nd.ids == ["a", "b", "c", "d"]
+
+
 def test_reorder_only_what_was_read(nd):
     ok = asyncio.run(library.reorder_if_unchanged("p", ["a", "b", "c", "d"], ["c", "a", "b", "d"]))
     assert ok is True and nd.ids == ["c", "a", "b", "d"]

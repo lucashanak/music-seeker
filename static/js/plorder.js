@@ -10,15 +10,17 @@ const exact = (s) => String(s || '').normalize('NFC').trim().toLowerCase();
 const loose = (s) => String(s || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
   .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').replace(/\s(feat|ft)\b\.?.*$/, ' ').replace(/[^\p{L}\p{N}]+/gu, '');
 
+// An online track is often spelled differently in Navidrome. A wrong pair here can
+// only misplace a row, never remove one.
+const LOOSE = (row, t) => {
+  const a = loose(row.artist), b = loose(t.artist);
+  return !!loose(row.name) && loose(row.name) === loose(t.name) && !!a && !!b && (a.includes(b) || b.includes(a));
+};
+
 const PASSES = [
   (row, t) => !!row.id && String(row.id) === String(t.id),
   (row, t) => exact(row.name) === exact(t.name) && exact(row.artist) === exact(t.artist),
-  // An online track is often spelled differently in Navidrome. A wrong pair here can
-  // only misplace a row, never remove one.
-  (row, t) => {
-    const a = loose(row.artist), b = loose(t.artist);
-    return !!loose(row.name) && loose(row.name) === loose(t.name) && !!a && !!b && (a.includes(b) || b.includes(a));
-  },
+  LOOSE,
 ];
 
 /** Which server row each queue row is: Map(row → index). The desk's own rows
@@ -27,6 +29,9 @@ export function matchRows(rows, tracks) {
   const at = new Map(), taken = new Set();
   for (const desk of [false, true]) {
     for (const same of PASSES) {
+      // A desk row is unmarked by its match, and its ✕ then removes by name: an id or
+      // the exact name and artist only.
+      if (desk && same === LOOSE) continue;
       for (const row of rows) {
         if (!row || !!row.desk !== desk || at.has(row)) continue;
         const i = tracks.findIndex((t, j) => !taken.has(j) && same(row, t));

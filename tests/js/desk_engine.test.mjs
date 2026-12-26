@@ -2759,6 +2759,19 @@ test('a drag keeps a row the queue does not show, and is not refused', async () 
   restore();
 });
 
+test('a drag does not unmark a desk row for a different version of the song; its x sends nothing', async () => {
+  const srv = await namedSet();                       // the desk row is "added"
+  srv.add({ name: 'added (Acoustic)', artist: 'a' });  // in the playlist, not in the queue
+  await drag();
+  const i = store.playerQueue.findIndex((t) => t.name === 'added');
+  assert.equal(store.playerQueue[i].desk, true, 'still the desk row');
+  apiCalls.length = 0;
+  Q.removeQueueIndex(i, { mirror: true });
+  await flush();
+  assert.deepEqual(apiCalls, []);
+  restore();
+});
+
 test('a playlist changed between read and write is read again, once', async () => {
   const srv = await namedSet();
   srv.onRead = () => srv.add({ name: 'added-meanwhile', artist: 'a' });

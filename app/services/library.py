@@ -1028,7 +1028,9 @@ async def replace_playlist_by_names(playlist_id: str, tracks: list[dict]) -> dic
         # By name a row Navidrome's search misses is simply gone. Tolerable for the
         # per-device temp queues; a user's own playlist is refused instead.
         pl = await get_playlist(playlist_id)
-        if pl and not str(pl.get("name", "")).startswith((UPNEXT_PREFIX, RADIO_PREFIX)):
+        if not pl:      # which playlist this is, and what it holds, is unknown: write nothing
+            return {"matched": 0, "missing": missing, "error": "Could not read the playlist"}
+        if not str(pl.get("name", "")).startswith((UPNEXT_PREFIX, RADIO_PREFIX)):
             held = Counter(t.get("id") for t in pl["tracks"])
             if missing or held - Counter(song_ids):
                 return {"matched": 0, "missing": missing, "refused": True}
