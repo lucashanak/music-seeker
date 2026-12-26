@@ -27,6 +27,7 @@ class FakeNavidrome:
         self.writes = []
         self.params = []             # (playlistId, n_add, n_remove) per write
         self.owner = {}              # playlist id -> Navidrome owner (default "alice")
+        self.title = {}              # playlist id -> its name (default: the id)
 
     async def handler(self, request: httpx.Request) -> httpx.Response:
         # Yield first, as a network round trip would: concurrent writers can
@@ -40,7 +41,7 @@ class FakeNavidrome:
                 return httpx.Response(200, json={"subsonic-response": {"status": "failed"}})
             entries = [{"id": s, "title": f"T{s}", "artist": "A"} for s in self.pl[pid]]
             return httpx.Response(200, json={"subsonic-response": {"status": "ok", "playlist": {
-                "id": pid, "name": pid, "songCount": len(entries), "entry": entries,
+                "id": pid, "name": self.title.get(pid, pid), "songCount": len(entries), "entry": entries,
                 "owner": self.owner.get(pid, "alice")}}})
         if path == "/rest/getPlaylists":
             return httpx.Response(200, json={"subsonic-response": {"status": "ok", "playlists": {

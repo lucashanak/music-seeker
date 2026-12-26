@@ -150,7 +150,9 @@ ENDPOINTS = [
     ("replace-by-name",
      lambda c, pid: c.post(f"/api/library/playlist/{pid}/replace-by-name",
                            json={"tracks": [{"name": "X", "artist": "A"}]}),
-     _nav_wrote, _noop),
+     # Emptied first: a rewrite by name that would drop a held row is refused anyway.
+     _nav_wrote, lambda fake, pid: fake.pl.get(pid, {}).get("owner") != "bob" and pid in fake.pl
+     and fake.pl[pid].update(rows=[])),
     ("put-tracks",
      lambda c, pid: c.put(f"/api/library/playlist/{pid}/tracks", json={"song_ids": ["42"]}),
      _nav_wrote, _noop),
