@@ -178,3 +178,10 @@ enqueue, queue_op, energy_dir`.
   ani mu poslat frontu.
 - Fronta je kopie se značkou `_src` (viz CLAUDE.md „Kontrakty“).
 - Soubory front: `PLAYER_DIR/users/<user>/<device>.json`.
+
+## Změny z 26. 12. 2026 (platí přednostně)
+- `prev` smí nést `{"skip_restart": true}` (swipe obalu zpět): cíl jde na předchozí skladbu místo restartu.
+- Hlášení stavu má `seek_refused` (ack `seek`, který cíl neprovedl: nedostavěný mix); ovladač to řekne uživateli.
+- Čekající `volume` / `seek` / `mute` se ve frontě serveru přepisují: platí jen poslední.
+- `transfer`, který vrátí 404 při výpadku cíle, ovladač podrží (jen poslední) a pošle, až je cíl zpět.
+- Ovladač otevře nové spojení, když starým 27 s nic nepřišlo (a hned po `online`).

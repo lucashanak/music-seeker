@@ -172,3 +172,13 @@ export const store = {
   // ── DJ desk (djdesk.js) ── a fixed overlay: offsetParent cannot tell, so the flag does.
   deskOpen: false,
 };
+
+/** The track the controlled device reports, as the full row of its saved queue when that
+ *  row is it (the report carries no `url` / `mix_url`, which Download needs). */
+export function remoteTrack() {
+  const dev = store.remoteDevices[store.remoteTarget] || null;
+  const tr = dev && dev.track;
+  if (!tr) return null;
+  const row = store.remoteQueue && store.remoteQueue.queue && store.remoteQueue.queue[dev.index];
+  return row && row.name === tr.name && row.artist === tr.artist ? row : tr;
+}

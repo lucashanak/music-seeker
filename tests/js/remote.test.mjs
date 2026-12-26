@@ -127,10 +127,13 @@ function memStorage(init = {}) {
 // fetch: every request is recorded; answers come from `serverQueue` and a counter.
 const calls = [];
 let cmdSeq = 100;
+let mixCached = false;    // what /api/player/mix-stream-status says about a streamed mix
 let serverQueue = null;   // what GET /api/player/queue answers
 let failCommands = 0;     // the next N POST /api/remote/command answer 404 "Device offline"
+let commandStatus = 404;  // …or with this status while failCommands > 0
 let queueCommands = false; // POST /api/remote/command answers 202 {queued: true} (target reconnecting)
 function route(url, method) {
+  if (url.startsWith('/api/player/mix-stream-status')) return mixCached ? { cached: true, duration: 3600 } : {};
   if (url.startsWith('/api/player/stream-token')) return { token: 'st' };
   if (url.startsWith('/api/remote/token')) return { token: 'rt', expires_in: 3600 };
   if (url.startsWith('/api/remote/command')) return queueCommands ? { id: ++cmdSeq, queued: true } : { id: ++cmdSeq };
@@ -204,7 +207,7 @@ before(async () => {
       failCommands--;
       const detail = { detail: 'Device offline' };
       return {
-        ok: false, status: 404, statusText: 'Not Found', headers: { get: () => null },
+        ok: false, status: commandStatus, statusText: 'Refused', headers: { get: () => null },
         json: async () => detail, text: async () => JSON.stringify(detail),
       };
     }
@@ -920,12 +923,13 @@ test('a 404 is not retried when the target is gone from the device list', async 
   assert.equal(remoteCmds().length, 1);
 });
 
-test('a 404 on a transfer is not retried', async () => {
+test('a 404 on a transfer is not resent blindly: it is held until the next look at the target', async () => {
   await startControlling();
   failCommands = 1;
   document.dispatchEvent(new Event('remote:play'));
-  await tick(1700); await settle();
-  assert.equal(remoteCmds().filter(c => c.body.action === 'transfer').length, 1);
+  await settle();
+  assert.equal(remoteCmds().filter(c => c.body.action === 'transfer').length, 1, 'no immediate retry');
+  R.stopRemote();
   failCommands = 0;
 });
 
@@ -1032,3 +1036,204 @@ test('F1a: an accepted (not queued) Next stays locked until its ack, and "Waitin
   assert.equal(remoteCmds().length, 2, 'and opens the lock');
 });
 
+
+// ═════════════════════════════════════════════════════════════════════════════
+// Review 2026-12-26 (the 12 findings)
+// ═════════════════════════════════════════════════════════════════════════════
+const PROGRESSIVE = 'http://test.local/api/player/stream?name=L1&artist=x&progressive=1';
+const restored = { queue: tracks('R1', 'R2'), current_index: 0, position_seconds: 90 };
+const toast = () => elFor('#toastMsg').textContent;
+const transfers = () => remoteCmds().filter(c => c.body.action === 'transfer');
+const sendPlay = () => document.dispatchEvent(new Event('remote:play'));
+const cmdEvent = (action, value) => document.dispatchEvent(new CustomEvent('remote:cmd', { detail: { action, value } }));
+
+for (const [label, engine] of [['v3', () => V3], ['classic', () => CL]]) {
+  test(`F1 ${label}: a second remote seek while the first one reloads lands at the SECOND`, async () => {
+    const a = deck();
+    a._src = PROGRESSIVE;
+    a.duration = Infinity;
+    engine().applyRemoteCommand('seek', 35);
+    a.readyState = 0;                     // load() of the finished file
+    engine().applyRemoteCommand('seek', 80);
+    a.readyState = 1;
+    a.dispatchEvent(new Event('loadedmetadata'));
+    assert.equal(a.currentTime, 80);
+  });
+
+  test(`F2 ${label}: a remote seek before the first Play moves where Play starts`, async () => {
+    serverQueue = restored;
+    await engine().loadQueueState();
+    const a = deck();
+    a.readyState = 0; a.currentTime = 0;
+    engine().applyRemoteCommand('seek', 150);
+    assert.equal(engine().getRemoteState().position_seconds, 150, 'reported');
+    a.readyState = 1;
+    a.dispatchEvent(new Event('loadedmetadata'));
+    assert.equal(a.currentTime, 150, 'and started there');
+    serverQueue = null;
+  });
+
+  test(`F7 ${label}: prev with skip_restart goes back a track, a plain prev restarts`, async () => {
+    store.playerIndex = 1;
+    deck().currentTime = 30;
+    engine().applyRemoteCommand('prev');
+    await settle();
+    assert.equal(store.playerIndex, 1, 'control: more than 3 s in, a plain Previous restarts');
+    await tick(600);
+    deck().currentTime = 30;
+    engine().applyRemoteCommand('prev', { skip_restart: true });
+    await settle();
+    assert.equal(store.playerIndex, 0);
+  });
+
+  test(`F11 ${label}: a seek a streamed mix cannot do resolves to false`, async () => {
+    const a = deck();
+    a._src = 'http://test.local/api/player/mix-stream?url=u&token=t&progressive=1';
+    a.buffered = { length: 0 }; a.seekable = { length: 0 };
+    assert.equal(await engine().applyRemoteCommand('seek', 500), false);
+  });
+}
+
+test('F1 classic: two remote seeks in a streamed mix that reloads land at the second', async () => {
+  const a = deck();
+  a._src = 'http://test.local/api/player/mix-stream?url=u&token=t&progressive=1';
+  a.buffered = { length: 0 }; a.seekable = { length: 0 };
+  mixCached = true;
+  try {
+    CL.applyRemoteCommand('seek', 350);
+    await settle();
+    assert.ok(!a.src.includes('progressive=1'), 'reloading the finished file');
+    a.readyState = 0;
+    CL.applyRemoteCommand('seek', 800);
+    await settle();
+    a.readyState = 1;
+    a.dispatchEvent(new Event('loadedmetadata'));
+    assert.equal(a.currentTime, 800);
+  } finally { mixCached = false; }
+});
+
+test('F1 controller and F7: prev carries skip_restart', async () => {
+  await startControlling();
+  cmdEvent('prev', { skip_restart: true });
+  await settle();
+  assert.deepEqual(remoteCmds()[0].body.value, { skip_restart: true });
+});
+
+test('F3: a stream that went silent is replaced, the old one kept until the new one delivers', async () => {
+  await startAsTarget();
+  const old = es(), n = sources.length;
+  await tick(1100);
+  assert.equal(sources.length, n, 'control: a stream heard from recently stays');
+  const realNow = Date.now;
+  Date.now = () => realNow() + 30000;
+  try {
+    await tick(1100); await settle();
+  } finally { Date.now = realNow; }
+  assert.equal(sources.length, n + 1, 'a new EventSource');
+  assert.equal(old.closed, false, 'make before break');
+  es().emit('devices', devicesEvent()); await settle();
+  assert.equal(old.closed, true);
+});
+
+test('F3: coming online again replaces the stream at once', async () => {
+  await startAsTarget();
+  const n = sources.length;
+  window.dispatchEvent(new Event('online'));
+  await settle();
+  assert.equal(sources.length, n + 1);
+});
+
+test('F4: one gesture that keeps failing says so once; 503 has its own words', async () => {
+  await startControlling();
+  failCommands = 3; commandStatus = 503;
+  elFor('#toastMsg').textContent = '';
+  cmdEvent('mute', true); await settle();
+  assert.equal(toast(), 'Target is still reconnecting');
+  elFor('#toastMsg').textContent = '';
+  cmdEvent('mute', false); cmdEvent('mute', true); await settle();
+  assert.equal(toast(), '', 'not repeated');
+  failCommands = 0; commandStatus = 404;
+});
+
+test('F5: a song chosen while the target reconnects is sent when it is back, and tracked', async () => {
+  await startControlling();
+  failCommands = 1;
+  store.playerQueue = tracks('Chosen'); store.playerIndex = 0;
+  sendPlay(); await settle();
+  assert.equal(transfers().length, 1);
+  assert.equal(R.remoteStatusText(), 'Waiting for Target…');
+  await tick(2100); await settle();
+  assert.equal(transfers().length, 2, 'sent again');
+  assert.deepEqual(transfers()[1].body.value.queue.map(t => t.name), ['Chosen']);
+  es().emit('devices', devicesEvent(targetDev({ ack: cmdSeq }))); await settle();
+  assert.equal(R.remoteStatusText(), 'Controlling Target');
+  await tick(1100);
+  assert.equal(transfers().length, 2, 'once');
+});
+
+test('F5: a held song that can never be sent is reported', async () => {
+  await startControlling();
+  failCommands = 1;
+  sendPlay(); await settle();
+  es().emit('devices', devicesEvent(targetDev({ online: false }))); await settle();
+  elFor('#toastMsg').textContent = '';
+  const realNow = Date.now;
+  Date.now = () => realNow() + 16000;
+  try { es().emit('devices', devicesEvent(targetDev({ online: false }))); await settle(); }
+  finally { Date.now = realNow; }
+  assert.match(toast(), /Couldn't send the music to Target|music was not sent/);
+  assert.equal(transfers().length, 1);
+});
+
+test('F6: held volume keys do not lose steps to an older report', async () => {
+  await startControlling(targetDev({ volume: 0.5 }));
+  for (let i = 0; i < 4; i++) cmdEvent('volume_step', 0.05);
+  es().emit('devices', devicesEvent(targetDev({ volume: 0.5 }))); await settle();
+  for (let i = 0; i < 4; i++) cmdEvent('volume_step', 0.05);
+  await tick(250);
+  const sent = remoteCmds().filter(c => c.body.action === 'volume').pop();
+  assert.ok(Math.abs(sent.body.value - 0.9) < 1e-9, `ended at ${sent.body.value}`);
+});
+
+test('F10: a Next that is ignored while the first is unanswered says so', async () => {
+  await startControlling();
+  elFor('#toastMsg').textContent = '';
+  cmdEvent('next'); cmdEvent('next');
+  await settle();
+  assert.equal(remoteCmds().length, 1);
+  assert.equal(toast(), 'Still waiting for Target to skip');
+});
+
+test('F11 controller: a refused seek is explained here, once', async () => {
+  await startControlling();
+  cmdEvent('seek_pct', 0.5); await settle();
+  elFor('#toastMsg').textContent = '';
+  es().emit('devices', devicesEvent(targetDev({ seek_refused: cmdSeq }))); await settle();
+  assert.match(toast(), /^Target can't seek that far yet/);
+  elFor('#toastMsg').textContent = '';
+  es().emit('devices', devicesEvent(targetDev({ seek_refused: cmdSeq }))); await settle();
+  assert.equal(toast(), '');
+});
+
+test('F11 target: the refused seek is reported with its ack', async () => {
+  await startAsTarget();
+  const a = deck();
+  a._src = 'http://test.local/api/player/mix-stream?url=u&token=t&progressive=1';
+  a.buffered = { length: 0 }; a.seekable = { length: 0 };
+  calls.length = 0;
+  es().emit('command', { id: 41, action: 'seek', value: 500, ts: nowS(), from: 'dev-tgt' });
+  await settle(); await tick(200);
+  const st = calls.filter(c => c.url === '/api/remote/state').pop();
+  assert.equal(st.body.seek_refused, 41);
+  assert.equal(st.body.ack, 41);
+});
+
+test('F12: the target’s track is taken from its queue row (url for Download), else from the report', async () => {
+  await startControlling(targetDev({ index: 0, track: { name: 'A', artist: 'A-artist' } }));
+  const { remoteTrack } = await import('../../static/js/store.js');
+  assert.equal(remoteTrack().url, undefined);
+  store.remoteQueue = { queue: [{ name: 'A', artist: 'A-artist', url: 'u1' }] };
+  assert.equal(remoteTrack().url, 'u1');
+  store.remoteQueue = { queue: [{ name: 'Other', artist: 'o', url: 'u2' }] };
+  assert.equal(remoteTrack().url, undefined);
+});

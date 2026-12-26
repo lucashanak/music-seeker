@@ -378,6 +378,7 @@ def sanitize_state(raw: dict) -> dict:
         "casting": _str(raw.get("casting")),
         "radio": _bool(raw.get("radio")),
         "ack": _ack(raw.get("ack")),
+        "seek_refused": _ack(raw.get("seek_refused")),
     }
 
 
@@ -490,6 +491,10 @@ def device_state(username: str, device_id: str) -> dict | None:
     return max(tabs.values(), key=lambda s: s.get("updated_at", 0.0))
 
 
+# Commands that set an absolute value: of those waiting for a reconnect only the last counts.
+_LATEST_WINS = frozenset({"volume", "seek", "mute"})
+
+
 def send_command(username: str, device_id: str, action: str, value=None,
                  from_device: str = "", may_wait: bool = True) -> dict | None:
     """Queue a command for ONE tab of the device — or, while the device is
@@ -520,6 +525,11 @@ def send_command(username: str, device_id: str, action: str, value=None,
         waiting = _pending.setdefault(key, collections.deque())
         while waiting and now - waiting[0].get("ts", 0) > QUEUED_MAX_AGE:
             waiting.popleft()                 # stale already; make room
+        if action in _LATEST_WINS:
+            # A dragged slider sends dozens: only the newest of these still means anything,
+            # and the list being full used to drop exactly that one.
+            for old in [c for c in waiting if c.get("action") == action]:
+                waiting.remove(old)
         if len(waiting) >= PENDING_MAX:
             return None
         cmd["queued"] = True

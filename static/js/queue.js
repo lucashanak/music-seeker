@@ -1,7 +1,7 @@
 // queue.js — Queue panel rendering (renderQueue), small player queue panel
 
 import { store } from './store.js';
-import { $, $$, esc, historyBack, showToast, showInputModal, rememberFocus, returnFocus } from './utils.js';
+import { $, $$, esc, historyBack, showToast, showInputModal, showConfirmModal, rememberFocus, returnFocus } from './utils.js';
 import { getCachedBpm, isBpmUnavailable, energyBadgeFor, displayBpm } from './bpm.js';
 import { attachContextMenu, wasLongPress, makeKebabButton } from './contextmenu.js';
 import { makeHeartButton } from './likes.js';
@@ -883,11 +883,21 @@ async function _clearLocalQueue() {
  *  remote control it clears the TARGET's queue and leaves this device alone —
  *  hiding the player bar would hide the remote now-playing. */
 export async function clearQueueAction() {
-  if (store.remoteTarget) { sendQueueOp({ op: 'clear' }); return; }
+  if (store.remoteTarget) { await clearRemoteQueue(); return; }
   // Nothing to put back, but a recommendation may be playing outside the queue: it stops.
   if (!store.playerQueue.length) { await _clearLocalQueue(); return; }
   const undo = await _undoableClear();
   showToast('Queue cleared', false, { actionLabel: 'Undo', duration: 6000, onAction: undo });
+}
+
+/** Clear the controlled device's queue. It cannot be undone from here, so it is asked
+ *  first. Resolves to whether the command went out. */
+export async function clearRemoteQueue() {
+  const target = store.remoteTarget;
+  const ok = await showConfirmModal(`Clear the queue on ${remoteDeviceName()}?`, 'This cannot be undone.', { okLabel: 'Clear' });
+  if (!ok || store.remoteTarget !== target) return false;
+  sendQueueOp({ op: 'clear' });
+  return true;
 }
 
 // Clear, and return what puts everything back. The queue ARRAY itself is kept, not a
