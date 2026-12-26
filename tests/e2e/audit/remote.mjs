@@ -1039,11 +1039,14 @@ async function scenarioReview({ vp, C, Cctx, T, fx }) {
     await poll(() => audible(T), 20000);
     await sleep(6000);
     await openFull(C);
+    // An earlier click further down (Download) leaves the phone's full player scrolled.
+    await C.evaluate(() => document.querySelector('#fpImg').scrollIntoView({ block: 'center' }));
+    await sleep(300);
     const box = await artBox(C);
     const before = await state(T);
     await cdpTouch(Cctx, C, [0, 1, 2, 3, 4].map(i => ({ x: box.x - 60 + i * 35, y: box.y })));
     const a = await poll(async () => { const s = await state(T); return { ok: s.idx === before.idx - 1, s }; }, 8000);
-    R.check(`F7 ${P}`, 'swipe right on the art goes back a track on the target', before.t > 3 && a.ok, `idx ${before.idx} -> ${a.s.idx}, was ${before.t}s in`);
+    R.check(`F7 ${P}`, 'swipe right on the art goes back a track on the target', before.t > 3 && a.ok, `idx ${before.idx} -> ${a.s.idx}, was ${before.t}s in; art at ${J([box.x, box.y])}`);
   });
 
   // F1 — two seeks while the target reloads a progressive stream: the second wins.
