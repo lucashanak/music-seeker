@@ -5,7 +5,7 @@
 // device can offer, how a mode re-routes the master, how loud each tap into the
 // headphones is — is decided here, so the decisions can be checked without a browser.
 
-export const CUE_MODES = ['devices', 'multichannel', 'split'];
+export const CUE_MODES = ['devices', 'multichannel', 'split', 'remote'];
 
 // Below this the master volume is treated as this value when compensating: dividing by
 // a volume near 0 would turn the headphone taps into a x1000 amplifier of noise.
@@ -13,7 +13,8 @@ export const VOLUME_FLOOR = 0.05;
 export const MAX_COMPENSATION = 1 / VOLUME_FLOOR;
 
 const DEFAULTS = Object.freeze({
-  mode: 'off', deviceId: '', deviceLabel: '', volume: 0.8, mix: 0, pfl: { A: false, B: false },
+  mode: 'off', deviceId: '', deviceLabel: '', remoteId: '', remoteName: '',
+  volume: 0.8, mix: 0, pfl: { A: false, B: false },
 });
 
 const clamp01 = (v, dflt) => {
@@ -30,6 +31,8 @@ export function normalizeCueSettings(raw = {}) {
     mode,
     deviceId: typeof r.deviceId === 'string' ? r.deviceId : '',
     deviceLabel: typeof r.deviceLabel === 'string' ? r.deviceLabel : '',
+    remoteId: typeof r.remoteId === 'string' ? r.remoteId : '',
+    remoteName: typeof r.remoteName === 'string' ? r.remoteName : '',
     volume: clamp01(r.volume, DEFAULTS.volume),
     mix: clamp01(r.mix, DEFAULTS.mix),
     pfl: { A: pfl.A === true, B: pfl.B === true },
@@ -40,6 +43,7 @@ export function normalizeCueSettings(raw = {}) {
 export const STORAGE_KEYS = Object.freeze({
   mode: 'ms_cue_mode', deviceId: 'ms_cue_device', deviceLabel: 'ms_cue_device_label',
   volume: 'ms_cue_volume', mix: 'ms_cue_mix', pfl: 'ms_cue_pfl',
+  remoteId: 'ms_cue_remote', remoteName: 'ms_cue_remote_name',
 });
 
 /** Read settings through a getItem(key) → string|null function. */
@@ -64,6 +68,8 @@ export function cueSettingsEntries(settings) {
     [STORAGE_KEYS.volume, String(s.volume)],
     [STORAGE_KEYS.mix, String(s.mix)],
     [STORAGE_KEYS.pfl, (s.pfl.A ? 'A' : '') + (s.pfl.B ? 'B' : '')],
+    [STORAGE_KEYS.remoteId, s.remoteId],
+    [STORAGE_KEYS.remoteName, s.remoteName],
   ];
 }
 
@@ -74,11 +80,14 @@ export function cueSettingsEntries(settings) {
  * and a button that cannot work must not be shown.
  */
 export function supportedCueModes(s = {}) {
-  if (s.mobile || s.androidApp || s.webkit) return ['split'];
+  // 'remote' (headphones on another device) needs only WebRTC and a stream out of
+  // Web Audio, so it is offered to the split-only platforms too.
+  const remote = s.webrtc ? ['remote'] : [];
+  if (s.mobile || s.androidApp || s.webkit) return ['split', ...remote];
   const modes = [];
   if ((s.devices || s.ctxSink) && s.enumerate !== false) modes.push('devices');
   if (Number(s.maxChannels) >= 4) modes.push('multichannel');
-  modes.push('split');
+  modes.push('split', ...remote);
   return modes;
 }
 
@@ -106,6 +115,7 @@ export function configuredCueMode(settings, modes) {
   const s = settings || {};
   const mode = effectiveCueMode(s.mode, modes);
   if (mode === 'devices' && !isExplicitDevice(s.deviceId)) return 'off';
+  if (mode === 'remote' && !s.remoteId) return 'off';
   return mode;
 }
 
@@ -144,6 +154,7 @@ export function sameAsMainOutput(deviceId, mainSinkId, outputs) {
  */
 export function routingPlan(mode, { maxChannels = null } = {}) {
   if (mode === 'devices') return { mode, touchesMaster: false, output: 'stream' };
+  if (mode === 'remote') return { mode, touchesMaster: false, output: 'peer' };
   if (mode === 'multichannel') {
     if (!(Number(maxChannels) >= 4)) return null;
     return { mode, touchesMaster: true, output: 'destination', channelCount: 4,

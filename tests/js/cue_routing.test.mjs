@@ -88,10 +88,10 @@ test('Bluetooth labels', () => {
 
 test('settings: normalised, stored and read back', () => {
   const s = M.normalizeCueSettings({ mode: 'nonsense', volume: 7, mix: -1, pfl: { A: 1, B: true } });
-  assert.deepEqual(s, { mode: 'off', deviceId: '', deviceLabel: '', volume: 1, mix: 0, pfl: { A: false, B: true } });
+  assert.deepEqual(s, { mode: 'off', deviceId: '', deviceLabel: '', remoteId: '', remoteName: '', volume: 1, mix: 0, pfl: { A: false, B: true } });
   const store = new Map(M.cueSettingsEntries({ mode: 'split', deviceId: 'x1', volume: 0.3, mix: 0.25, pfl: { A: true } }));
   const back = M.readCueSettings((k) => (store.has(k) ? store.get(k) : null));
-  assert.deepEqual(back, { mode: 'split', deviceId: 'x1', deviceLabel: '', volume: 0.3, mix: 0.25, pfl: { A: true, B: false } });
+  assert.deepEqual(back, { mode: 'split', deviceId: 'x1', deviceLabel: '', remoteId: '', remoteName: '', volume: 0.3, mix: 0.25, pfl: { A: true, B: false } });
   assert.deepEqual(M.readCueSettings(() => { throw new Error('blocked'); }), M.normalizeCueSettings({}));
   assert.equal(M.normalizeCueSettings({ volume: '' }).volume, 0.8);
 });
@@ -290,6 +290,8 @@ before(async () => {
   Object.defineProperty(globalThis, 'navigator', { value: { userAgent: 'Mozilla/5.0 (X11; Linux x86_64) Chrome/140', mediaDevices: { enumerateDevices: async () => [], addEventListener() {}, removeEventListener() {} } }, configurable: true });
   globalThis.HTMLMediaElement = function () {}; globalThis.HTMLMediaElement.prototype.setSinkId = function () {};
   globalThis.AudioContext = function () {};
+  globalThis.RTCPeerConnection = function () {};
+  globalThis.MediaStreamAudioDestinationNode = function () {};
   deskEvents = [];
   B = await import('../../static/js/cuebus.js');
   ({ store } = await import('../../static/js/store.js'));
@@ -700,4 +702,101 @@ test('meters read while the output is still opening make no taps; a failed build
     document.createElement = realCreate;
     globalThis.HTMLMediaElement.prototype.setSinkId = saved;
   }
+});
+
+// ── headphones on another device ────────────────────────────────────────────
+
+test('remote mode: offered wherever WebRTC is, split-only platforms included; needs a device', () => {
+  assert.deepEqual(M.supportedCueModes({ devices: true, maxChannels: 2, webrtc: true }), ['devices', 'split', 'remote']);
+  for (const k of ['mobile', 'androidApp', 'webkit']) {
+    assert.deepEqual(M.supportedCueModes({ [k]: true, webrtc: true }), ['split', 'remote'], k);
+    assert.deepEqual(M.supportedCueModes({ [k]: true, webrtc: false }), ['split'], k);
+  }
+  assert.equal(M.configuredCueMode({ mode: 'remote', remoteId: '' }, ['split', 'remote']), 'off');
+  assert.equal(M.configuredCueMode({ mode: 'remote', remoteId: 'phone' }, ['split', 'remote']), 'remote');
+  assert.equal(M.configuredCueMode({ mode: 'remote', remoteId: 'phone' }, ['split']), 'off');
+  assert.deepEqual(M.routingPlan('remote'), { mode: 'remote', touchesMaster: false, output: 'peer' });
+  const kept = new Map(M.cueSettingsEntries({ mode: 'remote', remoteId: 'd1', remoteName: 'Phone' }));
+  const back = M.readCueSettings((k) => (kept.has(k) ? kept.get(k) : null));
+  assert.deepEqual([back.mode, back.remoteId, back.remoteName], ['remote', 'd1', 'Phone']);
+});
+
+function fakePeer() {
+  const made = [];
+  B._internals.setPeer((opts) => {
+    const p = { variant: 'peer', latency: null, name: opts.name, closed: 0, opts, phase: () => 'inviting', close() { this.closed++; } };
+    made.push(p);
+    return p;
+  });
+  return made;
+}
+
+test('remote route: the master path is not touched and release restores the graph exactly', async () => {
+  const made = fakePeer();
+  try {
+    const before = snapshot();
+    const destBefore = [ctx.destination.channelCount, ctx.destination.channelCountMode, ctx.destination.channelInterpretation];
+    B.setCueSettings({ mode: 'remote', remoteId: 'phone', remoteName: 'Phone' });
+    assert.deepEqual(await B.acquireCue('desk'), { ok: true });
+    assert.equal(made.length, 1);
+    assert.equal(made[0].opts.to, 'phone');
+    assert.equal(made[0].opts.stream.id, 'stream', 'fed by the MediaStreamDestination');
+    assertIsolated(before);
+    assert.deepEqual(removed(before), [], 'no engine connection removed');
+    assert.ok(edges.has(`${engine.master.id}>${ctx.destination.id}:0:0`));
+    assert.deepEqual([ctx.destination.channelCount, ctx.destination.channelCountMode, ctx.destination.channelInterpretation], destBefore);
+    assert.deepEqual(B.cueStatus().peer, { phase: 'inviting', name: 'Phone' });
+    await B.releaseCue('desk');
+    assert.equal(made[0].closed, 1, 'the peer connection is closed');
+    assert.equal(streamTracks[0].stopped, true);
+    assert.deepEqual([...edges].sort(), [...before].sort(), 'graph exactly as before');
+  } finally { B._internals.setPeer(null); }
+});
+
+test('remote route: a failed connection, a cast and a mode switch each close it', async () => {
+  const made = fakePeer();
+  try {
+    const before = snapshot();
+    B.setCueSettings({ mode: 'remote', remoteId: 'phone' });
+    await B.acquireCue('desk');
+    const seen = [];
+    const off = B.onCueChange((e) => seen.push(e));
+    made[0].opts.onFail('Could not reach Phone — cue is off');
+    assert.equal(B.cueStatus().active, false);
+    assert.equal(made[0].closed, 1);
+    assert.ok(toastText().some((t) => t.includes('Could not reach Phone')));
+    assert.ok(seen.some((e) => e.type === 'route' && e.reason === 'sink'));
+    made[0].opts.onFail('late');                       // a dead route's callback changes nothing
+    assert.deepEqual([...edges].sort(), [...before].sort());
+
+    await B.acquireCue('desk');
+    store.castDevice = { name: 'tv' };                  // no deck lent: the engine says nothing
+    await new Promise((r) => setTimeout(r, 1200));
+    assert.equal(B.cueStatus().active, false, 'cast closes the other device\'s feed');
+    assert.equal(made[1].closed, 1);
+    store.castDevice = null;
+
+    await B.acquireCue('desk');
+    B.setCueSettings({ remoteId: 'tablet' });
+    await B.releaseCue('nobody');
+    assert.equal(made[2].closed, 1, 'another device: the old connection ends');
+    assert.equal(made[3].opts.to, 'tablet');
+    B.setCueSettings({ mode: 'split' });
+    await B.releaseCue('nobody');
+    assert.equal(made[3].closed, 1);
+    assert.equal(B.cueStatus().mode, 'split');
+    await B.releaseCue('desk');
+    assert.deepEqual([...edges].sort(), [...before].sort());
+    off();
+  } finally { B._internals.setPeer(null); }
+});
+
+test('remote route: refused while casting or controlling another device', async () => {
+  const made = fakePeer();
+  try {
+    B.setCueSettings({ mode: 'remote', remoteId: 'phone' });
+    store.remoteTarget = 'x';
+    assert.deepEqual(await B.acquireCue('desk'), { ok: false, error: 'blocked' });
+    assert.equal(made.length, 0);
+  } finally { store.remoteTarget = null; B._internals.setPeer(null); }
 });

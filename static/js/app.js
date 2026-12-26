@@ -27,6 +27,7 @@ import { init as initPlaylistImport } from './playlistimport.js';
 import { initVirtualKeyboard } from './utils.js';
 import { init as initDesk } from './djdesk.js';
 import { init as initCueMini } from './cuemini.js';
+import { init as initCueListen } from './cuelisten.js';
 
 // ── Wire up cross-module references ──
 
@@ -67,6 +68,7 @@ initQueue();
 initFullPlayer();
 initDesk();
 initCueMini();
+initCueListen();
 initRadio();
 initFavorites();
 initPodcasts();

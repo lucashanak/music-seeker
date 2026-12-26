@@ -35,6 +35,18 @@ RECONNECT_GRACE = 15.0
 PENDING_MAX = 32              # commands waiting for one reconnecting device
 QUEUED_MAX_AGE = 10.0         # how long such a command may wait (sent with queued: true)
 HOLD_FOR_TAB = 2.0            # how long the waiting list waits for the tab it is meant for
+# Headphones-on-another-device signalling (WebRTC). Unlike a command, a signal is part
+# of a handshake and nothing in it is dangerous to apply late: its sender runs its own
+# timeouts, so it only has to be dropped when no handshake can still be waiting.
+SIGNAL_MAX_AGE = 30.0
+# The exception is `invite`, the one message that puts something on the receiver's screen
+# without an existing session: replayed after a reconnect once its sender has given up
+# (deskrtc.js T.REACH_MS) it would offer a dead handshake. Every other kind is ignored
+# unless its session id (and, for an offer, a newer generation) matches.
+INVITE_MAX_AGE = 10.0
+SIGNAL_QUEUE_MAX = 64         # per connection
+SIGNAL_RATE = 240             # per user per SIGNAL_WINDOW; one handshake is ~20
+SIGNAL_WINDOW = 60.0
 PING_INTERVAL = 10.0          # SSE keep-alive (clients report on it), token re-check
 STR_CAP = 300                 # every string in a reported state is cut to this
 # A tab silent longer than this ranks below every fresh one. Generous: a hidden
@@ -51,6 +63,7 @@ _ACK_RE = re.compile(r'^[A-Za-z0-9_-]{1,32}:\d{1,15}$')
 _seq = itertools.count(1)     # connection age: a higher number is a newer connection
 _cmd_ids: dict[str, int] = {}  # {username: last command id}
 _last_sweep = 0.0
+_signal_times: dict[str, collections.deque] = {}
 # {(username, device_id): last time it had a connection or reported state}
 _last_seen: dict[tuple[str, str], float] = {}
 # {(username, device_id): commands waiting for the device to reconnect}
@@ -72,13 +85,14 @@ class Conn:
     Popping only the queue left a deaf connection that kept pinging (B13)."""
 
     __slots__ = ("username", "device_id", "tab_id", "cmds", "devices_dirty",
-                 "wake", "closed", "seq", "opened_at")
+                 "wake", "closed", "seq", "opened_at", "signals")
 
     def __init__(self, username: str, device_id: str, tab_id: str):
         self.username = username
         self.device_id = device_id
         self.tab_id = tab_id
         self.cmds: collections.deque = collections.deque()
+        self.signals: collections.deque = collections.deque()
         self.devices_dirty = False
         self.wake = asyncio.Event()
         self.closed = asyncio.Event()
@@ -125,6 +139,8 @@ def register_listener(username: str, device_id: str, tab_id: str = DEFAULT_TAB) 
             cmd["queued"] = True
         conn.cmds.extend(old.cmds)
         old.cmds.clear()
+        conn.signals.extend(old.signals)
+        old.signals.clear()
         old.close()
     # Past the cap, the oldest connection is closed, not just forgotten.
     while len(conns) >= _MAX_QUEUES_PER_DEVICE:
@@ -233,6 +249,31 @@ def _push_command(conn: Conn, cmd: dict) -> bool:
     return True
 
 
+def signal_allowed(username: str) -> bool:
+    now = time.monotonic()
+    q = _signal_times.setdefault(username, collections.deque())
+    while q and now - q[0] > SIGNAL_WINDOW:
+        q.popleft()
+    if len(q) >= SIGNAL_RATE:
+        return False
+    q.append(now)
+    return True
+
+
+def send_signal(username: str, device_id: str, signal: dict, tab_id: str | None = None) -> bool:
+    """Hand a signal to one open connection of the SAME user's device: the named tab,
+    or — the first message of a handshake — the tab a command would go to. Nothing is
+    held for a device with no stream: False, and the sender retries."""
+    conns = _delivery_order(username, device_id)
+    if tab_id:
+        conns = [c for c in conns if c.tab_id == tab_id]
+    if not conns or len(conns[0].signals) >= SIGNAL_QUEUE_MAX:
+        return False
+    conns[0].signals.append({**signal, "ts": time.time()})
+    conns[0].wake.set()
+    return True
+
+
 def token_still_valid(token: str, username: str, device_id: str) -> bool:
     """The SSE connection outlives its request; re-check what the request checked.
     Only a remote token (aud=remote) bound to THIS device; `_decode_token`
@@ -252,7 +293,7 @@ async def listen(conn: Conn, token: str, ping_interval: float = PING_INTERVAL):
         yield "devices", devices_event(conn.username)
         next_check = time.monotonic() + ping_interval
         while True:
-            if not (conn.cmds or conn.devices_dirty or conn.closed.is_set()):
+            if not (conn.cmds or conn.signals or conn.devices_dirty or conn.closed.is_set()):
                 try:
                     await asyncio.wait_for(conn.wake.wait(),
                                            timeout=max(0.0, next_check - time.monotonic()))
@@ -270,6 +311,10 @@ async def listen(conn: Conn, token: str, ping_interval: float = PING_INTERVAL):
                         QUEUED_MAX_AGE if cmd.get("queued") else COMMAND_MAX_AGE):
                     continue
                 yield "command", cmd
+            while conn.signals:
+                sig = conn.signals.popleft()
+                if time.time() - sig["ts"] <= (INVITE_MAX_AGE if sig["kind"] == "invite" else SIGNAL_MAX_AGE):
+                    yield "signal", sig
             if conn.closed.is_set():
                 return
             if conn.devices_dirty:
@@ -377,6 +422,7 @@ def sanitize_state(raw: dict) -> dict:
         "blocked": _bool(raw.get("blocked")),
         "casting": _str(raw.get("casting")),
         "radio": _bool(raw.get("radio")),
+        "cue_listen": _bool(raw.get("cue_listen")),
         "ack": _ack(raw.get("ack")),
     }
 
@@ -580,3 +626,4 @@ def _reset_for_tests():
     _held_since.clear()
     _states.clear()
     _cmd_ids.clear()
+    _signal_times.clear()
