@@ -31,3 +31,11 @@ def sleep(seconds, log=None, tag=""):
 
 
 HANDLERS = {"echo": echo, "fail": fail, "crash": crash, "sleep": sleep}
+
+
+def echo_after(path, seconds):
+    time.sleep(seconds)
+    return path
+
+
+HANDLERS["echo_after"] = echo_after

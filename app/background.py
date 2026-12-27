@@ -147,6 +147,10 @@ async def startup():
 
 
 async def shutdown():
-    """Kill the analysis process; threads waiting for it fail at once."""
+    """Write what is owed to the BPM cache and end the analysis process.
+
+    uvicorn runs this only after every connection has closed. With an event stream or an
+    analysis request open it does not run, and docker's SIGKILL ends server and child."""
     from app.services import bpm
     await asyncio.to_thread(bpm.analysis.close)
+    await bpm.flush_cache()

@@ -135,19 +135,23 @@ export function forgetBpmUnavailable() { _notOwned.clear(); }
 // HTTP/1.1 connections a browser allows per host, and every other request waited.
 const _inflight = new Map();
 
-export async function fetchTrackBpm(name, artist) {
+// `bulk`: one of a list being analysed. The server ranks it behind a track about to be
+// played, and it is not registered in _inflight, so the player's own request for the same
+// track still goes out and moves it up.
+export async function fetchTrackBpm(name, artist, { bulk = false } = {}) {
   const key = _key(name, artist);
   if (_cache[key]) return _cache[key];
   if (isBpmUnavailable(name, artist)) return null;
   if (_inflight.has(key)) return _inflight.get(key);
+  if (bulk) return _fetchTrackBpm(name, artist, key, true);
   const p = _fetchTrackBpm(name, artist, key).finally(() => _inflight.delete(key));
   _inflight.set(key, p);
   return p;
 }
 
-async function _fetchTrackBpm(name, artist, key) {
+async function _fetchTrackBpm(name, artist, key, bulk = false) {
   try {
-    const data = await apiJson(`/api/bpm/track?name=${encodeURIComponent(name)}&artist=${encodeURIComponent(artist)}`);
+    const data = await apiJson(`/api/bpm/track?name=${encodeURIComponent(name)}&artist=${encodeURIComponent(artist)}${bulk ? '&bulk=1' : ''}`);
     // owned:false = no audio to open; analysable:false = owned, but never analysed
     // (a downloaded DJ mix). Either way there is nothing to ask again for a while.
     if (data && (data.owned === false || data.analysable === false)) {
@@ -488,7 +492,7 @@ async function _analyzeContainer(tracksContainerId) {
       const item = JSON.parse(card.dataset.item);
       if (item.type && item.type !== 'track') continue;
       if (getCachedBpm(item.name, item.artist) != null) continue;
-      await fetchTrackBpm(item.name, item.artist);
+      await fetchTrackBpm(item.name, item.artist, { bulk: true });
       addBpmBadges(tracksContainerId); // live badge progress as each track resolves
     } catch {}
   }
@@ -532,7 +536,7 @@ export function addScanButton(heroActions, playlistId, tracksContainerId) {
     // Analyze single track, update UI on completion
     const analyzeOne = async (item) => {
       try {
-        const url = `/api/bpm/track?name=${encodeURIComponent(item.name)}&artist=${encodeURIComponent(item.artist || '')}&song_id=${item.id || ''}`;
+        const url = `/api/bpm/track?name=${encodeURIComponent(item.name)}&artist=${encodeURIComponent(item.artist || '')}&song_id=${item.id || ''}&bulk=1`;
         const data = await apiJson(url);
         if (data && data.bpm != null) {
           _cache[_key(data.name || item.name, data.artist || item.artist)] = data;

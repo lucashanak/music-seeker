@@ -1,11 +1,12 @@
 """One lazily started child process for the audio analysis (audio_analysis/worker.py).
 
 A plain subprocess, never a fork of the multi-threaded server. `run` blocks the calling
-thread; call it from a worker thread. One job runs at a time, a listener's job ahead of
-the background sweep's. The process is stopped when idle and replaced after `max_jobs`
+thread; call it from a worker thread. One job runs at a time, in the order asked for, a
+listener's job ahead of background ones. The process is stopped when idle and replaced after `max_jobs`
 jobs, so the native libraries' memory ratchet ends with it.
 """
 import atexit
+import itertools
 import logging
 import os
 import pickle
@@ -26,18 +27,27 @@ class AnalysisFailed(RuntimeError):
     """The analysis raised, or its process crashed, hung or was shut down."""
 
 
+class AnalysisTimeout(AnalysisFailed):
+    """The analysis took too long; its file is left alone for a while."""
+
+
 class AnalysisProcess:
-    def __init__(self, handlers: str = "audio_analysis.dsp", timeout: float = 600.0,
-                 idle: float = 300.0, max_jobs: int = 50, nice: int = 10):
+    def __init__(self, handlers: str = "audio_analysis.dsp", timeout: float = 240.0,
+                 idle: float = 300.0, max_jobs: int = 50, nice: int = 10,
+                 timeout_memory: float = 3600.0):
         self.handlers = handlers
         self.timeout = timeout
         self.idle = idle
         self.max_jobs = max_jobs
         self.nice = nice
+        self.timeout_memory = timeout_memory
+        # (path, mtime) -> until when a file that hung the analysis is refused. Memory only.
+        self._timed_out: dict[tuple, float] = {}
         self.closed = False
         self._cond = threading.Condition()
         self._busy = False
-        self._foreground_waiting = 0
+        self._waiting: set[tuple[int, int]] = set()   # tickets: (rank, arrival)
+        self._ticket = itertools.count()
         self._proc: subprocess.Popen | None = None
         self._jobs = 0
         self._timer: threading.Timer | None = None
@@ -65,13 +75,19 @@ class AnalysisProcess:
         request = pickle.dumps((kind, args))
         self._acquire(background)
         try:
+            file = self._file_key(args)
+            if self._timed_out.get(file, 0) > time.monotonic():
+                raise AnalysisFailed(f"not retried yet, it timed out recently: {file[0]}")
             proc = self._ensure()
             try:
                 ok, value = self._exchange(proc, request)
             except BaseException as e:
                 # Whatever happened, the pipe is no longer at a message boundary.
                 self._discard(proc, kill=True)
-                if isinstance(e, (OSError, EOFError, pickle.UnpicklingError)):
+                if isinstance(e, AnalysisTimeout) and file:
+                    self._timed_out[file] = time.monotonic() + self.timeout_memory
+                # ValueError: close() shut the pipe under this thread.
+                if isinstance(e, (OSError, ValueError, EOFError, pickle.UnpicklingError)):
                     raise AnalysisFailed(f"analysis process failed: {e}") from e
                 raise
             self._jobs += 1
@@ -85,21 +101,31 @@ class AnalysisProcess:
 
     # ── internals ──
 
+    @staticmethod
+    def _file_key(args) -> tuple | None:
+        if not args or not isinstance(args[0], str):
+            return None
+        try:
+            return args[0], os.stat(args[0]).st_mtime_ns
+        except OSError:
+            return args[0], 0
+
     def _acquire(self, background: bool) -> None:
+        # A ticket, not a bare wait: the thread that just finished a job comes back for
+        # the next one before a woken thread runs, and would pass it every time.
         with self._cond:
-            if not background:
-                self._foreground_waiting += 1
+            ticket = (int(background), next(self._ticket))
+            self._waiting.add(ticket)
             try:
-                while not self.closed and (self._busy or (background and self._foreground_waiting)):
+                while not self.closed and (self._busy or ticket != min(self._waiting)):
                     self._cond.wait()
                 if self.closed:
                     raise AnalysisFailed("analysis process is shut down")
                 self._busy = True
                 self._cancel_timer()
             finally:
-                if not background:
-                    self._foreground_waiting -= 1
-                    self._cond.notify_all()
+                self._waiting.discard(ticket)
+                self._cond.notify_all()
 
     def _release(self) -> None:
         with self._cond:
@@ -150,7 +176,7 @@ class AnalysisProcess:
             while len(buf) < n:
                 left = deadline - time.monotonic()
                 if left <= 0 or not select.select([fd], [], [], left)[0]:
-                    raise AnalysisFailed(f"analysis timed out after {self.timeout:.0f} s")
+                    raise AnalysisTimeout(f"analysis timed out after {self.timeout:.0f} s")
                 chunk = os.read(fd, n - len(buf))
                 if not chunk:
                     raise AnalysisFailed(f"analysis process died (exit {proc.poll()})")

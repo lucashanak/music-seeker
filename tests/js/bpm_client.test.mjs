@@ -192,3 +192,13 @@ test('displayBpm: the felt tempo is what is shown; the mixing BPM stays in the e
   assert.equal(getCachedBpm('Jackpot', 'M'), 124);
   assert.equal(getDjData('Jackpot', 'M').bpm, 62);          // what the decks sync to
 });
+
+test('a bulk analysis is marked and does not swallow the player\'s own request', async () => {
+  calls.length = 0;
+  reply = () => ({ status: 200, body: { name: 'K', artist: 'L', bpm: 90 } });
+  const slow = bpm.fetchTrackBpm('K', 'L', { bulk: true });
+  const played = bpm.fetchTrackBpm('K', 'L');
+  await Promise.all([slow, played]);
+  assert.equal(trackCalls().length, 2);
+  assert.ok(trackCalls()[0].endsWith('&bulk=1') && !trackCalls()[1].includes('bulk'));
+});

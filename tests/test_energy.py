@@ -163,7 +163,7 @@ def test_a_track_without_audio_is_marked_and_not_walked_for_again(sweep):
 def test_the_sweep_saves_in_batches(sweep, monkeypatch):
     monkeypatch.setattr(bpm, "SWEEP_SAVE_EVERY", 1)
     asyncio.run(bpm.backfill_stale_features(pause=0))
-    assert sweep["saves"] == 3                                    # Old, Gone (its mark), Nav
+    assert sweep["saves"] >= 2                                    # not only at the end; concurrent ones share a write
 
 
 def test_a_re_analysis_that_lands_during_the_sweep_is_not_overwritten(sweep):

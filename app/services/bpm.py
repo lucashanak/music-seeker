@@ -1,9 +1,9 @@
 """BPM analysis service — ensemble detection optimized for zouk music."""
 
 import asyncio
-import ctypes
-import ctypes.util
-import gc
+import contextlib
+import contextvars
+import itertools
 import json
 import logging
 import os
@@ -37,24 +37,6 @@ _bpm_cache: dict = {}
 _executor = ThreadPoolExecutor(max_workers=int(os.environ.get("BPM_WORKERS", "2")))
 
 
-# ── Native-memory reclaim ────────────────────────────────────────────────────
-# What is left in this process (mutagen, JSON) still benefits from handing freed pages
-# back; the analysis libraries' ratchet now dies with the analysis process.
-try:
-    _libc = ctypes.CDLL(ctypes.util.find_library("c") or "libc.so.6")
-except Exception:
-    _libc = None
-
-
-def _trim_memory():
-    try:
-        gc.collect()
-        if _libc is not None:
-            _libc.malloc_trim(0)
-    except Exception:
-        pass
-
-
 # The library-wide feature sweep has its own threads: on the shared pool it would queue
 # behind (and in front of) the analysis a listener is waiting for. Their jobs also wait at
 # the back of the analysis process's queue.
@@ -62,13 +44,99 @@ _sweep_executor = ThreadPoolExecutor(max_workers=max(1, int(os.environ.get("BPM_
                                      thread_name_prefix="bpm-sweep")
 
 
-async def _run_in_pool(fn, *args, executor=None):
-    """Run a heavy analysis fn in the thread pool, then reclaim native memory."""
-    loop = asyncio.get_event_loop()
+# ── Whose turn it is ─────────────────────────────────────────────────────────
+# One analysis runs at a time, so the waiting is done HERE, in coroutines, and not in a
+# thread pool's queue: a listener's job passes everything that waits, and a queued bulk
+# job can still be moved up when a listener turns out to want that very track.
+LISTENER, BULK = 0, 1
+
+
+class _Rank:
+    __slots__ = ("value", "moved")
+
+    def __init__(self, value: int):
+        self.value = value
+        self.moved = None           # its place in line once a listener has lifted it
+
+
+_rank: contextvars.ContextVar = contextvars.ContextVar("bpm_rank", default=None)
+
+
+@contextlib.contextmanager
+def bulk():
+    """Analyses asked for inside this block (playlist scan, downloads) wait for listeners."""
+    token = _rank.set(_Rank(BULK))
     try:
-        return await loop.run_in_executor(executor or _executor, fn, *args)
+        yield
     finally:
-        _trim_memory()
+        _rank.reset(token)
+
+
+def _rank_value() -> int:
+    rank = _rank.get()
+    return LISTENER if rank is None else rank.value
+
+
+class _Turns:
+    """One holder; the next is the lowest (rank, arrival), read at hand-over. A lifted job
+    counts as arriving when the listener asked, not when the scan queued it."""
+
+    def __init__(self):
+        self._loop = None
+        self._busy = False
+        self._waiting: list = []
+        self._seq = itertools.count()
+
+    async def acquire(self, rank: _Rank) -> None:
+        loop = asyncio.get_running_loop()
+        if loop is not self._loop:          # a new event loop (tests): nothing carries over
+            self._loop, self._busy, self._waiting = loop, False, []
+        if not self._busy:
+            self._busy = True
+            return
+        item = (rank, next(self._seq), loop.create_future())
+        self._waiting.append(item)
+        try:
+            await item[2]
+        except asyncio.CancelledError:
+            if item in self._waiting:
+                self._waiting.remove(item)
+            elif not item[2].cancelled():
+                self.release()              # the turn was already ours: pass it on
+            raise
+
+    def release(self) -> None:
+        while self._waiting:
+            item = min(self._waiting, key=lambda w: (w[0].value, w[1] if w[0].moved is None else w[0].moved))
+            self._waiting.remove(item)
+            if not item[2].done():
+                item[2].set_result(None)
+                return
+        self._busy = False
+
+
+_turns = _Turns()
+
+
+async def _run_in_pool(fn, *args, executor=None):
+    """Run an analysis fn in a thread, when it is this caller's turn."""
+    loop = asyncio.get_running_loop()
+    rank = _Rank(BULK) if executor is _sweep_executor else (_rank.get() or _Rank(LISTENER))
+    await _turns.acquire(rank)
+    try:
+        job = loop.run_in_executor(executor or _executor, fn, *args)
+    except BaseException:
+        _turns.release()
+        raise
+
+    def done(f):
+        _turns.release()
+        if not f.cancelled():
+            f.exception()           # retrieved, also when the caller has gone
+
+    job.add_done_callback(done)
+    # A cancelled caller leaves; its thread runs on and keeps the turn until it ends.
+    return await asyncio.shield(job)
 
 
 def _load_cache() -> dict:
@@ -103,8 +171,34 @@ def _save_cache():
         os.replace(tmp, BPM_CACHE_FILE)
 
 
+_save_dirty = False
+_save_task: asyncio.Task | None = None
+
+
+async def _write_while_dirty():
+    global _save_dirty
+    while _save_dirty:
+        _save_dirty = False
+        await asyncio.to_thread(_save_cache)
+
+
 async def _save_cache_async():
-    await asyncio.to_thread(_save_cache)
+    """Returns once a write that includes the caller's change is on disk. Calls made while
+    one is being written share the next one. The writer is its own task: a cancelled
+    request does not take the save with it."""
+    global _save_dirty, _save_task
+    _save_dirty = True
+    if (_save_task is None or _save_task.done()
+            or _save_task.get_loop() is not asyncio.get_running_loop()):
+        _save_task = asyncio.create_task(_write_while_dirty())
+    await asyncio.shield(_save_task)
+
+
+async def flush_cache():
+    """At shutdown: wait for a write that is still owed."""
+    if (_save_task and not _save_task.done()
+            and _save_task.get_loop() is asyncio.get_running_loop()):
+        await asyncio.shield(_save_task)
 
 
 _bpm_cache = _load_cache()
@@ -119,7 +213,7 @@ def _cache_key(name: str, artist: str) -> str:
 # does not keep the server responsive. Both entry points below block the calling thread.
 
 analysis = AnalysisProcess(
-    timeout=float(os.environ.get("BPM_WORKER_TIMEOUT", "600")),
+    timeout=float(os.environ.get("BPM_WORKER_TIMEOUT", "240")),
     idle=float(os.environ.get("BPM_WORKER_IDLE", "300")),
     max_jobs=int(os.environ.get("BPM_WORKER_MAX_JOBS", "50")),
     nice=int(os.environ.get("BPM_WORKER_NICE", "10")),
@@ -591,6 +685,15 @@ def _analyze_or_read_tag(file_path: str) -> dict:
     return result
 
 
+def _analyze_bulk(file_path: str) -> dict:
+    """_analyze_or_read_tag for one file of many: then drop it from the page cache. In the
+    same thread, so the drop cannot meet a tag write still copying the file."""
+    try:
+        return _analyze_or_read_tag(file_path)
+    finally:
+        drop_file_cache(file_path)
+
+
 # ── Audio file access ──
 
 async def _get_audio_file(song_id: str, name: str, artist: str) -> str | None:
@@ -829,16 +932,41 @@ async def backfill_stale_features(pause: float = 0.3) -> dict:
     return _sweep_state
 
 
+# Ranks of everyone holding or awaiting a track's lock. A listener arriving lifts them all,
+# so it does not wait behind a bulk job's place in the queue.
+_lock_ranks: dict[str, list[_Rank]] = {}
+
+
+@contextlib.asynccontextmanager
+async def _track_turn(key: str):
+    """The per-track lock: only one analysis at a time per track."""
+    mine = _Rank(_rank_value())
+    ranks = _lock_ranks.setdefault(key, [])
+    for other in ranks:
+        if mine.value < other.value:
+            other.value, other.moved = mine.value, next(_turns._seq)
+    ranks.append(mine)
+    try:
+        if key not in _analysis_locks:
+            _analysis_locks[key] = asyncio.Lock()
+        async with _analysis_locks[key]:
+            token = _rank.set(mine)
+            try:
+                yield
+            finally:
+                _rank.reset(token)
+    finally:
+        ranks.remove(mine)
+
+
 async def analyze_track(song_id: str, name: str, artist: str,
                         force: bool = False) -> dict | None:
     key = _cache_key(name, artist)
     if not force and key in _bpm_cache:
         return await _backfill_for_request(_bpm_cache[key], song_id, name, artist)
 
-    # Per-track lock: only one analysis at a time per track
-    if key not in _analysis_locks:
-        _analysis_locks[key] = asyncio.Lock()
-    async with _analysis_locks[key]:
+    fn = _analyze_bulk if _rank_value() == BULK else _analyze_or_read_tag
+    async with _track_turn(key):
         # Re-check cache after acquiring lock (another request may have finished)
         if not force and key in _bpm_cache:
             return await _backfill_for_request(_bpm_cache[key], song_id, name, artist)
@@ -847,7 +975,7 @@ async def analyze_track(song_id: str, name: str, artist: str,
         if not file_path:
             return None
 
-        result = await _run_in_pool(_analyze_or_read_tag, file_path)
+        result = await _run_in_pool(fn, file_path)
         result["name"] = name
         result["artist"] = artist
         _bpm_cache[key] = result
@@ -873,20 +1001,15 @@ async def analyze_playlist(playlist_id: str, force: bool = False,
     if limit:
         to_analyze = to_analyze[:limit]
 
-    # Download + analyze (thread pool handles concurrency, max 4 parallel)
+    # One track at a time gets the analysis, behind any listener. analyze_track is the
+    # single flight a listener asking for one of these tracks joins (and moves up).
     async def _do_one(track):
-        fp = await _get_audio_file(track["id"], track["name"], track["artist"])
-        if not fp:
-            return
-        result = await _run_in_pool(_analyze_or_read_tag, fp)
-        result["name"] = track["name"]
-        result["artist"] = track["artist"]
-        key = _cache_key(track["name"], track["artist"])
-        _bpm_cache[key] = result
-        cached_results[key] = result
+        result = await analyze_track(track["id"], track["name"], track["artist"], force=force)
+        if result:
+            cached_results[_cache_key(track["name"], track["artist"])] = result
 
-    await asyncio.gather(*[_do_one(t) for t in to_analyze], return_exceptions=True)
-    await _save_cache_async()
+    with bulk():
+        await asyncio.gather(*[_do_one(t) for t in to_analyze], return_exceptions=True)
 
     results = []
     for track in pl["tracks"]:
@@ -905,9 +1028,13 @@ def get_all_cached() -> dict:
 
 
 async def analyze_and_tag(file_path: str, name: str, artist: str) -> dict | None:
-    result = await _run_in_pool(_analyze_or_read_tag, file_path)
-    result["name"] = name
-    result["artist"] = artist
-    _bpm_cache[_cache_key(name, artist)] = result
-    await _save_cache_async()
+    """A freshly downloaded file: always analysed, as bulk work."""
+    key = _cache_key(name, artist)
+    with bulk():
+        async with _track_turn(key):
+            result = await _run_in_pool(_analyze_bulk, file_path)
+            result["name"] = name
+            result["artist"] = artist
+            _bpm_cache[key] = result
+            await _save_cache_async()
     return result
