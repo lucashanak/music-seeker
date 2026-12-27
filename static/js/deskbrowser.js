@@ -45,8 +45,30 @@ function source(key, load) {
 
 const smartMode = () => { try { const v = localStorage.getItem('ms_dj_smart_queue'); return v && v !== 'off' ? v : null; } catch { return null; } };
 
+// What the browser draws from. This device's own player by default; while the desk of
+// ANOTHER device is shown, djdesk.js supplies that device's queue and settings instead
+// (host.env()), and nothing here reads or writes this device's.
+const LOCAL = {
+  get queue() { return store.playerQueue; },
+  order: () => playOrder(),
+  get shuffle() { return store.shuffleEnabled; },
+  get repeat() { return store.repeatMode; },
+  get radio() { return store.radioMode; },
+  get playlistId() { return store.playlistMode?.id || ''; },
+  get smart() { return smartMode(); },
+  get energyDir() { return localStorage.getItem('ms_dj_energy_dir') || 'auto'; },
+  setEnergyDir: (v) => import('./djpanel.js').then((m) => { m.setEnergyDirection(v); changed(); }).catch(() => {}),
+  filters: data.filters, setFilters: data.setFilters,
+  poolKind: data.poolKind, setPoolKind: data.setPoolKind,
+  chosenLists: data.chosenLists, setChosenLists: data.setChosenLists,
+  outsideOn: data.outsideOn, setOutside: data.setOutside,
+  history: data.history,
+  unplayed: null, pick: null,
+};
+const env = () => host?.env?.() || LOCAL;
+
 function queueIndexOf(item) {
-  const q = store.playerQueue;
+  const q = env().queue;
   const i = q.indexOf(item);
   if (i >= 0) return i;
   const k = pool.songKey(item);
@@ -107,25 +129,27 @@ function paintRefs(entries, empty, info, loaded) {
 /** The ranked suggestions for the live track: { entries: [{item, qi, chips}], empty }.
  *  The order is Smart Queue's own (djmix.rankSmartCandidates); the desk's filters only
  *  take rows out of it, so with them open the first row is the automatic pick. */
-export function suggestions({ djmix, info, liveData, filters, kind, items, history }) {
-  const q = store.playerQueue;
+export function suggestions({ djmix, info, liveData, filters, kind, items, history, from = LOCAL }) {
+  const q = from.queue;
   const cur = q[info.index];
   if (!djmix || !cur || !liveData || !liveData.bpm) return { entries: [], empty: 'The live track has no BPM yet.' };
-  const mode = smartMode();
+  const mode = from.smart;
   const liveE = djmix.usableEnergy(liveData);
   let list;
   if (kind === 'queue') {
     // Smart Queue on: the whole queue minus what IT has played, as the automatic pick
     // sees it. Off (or shuffle): it has no notion of either — only what is still to come.
-    const engine = !!mode && !store.shuffleEnabled;
+    const engine = !!mode && !from.shuffle;
     let allowed = null;
-    if (!engine) { const order = playOrder(); allowed = new Set(order.slice(order.indexOf(info.index) + 1)); }
+    // Another device's queue: what Smart Queue has played there, as that device says.
+    if (engine && from.unplayed && filters.hidePlayed) allowed = new Set(from.unplayed);
+    if (!engine) { const order = from.order(); allowed = new Set(order.slice(order.indexOf(info.index) + 1)); }
     list = djmix.rankSmartCandidates(q, info.index, liveData, mode || 'bpm_key', false, { includePlayed: !filters.hidePlayed })
       .filter((r) => !allowed || allowed.has(r.index))
       .map((r) => ({ item: q[r.index], qi: r.index }))
       .filter((e) => pool.passes(engine ? { ...filters, hidePlayed: false } : filters, liveData, cur, e.item, data.dataOf(e.item), history));
     if (engine && list.length) {
-      const pick = djmix.pickSmartNext(q, info.index, liveData, mode, false);
+      const pick = from.pick ?? djmix.pickSmartNext(q, info.index, liveData, mode, false);
       for (const e of list) e.pick = e.qi === pick;
     }
   } else {
@@ -152,44 +176,47 @@ export function render(force) {
   if (!host || !store.deskOpen) return;
   const info = host.info();
   if (!info) return;
-  const q = store.playerQueue;
+  const e_ = env();
+  const q = e_.queue;
   if (hydratedQueue !== q || hydratedLen !== q.length) {
     hydratedQueue = q; hydratedLen = q.length;
     hydrateBpmByName(q).then(() => changed()).catch(() => {});
   }
   const loaded = host.loaded();
   const live = host.live();
-  const f = data.filters();
-  const kind = data.poolKind();
+  const f = e_.filters();
+  const kind = e_.poolKind();
   const next = [tab, shown, rev, q.length, q.slice(0, 300).map((t) => t.name).join('\u0001'), info.index, info.next, info.deskNext, JSON.stringify(loaded),
-    playOrder().slice(0, 200).join(','), live ? `${live.bpm}${live.camelot}${live.energy}` : '-',
-    localStorage.getItem('ms_dj_energy_dir'), smartMode(), store.shuffleEnabled].join('|');
+    e_.order().slice(0, 200).join(','), e_ === LOCAL, e_.pick, (e_.unplayed || []).length, e_.history().length, e_.playlistId, live ? `${live.bpm}${live.camelot}${live.energy}` : '-',
+    e_.energyDir, e_.smart, e_.shuffle].join('|');
   if (!force && next === sig) return;
   sig = next;
   syncControls(f, kind);
   const sub = (text) => { const el = $('#ddListSub'); if (el) el.textContent = text; };
 
   if (tab === 'queue') {
-    const order = playOrder();
+    const order = e_.order();
     const at = order.indexOf(info.index);
     const upcoming = at >= 0 ? order.slice(at) : order;
     paint($('#ddQueue'), upcoming.slice(0, 150 + shown).map((i, n) =>
       rowHtml(q[i], { qi: i, pos: n === 0 ? '▶' : n, info, loaded })), upcoming.length, 'The queue is empty.');
-    sub(upcoming.length ? `${upcoming.length - 1} to come${store.shuffleEnabled ? ' · shuffle' : ''}` : '');
+    sub(upcoming.length ? `${upcoming.length - 1} to come${e_.shuffle ? ' · shuffle' : ''}` : '');
     return;
   }
   if (tab === 'suggest') {
     let items = [], waiting = null;
     if (kind !== 'queue') {
-      const listId = kind === 'playlist' ? (store.playlistMode?.id || '') : data.chosenLists().join(',');
-      const s = source(`pool:${kind}:${listId}`, () => data.poolItems(kind, store.playlistMode?.id));
+      const listId = kind === 'playlist' ? e_.playlistId : e_.chosenLists().join(',');
+      const s = source(`pool:${kind}:${listId}`, () => (kind === 'lists'
+        ? Promise.all(e_.chosenLists().map((id) => data.playlistTracks(id).catch(() => []))).then((all) => pool.dedupe(all.flat()))
+        : data.poolItems(kind, e_.playlistId)));
       items = s.items;
       if (!items) waiting = s.error ? 'Could not load the pool.' : 'Loading…';
-      if (kind === 'playlist' && !store.playlistMode) waiting = 'No playlist is playing.';
-      if (kind === 'lists' && !data.chosenLists().length) waiting = 'Choose playlists above.';
+      if (kind === 'playlist' && !e_.playlistId) waiting = 'No playlist is playing.';
+      if (kind === 'lists' && !e_.chosenLists().length) waiting = 'Choose playlists above.';
     }
     const res = waiting ? { entries: [], empty: waiting }
-      : suggestions({ djmix: host.djmix(), info, liveData: live, filters: f, kind, items, history: data.playedKeys() });
+      : suggestions({ djmix: host.djmix(), info, liveData: live, filters: f, kind, items, history: new Set(e_.history().map(pool.songKey)), from: e_ });
     drawn = [];
     const rows = res.entries.slice(0, shown).map((e, n) => {
       if (kind === 'queue') return rowHtml(e.item, { qi: e.qi, pos: n + 1, chips: e.chips, info, loaded });
@@ -226,7 +253,7 @@ export function render(force) {
     sub(onlineFor === 'loading' ? 'Searching online…' : onlineFor === 'error' ? 'Online search failed' : '');
     return;
   }
-  const played = data.history().slice().reverse();
+  const played = e_.history().slice().reverse();
   paintRefs(played.map((it) => [it, []]), 'Nothing has played yet.', info, loaded);
   sub(played.length ? `${played.length} played` : '');
 }
@@ -237,7 +264,7 @@ function fillPlaylists(lists) {
   if (!lists) return;
   const sel = $('#ddPlaylist');
   if (!playlistId || !lists.some((p) => String(p.id) === playlistId)) {
-    const playing = lists.find((p) => String(p.id) === String(store.playlistMode?.id));
+    const playing = lists.find((p) => String(p.id) === String(env().playlistId));
     playlistId = String((playing || lists[0] || {}).id || '');
   }
   const html = lists.map((p) => `<option value="${esc(String(p.id))}">${esc(p.name)}</option>`).join('');
@@ -261,15 +288,16 @@ function syncControls(f, kind) {
   set('#ddPool', kind);
   set('#ddFTempo', String(f.tempo));
   set('#ddFKey', f.key);
-  set('#ddFEnergy', localStorage.getItem('ms_dj_energy_dir') || 'auto');
+  const e_ = env();
+  set('#ddFEnergy', e_.energyDir);
   $('#ddFPlayed')?.setAttribute('aria-pressed', String(f.hidePlayed));
   $('#ddFArtist')?.setAttribute('aria-pressed', String(f.noSameArtist));
-  const out = data.outsideOn();
+  const out = e_.outsideOn();
   $('#ddFOutside')?.setAttribute('aria-pressed', String(out));
   const note = $('#ddOutsideNote');
   if (note) {
     note.hidden = !out;
-    note.textContent = !smartMode() || store.shuffleEnabled || store.repeatMode !== 'off' || store.radioMode
+    note.textContent = !e_.smart || e_.shuffle || e_.repeat !== 'off' || e_.radio
       ? 'Needs Smart Queue on, with shuffle, repeat and radio off.'
       : `When the queue has no match, Smart Queue takes one from ${kind === 'queue' ? 'your library' : 'the pool'}. Not while casting or remote controlling.`;
   }
@@ -278,7 +306,7 @@ function syncControls(f, kind) {
     box.hidden = kind !== 'lists';
     if (kind === 'lists') {
       const lists = source('playlists', () => data.playlists()).items || [];
-      const on = new Set(data.chosenLists());
+      const on = new Set(e_.chosenLists());
       const html = lists.map((p) => `<button class="dd-btn dd-mini" type="button" data-list="${esc(String(p.id))}" aria-pressed="${on.has(String(p.id))}">${esc(p.name)}</button>`).join('');
       if (box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; }
     }
@@ -286,13 +314,13 @@ function syncControls(f, kind) {
 }
 
 function setFilter(patch) {
-  data.setFilters({ ...data.filters(), ...patch });
+  env().setFilters({ ...env().filters(), ...patch });
   shown = pool.PAGE;
   changed();
   settingsChanged();
 }
 function settingsChanged() {
-  if (data.outsideOn()) { try { host.engine()?.reachOutside?.(); } catch {} }
+  if (env() === LOCAL && data.outsideOn()) { try { host.engine()?.reachOutside?.(); } catch {} }
 }
 
 function select(t) {
@@ -321,11 +349,14 @@ function onClick(e) {
   if (!row) return;
   const ref = row.dataset.ref;
   const idx = ref == null ? parseInt(row.dataset.qi, 10) : null;
-  const item = ref == null ? store.playerQueue[idx] : drawn[parseInt(ref, 10)];
+  const item = ref == null ? env().queue[idx] : drawn[parseInt(ref, 10)];
   if (!item) return;
   const at = idx ?? queueIndexOf(item);
   host.act(btn.dataset.act, item, at >= 0 ? at : null);
 }
+
+/** Something mirrored from another device changed: redraw. */
+export function invalidate() { changed(); }
 
 export function init(h) {
   host = h;
@@ -341,23 +372,23 @@ export function init(h) {
     select(t);
     $(`#ddTabs [data-tab="${t}"]`)?.focus();
   });
-  $('#ddPool')?.addEventListener('change', (e) => { data.setPoolKind(e.target.value); e.target.blur(); shown = pool.PAGE; changed(); settingsChanged(); });
+  $('#ddPool')?.addEventListener('change', (e) => { env().setPoolKind(e.target.value); e.target.blur(); shown = pool.PAGE; changed(); settingsChanged(); });
   $('#ddFTempo')?.addEventListener('change', (e) => { e.target.blur(); setFilter({ tempo: Number(e.target.value) }); });
   $('#ddFKey')?.addEventListener('change', (e) => { e.target.blur(); setFilter({ key: e.target.value }); });
   $('#ddFEnergy')?.addEventListener('change', (e) => {
     const v = e.target.value;
     e.target.blur();
-    import('./djpanel.js').then((m) => { m.setEnergyDirection(v); changed(); }).catch(() => {});
+    env().setEnergyDir(v);
   });
-  $('#ddFPlayed')?.addEventListener('click', () => setFilter({ hidePlayed: !data.filters().hidePlayed }));
-  $('#ddFArtist')?.addEventListener('click', () => setFilter({ noSameArtist: !data.filters().noSameArtist }));
-  $('#ddFOutside')?.addEventListener('click', () => { data.setOutside(!data.outsideOn()); changed(); settingsChanged(); });
+  $('#ddFPlayed')?.addEventListener('click', () => setFilter({ hidePlayed: !env().filters().hidePlayed }));
+  $('#ddFArtist')?.addEventListener('click', () => setFilter({ noSameArtist: !env().filters().noSameArtist }));
+  $('#ddFOutside')?.addEventListener('click', () => { env().setOutside(!env().outsideOn()); changed(); settingsChanged(); });
   $('#ddLists')?.addEventListener('click', (e) => {
     const b = e.target.closest('[data-list]');
     if (!b) return;
-    const on = new Set(data.chosenLists());
+    const on = new Set(env().chosenLists());
     if (on.has(b.dataset.list)) on.delete(b.dataset.list); else on.add(b.dataset.list);
-    data.setChosenLists([...on]);
+    env().setChosenLists([...on]);
     changed(); settingsChanged();
   });
   $('#ddPlaylist')?.addEventListener('change', (e) => { playlistId = e.target.value; e.target.blur(); shown = pool.PAGE; changed(); });

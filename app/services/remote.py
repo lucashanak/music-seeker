@@ -47,6 +47,14 @@ INVITE_MAX_AGE = 10.0
 SIGNAL_QUEUE_MAX = 64         # per connection
 SIGNAL_RATE = 240             # per user per SIGNAL_WINDOW; one handshake is ~20
 SIGNAL_WINDOW = 60.0
+# Control of the DJ desk from another device (app/routers/desk_remote.py). Nothing is held
+# for a device without a stream, nothing moves to a reconnected one.
+DESK_QUEUE_MAX = 64             # per connection
+DESK_MAX_AGE = 10.0             # a message without its own deadline
+DESK_RATE = 600                 # per sending device per DESK_WINDOW (~60/s)
+DESK_WINDOW = 10.0
+_desk_times: dict[tuple[str, str], collections.deque] = {}
+_desk_seqs: dict[tuple, tuple[int, float]] = {}    # (user, sender, link, control) → (seq, when)
 PING_INTERVAL = 10.0          # SSE keep-alive (clients report on it), token re-check
 STR_CAP = 300                 # every string in a reported state is cut to this
 # A tab silent longer than this ranks below every fresh one. Generous: a hidden
@@ -85,7 +93,7 @@ class Conn:
     Popping only the queue left a deaf connection that kept pinging (B13)."""
 
     __slots__ = ("username", "device_id", "tab_id", "cmds", "devices_dirty",
-                 "wake", "closed", "seq", "opened_at", "signals")
+                 "wake", "closed", "seq", "opened_at", "signals", "desk")
 
     def __init__(self, username: str, device_id: str, tab_id: str):
         self.username = username
@@ -93,6 +101,7 @@ class Conn:
         self.tab_id = tab_id
         self.cmds: collections.deque = collections.deque()
         self.signals: collections.deque = collections.deque()
+        self.desk: collections.deque = collections.deque()
         self.devices_dirty = False
         self.wake = asyncio.Event()
         self.closed = asyncio.Event()
@@ -274,6 +283,54 @@ def send_signal(username: str, device_id: str, signal: dict, tab_id: str | None 
     return True
 
 
+def desk_allowed(username: str, sender: str) -> bool:
+    now = time.monotonic()
+    if len(_desk_times) > 256:
+        for key in [k for k, q in _desk_times.items() if not q or now - q[-1] > DESK_WINDOW]:
+            _desk_times.pop(key, None)
+    q = _desk_times.setdefault((username, sender), collections.deque())
+    while q and now - q[0] > DESK_WINDOW:
+        q.popleft()
+    if len(q) >= DESK_RATE:
+        return False
+    q.append(now)
+    return True
+
+
+def desk_newest(username: str, sender: str, link: str, control: str, seq: int) -> bool:
+    """True if `seq` is newer than the last one seen for this control: a message overtaken
+    on the way is dropped here, before it reaches the host."""
+    now = time.monotonic()
+    if len(_desk_seqs) > 2048:
+        for key in [k for k, v in _desk_seqs.items() if now - v[1] > 60.0]:
+            _desk_seqs.pop(key, None)
+    key = (username, sender, link, control)
+    if seq <= _desk_seqs.get(key, (0, 0.0))[0]:
+        return False
+    _desk_seqs[key] = (seq, now)
+    return True
+
+
+def desk_host_tab(username: str, device_id: str) -> str | None:
+    """The open tab of the device that can host the desk, the one commands go to first."""
+    tabs = _states.get(username, {}).get(device_id, {})
+    for conn in _delivery_order(username, device_id):
+        if tabs.get(conn.tab_id, {}).get("desk_host"):
+            return conn.tab_id
+    return None
+
+
+def send_desk(username: str, device_id: str, tab_id: str, message: dict) -> bool:
+    """Hand a desk message to one open connection of the named tab of the SAME user's
+    device. False when there is none (or it stopped reading): it is not held."""
+    conns = [c for c in _delivery_order(username, device_id) if c.tab_id == tab_id]
+    if not conns or len(conns[0].desk) >= DESK_QUEUE_MAX:
+        return False
+    conns[0].desk.append({**message, "ts": time.time()})
+    conns[0].wake.set()
+    return True
+
+
 def token_still_valid(token: str, username: str, device_id: str) -> bool:
     """The SSE connection outlives its request; re-check what the request checked.
     Only a remote token (aud=remote) bound to THIS device; `_decode_token`
@@ -293,7 +350,7 @@ async def listen(conn: Conn, token: str, ping_interval: float = PING_INTERVAL):
         yield "devices", devices_event(conn.username)
         next_check = time.monotonic() + ping_interval
         while True:
-            if not (conn.cmds or conn.signals or conn.devices_dirty or conn.closed.is_set()):
+            if not (conn.cmds or conn.signals or conn.desk or conn.devices_dirty or conn.closed.is_set()):
                 try:
                     await asyncio.wait_for(conn.wake.wait(),
                                            timeout=max(0.0, next_check - time.monotonic()))
@@ -315,6 +372,10 @@ async def listen(conn: Conn, token: str, ping_interval: float = PING_INTERVAL):
                 sig = conn.signals.popleft()
                 if time.time() - sig["ts"] <= (INVITE_MAX_AGE if sig["kind"] == "invite" else SIGNAL_MAX_AGE):
                     yield "signal", sig
+            while conn.desk:
+                msg = conn.desk.popleft()
+                if time.time() <= msg.get("expires", msg["ts"] + DESK_MAX_AGE):
+                    yield "desk", msg
             if conn.closed.is_set():
                 return
             if conn.devices_dirty:
@@ -423,6 +484,8 @@ def sanitize_state(raw: dict) -> dict:
         "casting": _str(raw.get("casting")),
         "radio": _bool(raw.get("radio")),
         "cue_listen": _bool(raw.get("cue_listen")),
+        # This tab can run the DJ desk for another device (DJ engine, not casting).
+        "desk_host": _bool(raw.get("desk_host")),
         "ack": _ack(raw.get("ack")),
         "seek_refused": _ack(raw.get("seek_refused")),
     }
@@ -637,3 +700,5 @@ def _reset_for_tests():
     _states.clear()
     _cmd_ids.clear()
     _signal_times.clear()
+    _desk_times.clear()
+    _desk_seqs.clear()

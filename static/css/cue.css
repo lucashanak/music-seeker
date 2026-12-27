@@ -126,3 +126,8 @@ body.cue-listening .search-container { top: calc(var(--nav-height) + env(safe-ar
   background: none; color: var(--text); cursor: pointer; font-size: 13px;
 }
 .cue-listen-primary { border: none; background: var(--accent); color: #000; font-weight: 600; }
+
+/* The desk of another device with this one as its headphones: the bar sits at the top and
+   the desk starts under it. */
+body.cue-listening.dd-active .cue-listen { top: calc(8px + env(safe-area-inset-top, 0px)); }
+body.cue-listening.dd-active .dj-desk { padding-top: calc(16px + env(safe-area-inset-top, 0px) + var(--cue-listen-h, 0px)); }

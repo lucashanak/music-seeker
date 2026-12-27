@@ -157,6 +157,7 @@ export const store = {
   remoteStateTimer: null,
   remoteDevices: {},
   remoteTarget: null,          // device id this device is CONTROLLING (null = plays itself)
+  deskControlling: false,      // controlling another device's DJ desk: nothing here may start
   remoteReconnectTimer: null,
   // The target's saved queue (GET /api/remote/queue) while controlling it:
   // { queue, current_index, shuffle_order, playlist_mode, radio_mode } | null.
@@ -172,6 +173,10 @@ export const store = {
   // ── DJ desk (djdesk.js) ── a fixed overlay: offsetParent cannot tell, so the flag does.
   deskOpen: false,
 };
+
+/** This page is a remote for another device (plain remote control, or its DJ desk):
+ *  nothing started here earlier may start or change local playback now. */
+export const playsElsewhere = () => !!(store.remoteTarget || store.deskControlling);
 
 /** The track the controlled device reports, as the full row of its saved queue when that
  *  row is it (the report carries no `url` / `mix_url`, which Download needs). */

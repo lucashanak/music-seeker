@@ -21,7 +21,7 @@
 import { store, newTabId } from './store.js';
 import { $, $$, esc, fmtTime, showToast, setArt } from './utils.js';
 import { apiJson, refreshStreamToken } from './api.js';
-import { getPlayerModule } from './player_active.js';
+import { getPlayerModule, getPlayerEngine } from './player_active.js';
 import { createSeekNudger } from './seekkeys.js';
 import { canListen } from './cuesignal.js';
 
@@ -320,6 +320,7 @@ async function connectSSE() {
         _noteServerTime(d.server_time);
         store.remoteDevices = d.devices || {};
         _onDevices();
+        document.dispatchEvent(new CustomEvent('remote:devices'));
         _reportIfDue();
       } catch {}
     });
@@ -338,6 +339,15 @@ async function connectSSE() {
       let d = null;
       try { d = JSON.parse(e.data); } catch { return; }
       document.dispatchEvent(new CustomEvent('remote:signal', { detail: d }));
+    });
+
+    // The DJ desk controlled from another device (djdesk.js, deskremote.js).
+    es.addEventListener('desk', e => {
+      if (store.remoteEventSource !== es && _retiring !== es) return;
+      if (store.remoteEventSource === es) _heard();
+      let d = null;
+      try { d = JSON.parse(e.data); } catch { return; }
+      document.dispatchEvent(new CustomEvent('remote:desk', { detail: d }));
     });
 
     es.addEventListener('ping', e => {
@@ -408,6 +418,9 @@ function _onCommand(c) {
   // (its engine turns a load into `remote:play`) — and two devices controlling each
   // other would ping-pong forever. Being controlled ends controlling.
   if (store.remoteTarget) exitRemoteMode();
+  // The same for a device showing another one's DJ desk: the desk closes (at once), or
+  // its silence guard would refuse the very command it was sent.
+  document.dispatchEvent(new Event('remote:inbound'));
   const order = ++_received;
   _applyInbound(c.action, c.value, typeof c.id === 'number' ? _ackOf(c) : 0)
     .catch(() => {})
@@ -567,6 +580,7 @@ async function reportState() {
     controlling: store.remoteTarget || null,
     radio: !!store.radioMode,
     cue_listen: canListen(),
+    desk_host: getPlayerEngine() === 'dj' && !store.castDevice && !store.remoteTarget && !store.deskControlling,
     ack: _lastAck || 0,
     seek_refused: _seekRefused || 0,
   };
@@ -1310,6 +1324,7 @@ function renderDevicesPanel() {
         actions = `<button class="rdr-btn" data-remote-action="control" data-remote-id="${esc(id)}">Control</button>`
           + (canSend ? `<button class="rdr-btn" data-remote-action="transfer" data-remote-id="${esc(id)}">Send to</button>` : '');
       }
+      if (dev.desk_host) actions += `<button class="rdr-btn" data-remote-action="desk" data-remote-id="${esc(id)}">DJ desk</button>`;
     }
     html += `<div class="remote-device-row${isTarget ? ' controlling' : ''}${stale ? ' stale' : ''}">`
       + `<span class="rdr-dot${online && !stale ? ' online' : ''}"></span>`
@@ -1329,6 +1344,7 @@ function renderDevicesPanel() {
       if (act === 'control') enterRemoteMode(id);
       else if (act === 'transfer') transferTo(id);
       else if (act === 'stop') exitRemoteMode();
+      else if (act === 'desk') { toggleDevicesPanel(false); import('./djdesk.js').then(m => m.openRemoteDesk(id)).catch(() => {}); }
     });
   });
 }

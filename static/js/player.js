@@ -1,6 +1,6 @@
 // player.js — Audio playback, controls, media session, queue persistence
 
-import { store, remoteTrack } from './store.js';
+import { store, remoteTrack, playsElsewhere } from './store.js';
 import { $, $$, fmtTime, showToast, setArt} from './utils.js';
 import { apiJson, mixPlayUrl, freshStreamToken, freshStreamTokenWithin, MIX_TOKEN_MAX_AGE_MS } from './api.js';
 import { mixLog, watchMixSrc, watchMixEvents } from './mixlog.js';
@@ -23,6 +23,7 @@ function _pauseLocalPlayback() {
   audio.pause();
 }
 function _resumeLocalPlayback() {
+  if (store.deskControlling) return; // this device controls another desk: it stays silent
   if (store.castDevice) { cast.castPlay(); return; }
   _playAudio();
 }
@@ -61,6 +62,7 @@ async function _refreshAudioToken(play) {
 /** Start the paused element at once, unless the token in its URL has already run out
  *  (then it is renewed first; a token merely short of the track is the watchdog's). */
 function _playAudio() {
+  if (store.deskControlling) return; // this device controls another desk: it stays silent
   if (audio._tokRec) return;
   if (streamTokenExpired(audio.src) && audio._tokTried !== audio.src) { _refreshAudioToken(true); return; }
   audio.play().catch(() => {});
@@ -448,6 +450,7 @@ export function addToQueue(items, playNow = false) {
 // it, so a superseded one does not set its source over the newer track.
 let _loadGen = 0;
 export async function loadAndPlay() {
+  if (store.deskControlling) return; // this device controls another desk: it stays silent
   // The recommender's cursor is what picks the NEXT autoplay track, so stopping it
   // here would make the station serve its first pick again — and append it to the
   // queue a second time. It stays alive for as long as the queue still carries an
@@ -679,6 +682,7 @@ function _stallWatchdog() {
 // ── Next / Prev ──
 let _lastNextTime = 0;
 export function nextTrack() {
+  if (store.deskControlling) return; // this device controls another desk: it stays silent
   // A controller advances nothing of its own: every user Next is a remote:cmd, and an
   // automatic one (ended, error, cast end-of-track) would transfer its queue.
   if (store.remoteTarget) return;
@@ -732,7 +736,7 @@ function _nextTrackInQueue() {
       showToast('Loading more similar tracks...');
       const params = new URLSearchParams({ track: seed.name || '', artist: seed.artist || '', artist_id: seed.id || store.currentArtistId || '' });
       apiJson(`/api/radio?${params}`).then(data => {
-        if (store.remoteTarget) return; // started before control began: nothing plays here now
+        if (playsElsewhere()) return; // started before control began: nothing plays here now
         const newTracks = (data.tracks || []).filter(t => {
           const key = (t.name || '').toLowerCase() + '|' + (t.artist || '').toLowerCase();
           return !store.playerQueue.some(q => (q.name || '').toLowerCase() + '|' + (q.artist || '').toLowerCase() === key);
@@ -837,6 +841,7 @@ function _appendAutoplay(item) {
 // ── Play a track from recommendations (virtual, not in queue) ──
 let _currentRecItem = null;
 export function playRecTrack(item) {
+  if (store.deskControlling) { _autofillPending = false; return; } // it stays silent
   // An autoplay pick is automatic: on a controller it would transfer this device's queue.
   if (_takeAutofill()) { if (!store.remoteTarget) _appendAutoplay(item); return; }
   // On a controller: the target appends it and plays it now (queue_op play_now). A remote:play
@@ -904,6 +909,7 @@ function updateMediaSessionWith(item) {
 
 /** `skipRestart`: always go back, also more than 3 s into the track (the art swipe). */
 export function prevTrack(opts = {}) {
+  if (store.deskControlling) return; // this device controls another desk: it stays silent
   if (store.remoteTarget) return; // see nextTrack
   if (cast.deferUntilFresh(() => prevTrack(opts))) return; // see nextTrack
   if (store.castDevice) {
@@ -1269,6 +1275,7 @@ export function init() {
   setInterval(_stallWatchdog, 2000);
   // Audio events
   audio.addEventListener('play', () => {
+    if (store.deskControlling) { audio.pause(); return; } // whatever started it
     updatePlayPauseIcon(true);
     const item = store.playerQueue[store.playerIndex];
     if (item) abPlay(item.name, item.artist);
