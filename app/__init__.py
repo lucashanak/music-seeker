@@ -66,8 +66,9 @@ def create_app() -> FastAPI:
     app_settings._apply_to_modules()
 
     # Background tasks
-    from app.background import startup
+    from app.background import shutdown, startup
     app.on_event("startup")(startup)
+    app.on_event("shutdown")(shutdown)
 
     # Version endpoint — kept unauthenticated for pre-login cache busting
     @app.get("/api/version")

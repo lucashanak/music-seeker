@@ -131,6 +131,8 @@ async def startup():
         await asyncio.to_thread(mix_stream.sweep_stale)
     except Exception:
         pass
+    from app.services import bpm
+    bpm.analysis.open()
     asyncio.create_task(_podcast_auto_sync())
     asyncio.create_task(_favorites_release_check())
     asyncio.create_task(_mix_follow_auto_check())
@@ -142,3 +144,9 @@ async def startup():
     # Casts that were active when the process stopped carry on being followed.
     dlna.mark_resume_pending()
     _spawn(dlna.resume_sessions())
+
+
+async def shutdown():
+    """Kill the analysis process; threads waiting for it fail at once."""
+    from app.services import bpm
+    await asyncio.to_thread(bpm.analysis.close)
