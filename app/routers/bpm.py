@@ -1,5 +1,6 @@
 import asyncio
 import time
+from contextlib import nullcontext
 
 from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
@@ -77,6 +78,7 @@ class LookupByNameRequest(BaseModel):
 async def get_track_bpm(
     name: str, artist: str, song_id: str = "",
     force: bool = False,
+    bulk: bool = False,
     _user: dict = Depends(auth.get_current_user),
 ):
     """Get BPM for a single track. Analyzes if not cached."""
@@ -126,7 +128,9 @@ async def get_track_bpm(
                 _remember_not_owned(name, artist)
             return _not_owned_response(name, artist)
 
-    result = await bpm.analyze_track(song_id, name, artist, force=force)
+    # bulk: one of a list being analysed, not a track about to be played.
+    with bpm.bulk() if bulk else nullcontext():
+        result = await bpm.analyze_track(song_id, name, artist, force=force)
     if not result:
         raise HTTPException(404, "Could not analyze track — audio not available")
     return result
@@ -211,7 +215,8 @@ async def lookup_bpm_by_name(
     to_analyze = [t for t in to_analyze if not mixes.is_mix(t.name, t.artist)]
     for t in to_analyze[:limit]:
         song_id = await library.find_song_id(t.name, t.artist) or ""
-        rec = await bpm.analyze_track(song_id, t.name, t.artist)
+        with bpm.bulk():
+            rec = await bpm.analyze_track(song_id, t.name, t.artist)
         if rec:
             results.append(rec)
 

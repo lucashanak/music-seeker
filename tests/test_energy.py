@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from app.services import bpm
+from audio_analysis import dsp
 
 SR = bpm.ENERGY_SR
 
@@ -59,30 +60,30 @@ def _flac(tmp_path, name, y):
 
 
 def test_a_file_played_20_db_quieter_gets_the_same_energy(tmp_path):
-    loud = bpm.compute_features_only(_flac(tmp_path, "loud.flac", _track(4, seconds=40, level=0.9)))
-    quiet = bpm.compute_features_only(_flac(tmp_path, "quiet.flac", _track(4, seconds=40, level=0.09)))
+    loud = dsp.compute_features_only(_flac(tmp_path, "loud.flac", _track(4, seconds=40, level=0.9)))
+    quiet = dsp.compute_features_only(_flac(tmp_path, "quiet.flac", _track(4, seconds=40, level=0.09)))
     assert loud["energy"] is not None and abs(loud["energy"] - quiet["energy"]) < 0.03
     assert loud["feature_version"] == bpm.FEATURE_VERSION
 
 
 def test_a_quiet_busy_file_beats_a_loud_sparse_one(tmp_path):
-    sparse = bpm.compute_features_only(_flac(tmp_path, "sparse.flac", _track(1, seconds=40, level=0.9)))
-    busy = bpm.compute_features_only(_flac(tmp_path, "busy.flac", _track(6, seconds=40, level=0.09)))
+    sparse = dsp.compute_features_only(_flac(tmp_path, "sparse.flac", _track(1, seconds=40, level=0.9)))
+    busy = dsp.compute_features_only(_flac(tmp_path, "busy.flac", _track(6, seconds=40, level=0.09)))
     assert busy["energy"] > sparse["energy"] + 0.15
 
 
 def test_a_long_track_is_read_in_three_places(tmp_path, monkeypatch):
     seen = []
-    real = bpm._read_window
-    monkeypatch.setattr(bpm, "_read_window", lambda p, st, ln: (seen.append(round(st)), real(p, st, ln))[1])
-    bpm.compute_features_only(_flac(tmp_path, "long.flac", _track(2, seconds=120)))
+    real = dsp._read_window
+    monkeypatch.setattr(dsp, "_read_window", lambda p, st, ln: (seen.append(round(st)), real(p, st, ln))[1])
+    dsp.compute_features_only(_flac(tmp_path, "long.flac", _track(2, seconds=120)))
     assert seen == [30, 60, 90]
 
 
 def test_a_file_that_cannot_be_read_is_unmeasured_not_average(tmp_path):
     bad = tmp_path / "broken.flac"
     bad.write_bytes(b"not audio")
-    feats = bpm.compute_features_only(str(bad))
+    feats = dsp.compute_features_only(str(bad))
     assert feats["energy"] is None and feats["feature_version"] == bpm.FEATURE_VERSION
 
 
@@ -162,7 +163,7 @@ def test_a_track_without_audio_is_marked_and_not_walked_for_again(sweep):
 def test_the_sweep_saves_in_batches(sweep, monkeypatch):
     monkeypatch.setattr(bpm, "SWEEP_SAVE_EVERY", 1)
     asyncio.run(bpm.backfill_stale_features(pause=0))
-    assert sweep["saves"] == 3                                    # Old, Gone (its mark), Nav
+    assert sweep["saves"] >= 2                                    # not only at the end; concurrent ones share a write
 
 
 def test_a_re_analysis_that_lands_during_the_sweep_is_not_overwritten(sweep):
@@ -229,14 +230,14 @@ def test_features_carry_the_felt_tempo_through_the_production_path(tmp_path):
     busy = _flac(tmp_path, "busy.flac", _track(6, seconds=60))
     drone = (0.3 * np.sin(2 * np.pi * 220 * np.arange(60 * SR) / SR)).astype(np.float32)
     calm = _flac(tmp_path, "calm.flac", drone)
-    f = bpm.compute_features_only(busy, 62.0)
+    f = dsp.compute_features_only(busy, 62.0)
     assert f["onset_rate"] > 62 / 60 * 3.5 and f["tempo_feel"] == 62.0       # dense and driving, and still 62
-    assert bpm.compute_features_only(busy, 90.0)["tempo_feel"] == 90.0       # nothing to fold at 90
-    nobpm = bpm.compute_features_only(busy)
+    assert dsp.compute_features_only(busy, 90.0)["tempo_feel"] == 90.0       # nothing to fold at 90
+    nobpm = dsp.compute_features_only(busy)
     assert nobpm["energy"] is not None and "tempo_feel" not in nobpm         # no BPM: still an energy
     # the tempo reaches the energy: the same audio at 90 outranks itself at 62
-    assert bpm.compute_features_only(busy, 90.0)["energy"] > f["energy"]
-    assert bpm.compute_features_only(calm, 62.0)["tempo_feel"] == 62.0       # a drone is not a fast track
+    assert dsp.compute_features_only(busy, 90.0)["energy"] > f["energy"]
+    assert dsp.compute_features_only(calm, 62.0)["tempo_feel"] == 62.0       # a drone is not a fast track
     assert "bpm" not in f
 
 
@@ -309,8 +310,8 @@ def _plucked(seconds=40.0, per_sec=5.0):
 
 
 def test_busy_plucking_over_a_quiet_bed_is_not_a_driving_track(tmp_path):
-    plucked = bpm.compute_features_only(_flac(tmp_path, "guitar.flac", _plucked()), 78.0)
-    driving = bpm.compute_features_only(_flac(tmp_path, "drums.flac", _track(5, seconds=40)), 78.0)
+    plucked = dsp.compute_features_only(_flac(tmp_path, "guitar.flac", _plucked()), 78.0)
+    driving = dsp.compute_features_only(_flac(tmp_path, "drums.flac", _track(5, seconds=40)), 78.0)
     assert plucked["energy"] < driving["energy"] - 0.2
     raw = bpm.energy_window_raw(_plucked(12.0))
     assert raw["perc_hi"] < bpm.energy_window_raw(_track(5))["perc_hi"] / 10     # the separating feature
