@@ -770,7 +770,7 @@ function _rearmDeck(deck) {
 function _stallWatchdog() {
   // The desk is a local feature: casting or controlling another device takes its deck back.
   if (_deskLoan && (store.castDevice || store.remoteTarget)) _deskRevoke(store.castDevice ? 'cast' : 'remote');
-  if (store.castDevice || store.remoteTarget) { _lastProgressAt = 0; _refusedTicks = 0; return; }
+  if (store.castDevice || store.remoteTarget || store.deskControlling) { _lastProgressAt = 0; _refusedTicks = 0; return; }
   const deck = _activeDeckEl();
   if (!deck || !deck.src) { _lastProgressAt = 0; _refusedTicks = 0; return; }
   const dbg = localStorage.getItem('ms_dj_debug');
@@ -1353,6 +1353,7 @@ function _pauseLocalPlayback() {
   else _activeDeckEl().pause();
 }
 function _resumeLocalPlayback() {
+  if (store.deskControlling) return; // this device controls another desk: it stays silent
   _noteUserPause(false);
   if (store.castDevice) { cast.castPlay(); return; } // never start local audio under a cast
   _ensureAudioContext();
@@ -1827,6 +1828,7 @@ async function _refreshDeckToken(deck, play) {
  *  new token first. A token that is valid now but will not last the track is left to the stall
  *  watchdog (exp passed + stall → _refreshDeckToken), so the gesture is never spent on an await. */
 function _playDeck(deck) {
+  if (store.deskControlling) return; // this device controls another desk: it stays silent
   _noteUserPause(false);
   if (deck._tokRec) return;
   if (streamTokenExpired(deck.src) && deck._tokTried !== deck.src) { _refreshDeckToken(deck, true); return; }
@@ -1922,6 +1924,7 @@ export function addToQueue(items, playNow = false) {
 // including a synchronous throw — so an exception can never permanently wedge
 // _advanceInFlight (which would silently block all future track advances).
 export async function loadAndPlay() {
+  if (store.deskControlling) return; // this device controls another desk: it stays silent
   // The recommender's cursor is what picks the NEXT autoplay track, so stopping it
   // here would make the station serve its first pick again — and append it to the
   // queue a second time. It stays alive for as long as the queue still carries an
@@ -2402,6 +2405,7 @@ export function hidePlayerBar() {
 // ── Next / Prev ──
 let _lastNextTime = 0;
 export function nextTrack(opts = {}) {
+  if (store.deskControlling) return; // this device controls another desk: it stays silent
   // A controller advances nothing of its own: every user Next is a remote:cmd, and an
   // automatic one (ended, error, watchdog, cast end-of-track) would transfer its queue.
   if (store.remoteTarget) return;
@@ -2774,6 +2778,7 @@ function _castPeekAutoplay(n) {
 // ── Play a track from recommendations (virtual, not in queue) ──
 let _currentRecItem = null;
 export async function playRecTrack(item) {
+  if (store.deskControlling) return; // this device controls another desk: it stays silent
   // An autoplay pick is automatic: on a controller it would transfer this device's queue.
   if (_takeAutofill()) { if (!store.remoteTarget) _appendAutoplay(item); return; }
   // On a controller: the target appends it and plays it now (queue_op play_now). A remote:play
@@ -2876,6 +2881,7 @@ function updateMediaSessionWith(item) {
 
 /** `skipRestart`: always go back, also more than 3 s into the track (the art swipe). */
 export function prevTrack(opts = {}) {
+  if (store.deskControlling) return; // this device controls another desk: it stays silent
   if (store.remoteTarget) return; // see nextTrack
   if (cast.deferUntilFresh(() => prevTrack(opts))) return; // see nextTrack
   // #13: respect the single-flight advance latch. Without this, pressing Previous during
@@ -3261,6 +3267,7 @@ export function init() {
   // Audio events
   [_deckA, _deckB].forEach(deck => {
     deck.addEventListener('play', () => {
+      if (store.deskControlling) { deck.pause(); return; } // whatever started it
       if (deck !== _activeDeckEl() && !_crossfading) return;
       updatePlayPauseIcon(true);
       const item = store.playerQueue[store.playerIndex];

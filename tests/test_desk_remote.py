@@ -90,7 +90,7 @@ def test_another_users_device_is_out_of_reach():
     assert not conn.desk
 
 
-@pytest.mark.parametrize("age,ok", [(0.0, True), (0.2, True), (0.4, False), (30.0, False), (-5.0, False)])
+@pytest.mark.parametrize("age,ok", [(0.0, True), (0.2, True), (0.4, False), (30.0, False), (-0.1, True), (-0.5, False), (-5.0, False)])
 def test_a_continuous_value_older_than_300_ms_is_refused(age, ok):
     conn = host()
     r = ctl(client(), t=time.time() - age)
@@ -196,3 +196,20 @@ def test_a_host_that_stopped_reading_is_not_piled_on():
     c = client()
     codes = [post(c).status_code for _ in range(remote.DESK_QUEUE_MAX + 1)]
     assert codes[-1] == 404 and len(conn.desk) == remote.DESK_QUEUE_MAX
+
+
+def test_a_message_reaches_the_named_tab_only():
+    one, two = host(tab="t1"), host(tab="t2")
+    assert post(client(), to_tab="t2").status_code == 200
+    assert [m["kind"] for m in taken(two)] == ["ping"] and not one.desk
+    assert post(client(), to_tab="t3").status_code == 404
+
+
+def test_a_page_that_gives_up_on_its_request_is_no_error():
+    from starlette.requests import Request
+
+    async def receive():
+        return {"type": "http.disconnect"}
+    req = Request({"type": "http", "method": "POST", "path": URL, "query_string": b"",
+                   "headers": [(b"x-device-id", b"phone")]}, receive)
+    assert asyncio.run(desk_remote.relay(req, user={"username": "alice"})).status_code == 204

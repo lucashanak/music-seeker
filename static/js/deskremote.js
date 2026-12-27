@@ -24,6 +24,9 @@ export const R = Object.freeze({
   GONE_MS: 15000,       // the host has no connection for this long = ended
   HOST_TICK_MS: 100,
   HOST_BEAT_MS: 1000,
+  PUBLISH_MS: 40,       // the host posts no more often than this
+  BACKOFF_MS: 250,      // after a refused state: doubled each time, up to
+  BACKOFF_MAX_MS: 2000, // this (under SILENT_MS)
   HOST_DROP_MS: 8000,   // a controller not heard from
   MAX_CONTROLLERS: 4,
   DRIFT_S: 0.15,        // a position is re-sent when extrapolating it is off by this
@@ -42,7 +45,8 @@ export function serverClock(nowMs = () => Date.now()) {
       if (!Number.isFinite(serverTime)) return;
       const off = serverTime - (t0 + t1) / 2000;
       // A clock that jumped (sleep, a time change) invalidates what was measured before.
-      if (offset !== null && Math.abs(off - offset) > 0.5) samples = [];
+      // A stalled request disagrees too, but by no more than half its round trip.
+      if (offset !== null && Math.abs(off - offset) > Math.max(0.5, (t1 - t0) / 2000)) samples = [];
       samples.push({ rtt: t1 - t0, off });
       if (samples.length > 8) samples.shift();
       offset = samples.reduce((a, b) => (b.rtt < a.rtt ? b : a)).off;
@@ -161,6 +165,9 @@ export function createController({ post, hostId, onState, onStatus, onFail, nowM
   function push(control, v, final) {
     const seq = (seqs.get(control) || 0) + 1;
     seqs.set(control, seq);
+    // A final value still waiting to be sent is superseded by this one: nothing was lost.
+    const old = pending.get(control);
+    if (old?.final) settle(old.id, { ok: true, msg: '' });
     const p = { v, seq };
     if (final) { p.final = true; p.id = `${link}:${++actN}`; }
     pending.set(control, p);
@@ -284,6 +291,7 @@ export function createHost({ post, snapshot, apply, move, onControllers, nowMs =
   let rev = 0;
   let timer = null;
   let sending = false, again = false, wantFull = false;
+  let nextAt = 0, backoff = 0, later = null;
   let lastSentAt = 0;
   let sent = {};                    // section → JSON last sent
   let sentPos = null;
@@ -296,7 +304,11 @@ export function createHost({ post, snapshot, apply, move, onControllers, nowMs =
   function changed() {
     onControllers(names());
     if (peers.size && !timer) timer = setInterval(tick, R.HOST_TICK_MS);
-    if (!peers.size && timer) { clearInterval(timer); timer = null; sent = {}; sentPos = null; acks = []; }
+    if (!peers.size && timer) {
+      clearInterval(timer); clearTimeout(later);
+      timer = later = null;
+      sent = {}; sentPos = null; acks = []; nextAt = backoff = 0;
+    }
   }
 
   function add(msg) {
@@ -315,6 +327,8 @@ export function createHost({ post, snapshot, apply, move, onControllers, nowMs =
     if (full) wantFull = true;
     if (!peers.size) return;
     if (sending) { again = true; return; }
+    const wait = nextAt - nowMs();
+    if (wait > 0) { later ||= setTimeout(() => { later = null; publish(); }, wait); return; }
     const sections = snapshot(clock.now());
     if (!sections || !peers.size) return;      // the snapshot may find the desk over
     const out = {};
@@ -331,9 +345,13 @@ export function createHost({ post, snapshot, apply, move, onControllers, nowMs =
     lastSentAt = nowMs();
     const data = { rev: ++rev, full: isFull, sections: out, acks: acks.splice(0) };
     sending = true;
+    nextAt = nowMs() + R.PUBLISH_MS;
     try {
       await timedPost(post, clock, nowMs, { kind: 'state', sid: '*', host_sid: sid, to: targets(), data });
+      backoff = 0;
     } catch {
+      backoff = Math.min(R.BACKOFF_MAX_MS, backoff * 2 || R.BACKOFF_MS);
+      nextAt = nowMs() + backoff;
       wantFull = true;              // what was in it did not arrive
       acks = data.acks.concat(acks).slice(-20);
     } finally {

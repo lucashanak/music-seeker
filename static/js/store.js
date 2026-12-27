@@ -157,6 +157,7 @@ export const store = {
   remoteStateTimer: null,
   remoteDevices: {},
   remoteTarget: null,          // device id this device is CONTROLLING (null = plays itself)
+  deskControlling: false,      // controlling another device's DJ desk: nothing here may start
   remoteReconnectTimer: null,
   // The target's saved queue (GET /api/remote/queue) while controlling it:
   // { queue, current_index, shuffle_order, playlist_mode, radio_mode } | null.

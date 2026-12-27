@@ -318,11 +318,12 @@ async function _openCueSetup() {
   _syncCueUi();
 }
 
-async function _togglePfl(key, want) {
+/** `say` is given for a press from another device: its errors go back to it. */
+async function _togglePfl(key, want, say) {
   if (want !== undefined && _cueHeld && want === !!cuebus.cueSettings().pfl[key]) return;
   if (!_cueApi()) { showToast('Headphone cue is not available here', true); return; }
   // A press from another device must not open a dialog here.
-  if (_cueMode() === 'off' && _capture) { showToast('Headphone output is off on the desk’s device', true); return; }
+  if (_cueMode() === 'off' && say) { say('Headphone output is off on the desk’s device', true); return; }
   if (_cueMode() === 'off') { await _openCueSetup(); if (_cueMode() === 'off') return; }
   if (!_cueHeld) {
     const held = await _acquireCue();
@@ -865,7 +866,7 @@ function _nudgeStart(key, dir, via) {
   const el = _el(key);
   if (!el) return;
   const base = el.playbackRate || 1;
-  if (_setRate(key, base * (1 + dir * NUDGE), true)) _nudge = { key, base, via };
+  if (_setRate(key, base * (1 + dir * NUDGE), true)) _nudge = { key, base, via, dir };
 }
 
 function _nudgeEnd(via) {
@@ -1133,17 +1134,17 @@ function _addRow(item) {
   _listDirty = true;
 }
 
-async function _loadToFree(item, idx = null) {
+async function _loadToFree(item, idx = null, say = showToast) {
   const info = _info;
   if (!_eng || !info || _blocked || !item) return;
-  if (idx === info.index) { showToast('That track is playing', true); return; }
-  if (_mix) { showToast('Finish the crossfader mix first', true); return; }
+  if (idx === info.index) { say('That track is playing', true); return; }
+  if (_mix) { say('Finish the crossfader mix first', true); return; }
   let key = info.loan;
   if (!key) { try { key = _eng.deskLend(); } catch { key = null; } }
   if (!key) {
     let b = null;
     try { b = _eng.deskInfo().blocked; } catch {}
-    showToast(b === 'rec' ? 'Not available while a recommendation plays' : 'The free deck is busy — try again after the transition', true);
+    say(b === 'rec' ? 'Not available while a recommendation plays' : 'The free deck is busy — try again after the transition', true);
     return;
   }
   // A cue preview that sat on this deck is replaced by the desk's own load.
@@ -1161,18 +1162,18 @@ async function _loadToFree(item, idx = null) {
   try { ok = await _eng.deskLoad(item, { index: idx, play: true, warm: true }); } catch { ok = false; }
   if (!store.deskOpen) return;
   _status(ok ? `Deck ${key}: ${item.name || ''}` : '');
-  if (!ok) showToast('Could not load the track', true);
+  if (!ok) say('Could not load the track', true);
   _listDirty = true;
   _refreshInfo();
   return ok;
 }
 
-async function _cueRow(item, idx = null) {
+async function _cueRow(item, idx = null, say = showToast) {
   if (!item) return;
-  if (typeof cuebus.previewItem !== 'function') { _loadToFree(item, idx); return; }
+  if (typeof cuebus.previewItem !== 'function') { _loadToFree(item, idx, say); return; }
   const pv = cuebus.previewState ? cuebus.previewState() : null;
   if (pv && pv.item === item) { cuebus.stopPreview(); _listDirty = true; return; }
-  if (_mix) { showToast('Finish the crossfader mix first', true); return; }
+  if (_mix) { say('Finish the crossfader mix first', true); return; }
   await cuebus.previewItem(item, { index: idx });
   _listDirty = true;
 }
@@ -1199,7 +1200,7 @@ const _DO = {
   play: ({ key, on }) => _togglePlayTo(key, on),
   cue: ({ key }) => _jumpCue(key),
   setcue: ({ key }) => _setCue(key),
-  pfl: ({ key, on }) => _togglePfl(key, on),
+  pfl: ({ key, on, say }) => _togglePfl(key, on, say),
   sync: ({ key }) => _sync(key),
   pitch0: ({ key }) => { if (_canDrive(key, 'change its tempo')) _setRate(key, 1); },
   keylock: ({ on }) => _toggleKeyLock(on),
@@ -1207,8 +1208,8 @@ const _DO = {
   mixNow: () => _mixNow(),
   phrase: ({ on }) => { if (on === undefined || on !== !!_phrase) _togglePhrase(); },
   manual: ({ on }) => _setManual(!!on),
-  load: ({ item, qi }) => _loadToFree(item, qi ?? null),
-  cueRow: ({ item, qi }) => _cueRow(item, qi ?? null),
+  load: ({ item, qi, say }) => _loadToFree(item, qi ?? null, say),
+  cueRow: ({ item, qi, say }) => _cueRow(item, qi ?? null, say),
   next: ({ item, qi }) => _setNext(item, qi ?? null),
   add: ({ item }) => _addRow(item),
   filters: ({ f }) => { deskdata.setFilters(parseFilters(JSON.stringify(f || {}))); _settingsChanged(); },
@@ -1302,6 +1303,7 @@ export async function openRemoteDesk(hostId) {
   _resetView();
   const rc = { hostId, name: _devName(hostId), queue: [], queueSeen: null, lostAt: 0, gest: new Map(), nudges: new Map() };
   _rc = rc;
+  _silence();
   rc.link = createController({
     post: _postDesk, hostId,
     onState: () => { if (_rc === rc) { _refreshInfo(); } },
@@ -1316,12 +1318,20 @@ export async function openRemoteDesk(hostId) {
   if (!_raf) _raf = requestAnimationFrame(_frame);
 }
 
+/** A controller makes no sound: its player is paused, and the engines refuse to start it
+ *  while `store.deskControlling`. Queue, saved state and mirrors are not touched. */
+function _silence() {
+  store.deskControlling = true;
+  getPlayerModule().then((m) => { if (store.deskControlling) m.silenceForRemote?.(); }).catch(() => {});
+}
+
 function _leaveRemote() {
   const rc = _rc;
   if (!rc) return;
   _clearGestures();
   rc.link.stop();
   _rc = null;
+  store.deskControlling = false;      // nothing resumes by itself: it stays paused
   _resetView();
   _blocked = null;
   const root = $('#djDesk');
@@ -1524,9 +1534,9 @@ function _endSentNudge(via) {
 }
 function _clearGestures() {
   if (!_rc) return;
+  // The entries stay: the release still to come must reach the link, or it goes on
+  // ignoring that control — the whole next drag.
   for (const n of _rc.nudges.values()) clearInterval(n.timer);
-  _rc.nudges.clear();
-  _rc.gest.clear();
   _faderDrag = false;
   for (const k of KEYS) if (_ui[k]) _ui[k].pitchDrag = false;
 }
@@ -1545,6 +1555,7 @@ const _slimData = (d) => (d ? {
 
 let _queueSig = '', _queueSec = null;
 const QUEUE_ROWS = 2000;
+const QUEUE_BYTES = 300_000;      // of the 512 KB a state message may be (desk_remote.py)
 function _queueSection(info) {
   const q = store.playerQueue;
   const off = Math.max(0, Math.min(info.index - 100, q.length - QUEUE_ROWS));
@@ -1562,7 +1573,16 @@ function _queueSection(info) {
     unplayed = _djmix.rankSmartCandidates(q, info.index, live, smart, false, { includePlayed: false }).map((r) => r.index);
     pick = _djmix.pickSmartNext(q, info.index, live, smart, false);
   }
-  return (_queueSec = { off, rows: rows.map((t) => _slim(t, false)), order, unplayed, pick, history: history.slice(-100).map((t) => _slim(t)) });
+  const utf8 = new TextEncoder();
+  const sent = [];
+  let bytes = 0;
+  for (const t of rows) {
+    const row = _slim(t, false);
+    bytes += utf8.encode(JSON.stringify(row)).length + 1;
+    if (bytes > QUEUE_BYTES) break;
+    sent.push(row);
+  }
+  return (_queueSec = { off, rows: sent, order, unplayed, pick, history: history.slice(-100).map((t) => _slim(t)) });
 }
 
 /** What controllers are shown (sections; only changed ones are sent). */
@@ -1638,10 +1658,19 @@ async function _applyRemote(name, args) {
       if (i >= 0) a.item = q[i];
     }
   }
-  const errors = (_capture = []);
-  let done;
-  try { done = await fn(a); } finally { if (_capture === errors) _capture = null; }
-  // `false`: a load that failed after other presses took over the error capture.
+  // 8: every message brings a new object, and the preview compares its own.
+  if (name === 'cueRow' && a.qi == null) {
+    const pv = cuebus.previewState ? cuebus.previewState() : null;
+    if (pv?.item && browserKey(pv.item) === browserKey(a.item)) a.item = pv.item;
+  }
+  const errors = [];
+  a.say = (msg, isError, opts) => { if (isError) errors.push(msg); _toast(msg, isError, opts); };
+  // The global capture covers the synchronous part only: what runs while a load is
+  // awaited may be a press on this device, and its errors are not the controller's.
+  let run;
+  _capture = errors;
+  try { run = fn(a); } finally { _capture = null; }
+  const done = await run;
   return { ok: !errors.length && done !== false, msg: errors[0] || (done === false ? 'Could not load the track' : undefined) };
 }
 
@@ -1666,7 +1695,7 @@ function _moveRemote(control, v) {
       clearTimeout(_remoteNudge);
       if (!v) _nudgeEnd(via);
       else {
-        if (!_nudge || _nudge.via !== via) _nudgeStart(key, Math.sign(v), via);
+        if (!_nudge || _nudge.via !== via || _nudge.dir !== Math.sign(v)) _nudgeStart(key, Math.sign(v), via);
         // The release may never come (the link drops while the button is held).
         _remoteNudge = setTimeout(() => _nudgeEnd(via), 700);
       }
@@ -1674,7 +1703,7 @@ function _moveRemote(control, v) {
       cuebus.setCueSettings({ [control === 'cuevol' ? 'volume' : 'mix']: dm.clamp(v, 0, 1) });
       _syncCueUi();
     }
-  } finally { if (_capture === errors) _capture = null; }
+  } finally { _capture = null; }
   return { ok: !errors.length, msg: errors[0] };
 }
 

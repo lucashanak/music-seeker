@@ -49,20 +49,15 @@ for (const f of ['static/index.html', ...fs.readdirSync(path.join(APP, 'static/j
   s = f.endsWith('.html') ? s.replaceAll('__CACHE_BUST__', STAMP) : s.replaceAll(".js'", `.js?v=${STAMP}'`);
   fs.writeFileSync(p, s);
 }
-// PCM WAV under an .mp3 name: the player only globs flac/mp3/opus/m4a, serves an .mp3 as it
-// is, and Chromium probes the content. No ffmpeg needed on the test host.
-function tone(hz, seconds = 240, rate = 22050) {
-  const n = seconds * rate, b = Buffer.alloc(44 + n * 2);
-  b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVEfmt ', 8);
-  b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
-  b.writeUInt32LE(rate, 24); b.writeUInt32LE(rate * 2, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34);
-  b.write('data', 36); b.writeUInt32LE(n * 2, 40);
-  for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(9000 * Math.sin(2 * Math.PI * hz * i / rate)), 44 + i * 2);
-  return b;
-}
-for (const [name, hz] of [['Tone Low', 440], ['Tone High', 1500], ['Tone Mid', 880], ['Warm Up', 660]]) {
-  fs.writeFileSync(path.join(DIR, `music/${USER}/Tones/${name}.mp3`), tone(hz));
-}
+// REAL MP3s: the analysis writes tags into the file, and WAV data under an .mp3 name stops
+// decoding in Chromium once an ID3 header sits in front of it. No ffmpeg needed.
+execFileSync('python3', ['-c', `
+import sys, numpy as np, soundfile as sf
+rate = 22050
+t = np.arange(240 * rate) / rate
+for name, hz in (('Tone Low', 440), ('Tone High', 1500), ('Tone Mid', 880)):
+    sf.write(f'{sys.argv[1]}/{name}.mp3', (0.27 * np.sin(2 * np.pi * hz * t)).astype('float32'), rate, format='MP3')
+`, path.join(DIR, `music/${USER}/Tones`)]);
 const env = {
   ...process.env, DATA_DIR: path.join(DIR, 'data'), MUSIC_DIR: path.join(DIR, 'music'), TMPDIR: path.join(DIR, 'tmp'),
   NAVIDROME_URL: 'http://127.0.0.1:9', NAVIDROME_USER: '', NAVIDROME_PASSWORD: '', SLSKD_URL: 'http://127.0.0.1:9',
@@ -202,6 +197,37 @@ const layout = (p) => p.evaluate(() => {
 });
 /** One trivial request, timed: how long the server makes anything wait right now. */
 const probe = async () => { const t = performance.now(); await fetch(BASE + '/api/version').then((r) => r.text()); return performance.now() - t; };
+/** This device plays its own queue; what it was before the desk. */
+async function playLocal(p) {
+  await p.mouse.click(200, 10);
+  await p.evaluate(async () => {
+    const { store, eng } = window.__m;
+    store.playlistMode = null; store.radioMode = false; store.repeatMode = 'off'; store.shuffleEnabled = false;
+    store.playerQueue = ['Tone Mid', 'Tone Low', 'Tone High'].map((name) => ({ name, artist: 'Tones', type: 'track' }));
+    store.playerIndex = 0;
+    await eng.loadAndPlay();
+  });
+  const playing = await until(async () => (await own(p)).sounding > 0);
+  check('it is playing before it opens the desk', !!playing);
+  return own(p);
+}
+/** Silent while controlling, whatever is pressed; its queue kept; nothing resumes on leaving. */
+async function staysSilent(who, s, before) {
+  check(`${who}: its player was paused on entry`, (await own(s.page)).sounding === 0, await own(s.page));
+  await s.page.evaluate(() => {
+    document.querySelector('#playerPlayPause').click();
+    for (const a of ['play', 'next', 'prev', 'play']) window._androidMediaAction?.(a);
+    window.__m.eng.resumePlayback?.();
+    for (const a of document.querySelectorAll('audio')) if (a.id !== 'cueListenAudio' && a.src) a.play().catch(() => {});
+  });
+  await sleep(2500);
+  const during = await own(s.page);
+  check(`${who}: nothing starts it`, during.sounding === 0, during);
+  check(`${who}: its queue is untouched`, during.queue === before.queue && during.index === before.index, [before, during]);
+  await s.page.click('#ddClose');
+  await sleep(2500);
+  check(`${who}: leaving does not resume by itself`, (await own(s.page)).sounding === 0, await own(s.page));
+}
 const openFromDevices = async (p) => {
   await until(() => p.evaluate(() => window.__m.store.remoteDevices['e2e-desk-host']?.desk_host), 25000);
   await sleep(500);
@@ -250,12 +276,11 @@ try {
   const host = await session('e2e-desk-host', { ms_player_engine: 'dj', ms_dj_smart_queue: 'off' }, { viewport: { width: 1280, height: 900 } });
   const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, userAgent: devices['Pixel 5'].userAgent };
   const phone = await session('e2e-desk-phone', { ms_player_engine: 'classic' }, PHONE);
-  // librosa's first analysis holds the server's interpreter for hundreds of ms at a time,
-  // which is not what the latency below is about: spend it on a file nothing plays.
+  // The tracks have BPM before anything plays, as in a library that has been played before.
   await host.page.evaluate(async () => {
     const v = [...document.scripts].map((s) => s.src).find((s) => /app\.js\?v=/.test(s)).split('?v=')[1];
     const { apiJson } = await import(`/static/js/api.js?v=${v}`);
-    await apiJson('/api/bpm/track?name=Warm%20Up&artist=Tones').catch(() => {});
+    for (const n of ['Tone Low', 'Tone High', 'Tone Mid']) await apiJson(`/api/bpm/track?name=${encodeURIComponent(n)}&artist=Tones`).catch(() => {});
   });
   await host.page.mouse.click(640, 10);
   await host.page.evaluate(() => {
@@ -369,6 +394,8 @@ try {
   }
   const pl = await layout(phone.page);
   check('phone: thumb sized', pl.fader.h >= 44 && pl.mix.h >= 48 && pl.fader.w >= 250, pl);
+  const tl = await layout(tablet.page);
+  check('touch tablet: thumb sized', tl.fader.h >= 44 && tl.mix.h >= 48 && tl.fader.w >= 400, tl);
   await tablet.page.screenshot({ path: path.join(SHOTS, 'desk-remote-tablet.png') });
   await tablet.page.click('#ddClose');
 
@@ -410,6 +437,24 @@ try {
   const afterCut = await hostState(host.page);
   check('nothing jumped and nothing was replayed', Math.abs(afterCut.level - before.level) < 0.001 && phone.desk.filter((m) => m.kind === 'ctl' || m.kind === 'act').length === sentCut, [afterCut.level, before.level]);
 
+  // ── the link goes with a finger on the fader: the NEXT drag must work ──
+  await phone.page.evaluate(() => document.querySelector('#ddXfader').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
+  await setFader(phone.page, at(from, before.level));
+  await sleep(300);
+  await phone.page.route('**/api/remote/**', (r) => r.abort());
+  await phone.ctx.setOffline(true);
+  await phone.page.evaluate(() => window.__m.store.remoteEventSource?.close());
+  await until(async () => (await view(phone.page)).lost, 8000);
+  await phone.page.evaluate(() => document.querySelector('#ddXfader').dispatchEvent(new PointerEvent('pointerup', { bubbles: true })));
+  await phone.ctx.setOffline(false);
+  await phone.page.unroute('**/api/remote/**');
+  await phone.page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await until(async () => { const v = await view(phone.page); return !v.lost && /^Controlling/.test(v.link); }, 40000);
+  await setFader(phone.page, at(from, 0.55));
+  await endFader(phone.page);
+  check('the drag after a cut-off drag moves the host', !!await until(async () => Math.abs((await hostState(host.page)).level - 0.55) < 0.002, 5000), (await hostState(host.page)).level);
+  check('a deck without art shows no broken image', await phone.page.evaluate(() => [...document.querySelectorAll('.dd-art:not([src])')].every((e) => getComputedStyle(e).visibility === 'hidden')));
+
   // ── Mix now ──
   await setFader(phone.page, at(from, 1));
   await endFader(phone.page);
@@ -425,13 +470,20 @@ try {
   const master = await hostState(host.page);
   check('the host decks are at the master level', master.vol.A === master.vol.B, master.vol);
 
-  // ── desktop as controller ──
+  // ── desktop as controller, while it is PLAYING its own queue (DJ engine) ──
   const desktop = await session('e2e-desk-desktop', { ms_player_engine: 'dj' }, { viewport: { width: 1280, height: 900 } });
+  const dPlayed = await playLocal(desktop.page);
   check('a desktop controls it from the Devices panel', !!await openFromDevices(desktop.page), await view(desktop.page));
   const dl = await layout(desktop.page);
   check('desktop: nothing overflows sideways', dl.page && dl.main && !dl.wide.length, dl);
   await desktop.page.screenshot({ path: path.join(SHOTS, 'desk-remote-desktop.png') });
-  await desktop.page.click('#ddClose');
+  await staysSilent('desktop (DJ engine)', desktop, dPlayed);
+
+  // ── and a phone that was playing (classic engine) ──
+  const busy = await session('e2e-desk-busyphone', { ms_player_engine: 'classic' }, PHONE);
+  const bPlayed = await playLocal(busy.page);
+  check('a playing phone takes over the desk from the Devices panel', !!await openFromDevices(busy.page), await view(busy.page));
+  await staysSilent('phone (classic engine)', busy, bPlayed);
 
   // ── closing on the host ends it visibly; no traffic afterwards ──
   await host.page.click('#ddClose');
@@ -440,7 +492,7 @@ try {
   const n = host.desk.length;
   await sleep(2500);
   check('no desk traffic once nobody is attached', host.desk.length === n, host.desk.length - n);
-  check('no page errors', [host, phone, tablet, desktop].every((s) => !s.errors.length), [host, phone, tablet, desktop].map((s) => s.errors));
+  check('no page errors', [host, phone, tablet, desktop, busy].every((s) => !s.errors.length), [host, phone, tablet, desktop, busy].map((s) => s.errors));
 } catch (e) {
   failed++;
   console.log('FAIL (threw)', e.stack || e);

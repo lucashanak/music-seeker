@@ -577,7 +577,7 @@ async function reportState() {
     controlling: store.remoteTarget || null,
     radio: !!store.radioMode,
     cue_listen: canListen(),
-    desk_host: getPlayerEngine() === 'dj' && !store.castDevice && !store.remoteTarget,
+    desk_host: getPlayerEngine() === 'dj' && !store.castDevice && !store.remoteTarget && !store.deskControlling,
     ack: _lastAck || 0,
     seek_refused: _seekRefused || 0,
   };

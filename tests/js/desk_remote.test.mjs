@@ -124,6 +124,9 @@ class FakeAudioContext {
   createDynamicsCompressor() {
     return node({ threshold: param(-24), knee: param(30), ratio: param(12), attack: param(0.003), release: param(0.25) });
   }
+  createChannelMerger() { return node(); }
+  createChannelSplitter() { return node(); }
+  createStereoPanner() { return node({ pan: param(0) }); }
   createMediaElementSource(el) { return node({ mediaElement: el }); }
   createAnalyser() { return node({ fftSize: 2048, getFloatTimeDomainData() {}, getByteTimeDomainData() {} }); }
 }
@@ -166,8 +169,10 @@ before(async () => {
   globalThis.location = { href: BASE, origin: 'http://test', pathname: '/', search: '', hash: '', reload() {} };
   globalThis.history = { pushState() {}, replaceState() {}, back() {}, go() {}, state: null };
   globalThis.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
-  globalThis.addEventListener = () => {};
-  globalThis.removeEventListener = () => {};
+  const winEvents = new FakeEl('window');
+  globalThis.addEventListener = (...a) => winEvents.addEventListener(...a);
+  globalThis.removeEventListener = (...a) => winEvents.removeEventListener(...a);
+  globalThis.dispatchEvent = (e) => winEvents.dispatchEvent(e);
   globalThis.requestAnimationFrame = () => 0; // the tempo glide is not under test
   globalThis.cancelAnimationFrame = () => {};
   globalThis.AudioContext = FakeAudioContext;
@@ -253,12 +258,22 @@ before(async () => {
 // ── The relay ──
 const HOST = 'host-dev';
 const relay = {
-  posts: [],          // everything the host sent
+  posts: [],
+  rev: 0,
+  cut: false,          // everything the host sent
   ctl: new Map(),     // device → { link, down, sent: [] }
   hostGone: false,
   down: new Set(),
   answer(extra) { return { ok: true, status: 202, headers: { get: () => 'application/json' }, json: async () => ({ server_time: Date.now() / 1000, ...extra }), text: async () => '{}', blob: async () => new Blob([]), body: null }; },
+  fake: null,          // stands in for the HOST when this page is the controller
+  got: [],             // what that fake host was sent
   hostPost(body) {
+    if (this.fake && body.kind !== 'state' && body.kind !== 'end') {
+      if (this.cut) return Promise.reject(new TypeError('network'));
+      this.got.push(body);
+      if (['attach', 'ping', 'sync'].includes(body.kind)) this.deliver({ kind: 'state', sid: body.sid, host_sid: 'h1', from: 'other', from_tab: 'tab-o', data: { rev: ++this.rev, full: true, sections: this.fake, acks: [] } });
+      return this.answer({ host_tab: 'tab-o' });
+    }
     this.posts.push(body);
     for (const t of body.to) {
       const c = this.ctl.get(t.device);
@@ -309,6 +324,9 @@ let seq = 0;
 const tracks = (n) => { const tag = `r${++seq}-`; return Array.from({ length: n }, (_, i) => ({ name: `${tag}${i}`, artist: 'a' })); };
 
 async function fresh() {
+  if (D.isDeskOpen()) D.closeDesk();
+  Object.assign(relay, { fake: null, got: [], cut: false });
+  store.deskControlling = false;
   for (const c of relay.ctl.values()) c.link.stop();
   relay.ctl.clear(); relay.down.clear(); relay.hostGone = false;
   if (D.isDeskOpen()) D.closeDesk();
@@ -533,9 +551,9 @@ test('transport, seek and pitch from the controller act on the host deck', async
     await flush(); await run(400);
     assert.deepEqual(await done, { ok: true, msg: '' }, name);
   };
-  await press('play', { key: k, want: false });
+  await press('play', { key: k, on: false });
   assert.equal(el(k).paused, true);
-  await press('play', { key: k, want: true });
+  await press('play', { key: k, on: true });
   assert.equal(el(k).paused, false);
   await press('seek', { key: k, frac: 0.5 });
   assert.ok(Math.abs(el(k).currentTime - 90) < 1, `position ${el(k).currentTime}`);
@@ -544,4 +562,236 @@ test('transport, seek and pitch from the controller act on the host deck', async
   assert.equal((await done).ok, true);
   assert.ok(Math.abs(el(k).playbackRate - 1.04) < 1e-9);
   assert.equal(errors.length, 0, errors.map((e) => e?.stack || String(e)).join('\n'));
+});
+
+// ── This page as the CONTROLLER (a fake host answers) ──
+/** Opens another device's desk here, fed with a real host snapshot. */
+async function control() {
+  await fresh();
+  const c = await connect();
+  const sections = JSON.parse(JSON.stringify(c.mirror));
+  c.link.stop(); relay.ctl.clear();
+  D.closeDesk();
+  await flush();
+  relay.fake = sections;
+  await D.openRemoteDesk('other');
+  await flush(); await run(300);
+}
+const moves = (name) => relay.got.filter((m) => m.kind === 'ctl').flatMap((m) => m.items).filter((i) => i.c === name);
+const ev = (target, type, extra = {}) => { const e = Object.assign(new Event(type, { cancelable: true }), extra); target.dispatchEvent(e); return e; };
+async function outage() {
+  relay.cut = true;
+  ev(window, 'offline');
+  await flush();
+}
+async function reconnect() {
+  relay.cut = false;
+  await run(2600);
+  relay.got.length = 0;
+}
+
+test('a drag cut by the link does not swallow the next one', async () => {
+  await control();
+  const f = elById('ddXfader');
+  const drag = async (v) => { ev(f, 'pointerdown'); f.value = v; ev(f, 'input'); await run(200); };
+  await drag('300');
+  assert.equal(moves('fader').at(-1).v, 0.3);
+  await outage();
+  ev(f, 'pointerup'); ev(f, 'change');
+  await reconnect();
+  await drag('700');
+  assert.equal(moves('fader').at(-1)?.v, 0.7);
+  ev(f, 'pointerup');
+});
+
+test('a nudge cut by the link does not swallow the next one', async () => {
+  await control();
+  const key = (type) => ev(window, type, { key: 's', code: 'KeyS' });
+  key('keydown'); await run(200);
+  const name = moves('nudge_A').length ? 'nudge_A' : 'nudge_B';
+  assert.equal(moves(name).at(-1).v, 1);
+  await outage();
+  key('keyup');
+  await reconnect();
+  key('keydown'); await run(200);
+  assert.equal(moves(name).at(-1)?.v, 1);
+  key('keyup');
+});
+
+test('a controller that was playing is silent, and nothing starts it until it leaves', async () => {
+  await fresh();
+  const c = await connect();
+  const sections = JSON.parse(JSON.stringify(c.mirror));
+  c.link.stop(); relay.ctl.clear(); D.closeDesk(); await flush();
+  assert.equal(el(liveKey()).paused, false, 'playing before');
+  const queue = JSON.stringify(store.playerQueue), index = store.playerIndex;
+  relay.fake = sections;
+  await D.openRemoteDesk('other');
+  await flush(); await run(300);
+  const silent = (what) => assert.ok(deckA.paused && deckB.paused, `${what}: a deck plays`);
+  silent('on entry');
+  const loads = deckA.loads + deckB.loads;
+  for (const [what, press] of [
+    ['play', () => P.resumePlayback()], ['next', () => P.nextTrack()], ['previous', () => P.prevTrack()],
+    ['load and play', () => P.loadAndPlay()], ['a direct play()', () => { deckA.play(); deckB.play(); }],
+  ]) {
+    await press(); await flush(); await run(300);
+    silent(what);
+  }
+  await run(30_000);
+  silent('watchdogs');
+  assert.equal(JSON.stringify(store.playerQueue), queue);
+  assert.equal(store.playerIndex, index);
+  assert.equal(deckA.loads + deckB.loads, loads, 'no load');
+  D.closeDesk();
+  await run(3000);
+  silent('after leaving');
+  P.resumePlayback(); await flush();
+  assert.equal(el(liveKey()).paused, false, 'the player is the user’s again');
+});
+
+test('Space on the controller does not reach its own player', async () => {
+  await control();
+  assert.equal(ev(window, 'keydown', { key: ' ', code: 'Space' }).defaultPrevented, true);
+});
+
+// ── Host guards ──
+const raw = (c, extra) => relay.deliver({ sid: c.link.link, from: 'phone', from_tab: 'tab-phone', host_sid: hostSidOf(c), expires: Date.now() / 1000 + 1, ...extra });
+
+test('one action id is applied once', async () => {
+  await fresh();
+  const c = await connect();
+  await run(2500);
+  const k = await load(c, 2);
+  assert.equal(el(k).paused, false);
+  const msg = { kind: 'act', id: 'dup:1', name: 'play', args: { key: k } };      // a toggle
+  raw(c, msg); raw(c, msg);
+  await run(500);
+  assert.equal(el(k).paused, true);
+});
+
+test('the host ignores an overtaken value, and one addressed to another desk', async () => {
+  await fresh();
+  const c = await connect();
+  await run(2500);
+  const k = await load(c, 2);
+  const x = (t) => (k === 'B' ? t : 1 - t);
+  raw(c, { kind: 'ctl', items: [{ c: 'fader', seq: 9, v: x(0.3) }] });
+  await run(300);
+  raw(c, { kind: 'ctl', items: [{ c: 'fader', seq: 8, v: x(0.8) }] });
+  await run(300);
+  assert.ok(Math.abs(P.deskInfo().mixLevel - 0.3) < 1e-9, 'older sequence');
+  raw(c, { kind: 'ctl', host_sid: 'someoldsid', items: [{ c: 'fader', seq: 10, v: x(0.8) }] });
+  await run(300);
+  assert.ok(Math.abs(P.deskInfo().mixLevel - 0.3) < 1e-9, 'another desk');
+});
+
+test('a press on a deck that changed track is refused', async () => {
+  await fresh();
+  const c = await connect();
+  const done = c.link.act('play', { key: liveKey(), track: 'something else' });
+  await flush(); await run(400);
+  assert.deepEqual(await done, { ok: false, msg: 'The deck changed — try again' });
+  assert.equal(el(liveKey()).paused, false);
+});
+
+test('a nudge that changes sign restarts on the host', async () => {
+  await fresh();
+  const c = await connect();
+  const k = liveKey();
+  const base = el(k).playbackRate;
+  c.link.move('nudge_' + k, 1);
+  await run(100);
+  assert.ok(el(k).playbackRate > base);
+  c.link.move('cuevol', 0.5);               // a message has just left: the next ones wait
+  c.link.release('nudge_' + k, 0);          // released and pressed the other way before
+  c.link.move('nudge_' + k, -1);            // the 40 ms flush
+  await run(200);
+  assert.ok(el(k).playbackRate < base, `rate ${el(k).playbackRate}`);
+});
+
+test('a final value overtaken before it was sent is not reported as lost', async () => {
+  await fresh();
+  const c = await connect();
+  c.link.move('cuevol', 0.1);
+  const results = [c.link.release('cuevol', 0.2), c.link.release('cuevol', 0.3), c.link.release('cuevol', 0.4)];
+  await flush(); await run(2000);
+  assert.deepEqual((await Promise.all(results)).map((r) => r.ok), [true, true, true]);
+  assert.deepEqual(c.fails, []);
+});
+
+test('an error of a press on the host is not the answer to a pending load', async () => {
+  await fresh();
+  const c = await connect();
+  const done = c.link.act('load', { item: { ...store.playerQueue[2] }, qi: 2 });
+  await flush(); await run(200);
+  const k = P.deskInfo().loan;
+  assert.ok(k && el(k).readyState === 0, 'the load is pending');
+  ev(window, 'keydown', { key: 'e', code: 'KeyE' });      // Sync: refused here, with a toast of its own
+  ready(el(k), 180);
+  await run(600);
+  assert.deepEqual(await done, { ok: true, msg: '' });
+});
+
+test('cue on a row that is not in the queue switches off again', async () => {
+  await fresh();
+  const cue = await import('../../static/js/cuebus.js');
+  cue.setCueSettings({ mode: 'split' });
+  const c = await connect();
+  const press = async () => {
+    const done = c.link.act('cueRow', { item: { name: 'not-queued', artist: 'z' } });
+    await flush(); await run(200);
+    const k = P.deskInfo().loan;
+    if (k && el(k).readyState === 0 && el(k).src) ready(el(k), 180);
+    await run(600);
+    await done;
+  };
+  try {
+    await press();
+    assert.equal(cue.previewState()?.item?.name, 'not-queued', 'previewing');
+    await press();
+    assert.equal(cue.previewState(), null);
+  } finally {
+    cue.stopPreview();
+    cue.setCueSettings({ mode: 'off' });
+  }
+});
+
+test('the state of a 2000-row queue with long titles fits a message', async () => {
+  await fresh();
+  const c = await connect();
+  const long = 'Příliš žluťoučký kůň úpěl ďábelské ódy '.repeat(4);
+  for (let i = 0; i < 2000; i++) store.playerQueue.push({ name: `${long}${i}`, artist: long });
+  relay.posts.length = 0;
+  await run(1500);
+  const sizes = relay.posts.map((p) => new TextEncoder().encode(JSON.stringify(p)).length);
+  assert.ok(Math.max(...sizes) < 512 * 1024, `${Math.max(...sizes)} bytes`);
+  assert.ok(c.mirror.queue.rows.length > 300);
+});
+
+test('the host posts at most every 40 ms and backs off after a refusal', async () => {
+  let refuse = false, n = 0;
+  const at = [];
+  const host = L.createHost({
+    post: async () => { at.push(Date.now()); if (refuse) throw Object.assign(new Error('429'), { status: 429 }); return {}; },
+    snapshot: () => ({ info: { n: ++n } }), apply: async () => ({ ok: true }), move: () => ({ ok: true }), onControllers: () => {},
+  });
+  const flood = async (ms) => { for (let t = 0; t < ms; t += 5) { host.publish(); mock.timers.tick(5); await flush(1); } };
+  host.receive({ kind: 'attach', sid: 'x', from: 'p', from_tab: 't' });
+  await flood(400);
+  const gap = (list) => Math.min(...list.slice(1).map((t, i) => t - list[i]));
+  assert.ok(at.length > 5 && gap(at) >= 40, `gap ${gap(at)}`);
+  refuse = true; at.length = 0;
+  await flood(1500);
+  assert.ok(at.length <= 4, `${at.length} posts while refused`);
+  host.end('closed');
+});
+
+test('one stalled request does not move the clock estimate', () => {
+  const clock = L.serverClock(() => 0);
+  clock.sample(0, 10, 0.005);
+  clock.sample(1000, 2450, 2.445);          // the answer was made 1.4 s after the request left
+  assert.ok(Math.abs(clock.now()) < 0.05, `offset ${clock.now()}`);
+  clock.sample(3000, 3010, 8.005);          // the clock really jumped
+  assert.ok(Math.abs(clock.now() - 5) < 0.05, `offset ${clock.now()}`);
 });

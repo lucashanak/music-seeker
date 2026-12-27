@@ -9,7 +9,8 @@ import json
 import re
 import time
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from starlette.requests import ClientDisconnect
 
 from app.dependencies import _DEVICE_ID_RE, _get_device_id
 from app.routers.remote import sanitize_item
@@ -19,7 +20,7 @@ router = APIRouter(prefix="/api/remote", tags=["remote"])
 
 CTL_TTL = 0.3               # a fader move older than this never reaches the mix
 ACT_TTL = 2.0               # nor does a button press older than this
-_FUTURE = 1.0               # a sender's clock this far ahead is wrong
+_FUTURE = 0.25               # a sender's clock this far ahead is wrong
 _FROM_HOST = {"state", "end"}
 _FROM_CONTROLLER = {"attach", "ping", "sync", "detach", "ctl", "act"}
 _MAX_HOST_BODY = 512 * 1024
@@ -92,11 +93,14 @@ async def relay(request: Request, user: dict = Depends(auth.get_current_user)):
     if not _DEVICE_ID_RE.match(sender):
         _bad("Invalid device ID")
     chunks, size = [], 0
-    async for chunk in request.stream():          # capped while reading: a chunked body has no length
-        size += len(chunk)
-        if size > _MAX_HOST_BODY:
-            raise HTTPException(413, "Message too large")
-        chunks.append(chunk)
+    try:
+        async for chunk in request.stream():      # capped while reading: a chunked body has no length
+            size += len(chunk)
+            if size > _MAX_HOST_BODY:
+                raise HTTPException(413, "Message too large")
+            chunks.append(chunk)
+    except ClientDisconnect:                      # the page gave up on its own request
+        return Response(status_code=204)
     try:
         body = json.loads(b"".join(chunks))
     except (ValueError, RecursionError):
