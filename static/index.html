@@ -1620,14 +1620,20 @@
       <button type="button" role="radio" data-v="manual" aria-checked="false" title="Only you start a transition; a track that ends on its own still goes on to the next one">Manual</button>
     </div>
     <span class="dd-status" id="ddStatus" aria-live="polite"></span>
+    <span class="dd-remote-badge" id="ddRemoteBadge" role="status" hidden></span>
     <button class="dd-icon" id="ddHelpBtn" type="button" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts" aria-expanded="false" aria-controls="ddHelp"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="2"/><line x1="6" y1="10" x2="6.01" y2="10"/><line x1="10" y1="10" x2="10.01" y2="10"/><line x1="14" y1="10" x2="14.01" y2="10"/><line x1="18" y1="10" x2="18.01" y2="10"/><line x1="7" y1="14" x2="17" y2="14"/></svg></button>
     <button class="dd-icon" id="ddCueSetupBtn" type="button" title="Headphone (cue) output" aria-label="Headphone output settings"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 18v-6a9 9 0 0118 0v6"/><path d="M21 19a2 2 0 01-2 2h-1a2 2 0 01-2-2v-3a2 2 0 012-2h3zM3 19a2 2 0 002 2h1a2 2 0 002-2v-3a2 2 0 00-2-2H3z"/></svg></button>
   </header>
+
+  <div class="dd-link" id="ddLink" role="status" hidden></div>
 
   <div class="dd-blocked" id="ddBlocked" hidden>
     <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><line x1="4.9" y1="4.9" x2="19.1" y2="19.1"/></svg>
     <p class="dd-blocked-title" id="ddBlockedTitle">The DJ desk is not available</p>
     <p class="dd-blocked-msg" id="ddBlockedMsg"></p>
+    <button class="dd-btn dd-primary dd-choose" id="ddControlBtn" type="button" hidden></button>
+    <button class="dd-btn dd-choose" id="ddHereBtn" type="button" hidden>Use this device</button>
+    <button class="dd-btn dd-choose" id="ddRejoinBtn" type="button" hidden>Reconnect</button>
   </div>
 
   <div class="dd-main" id="ddMain">
@@ -1635,6 +1641,7 @@
       <section class="dd-deck" id="ddDeckA" data-deck="A" aria-label="Deck A"></section>
 
       <div class="dd-mixer" aria-label="Mixer">
+        <div class="dd-mixbar">
         <div class="dd-transport">
           <button class="dd-btn dd-primary" id="ddMixNow" type="button" title="Mix into the next track now (Enter)">Mix now</button>
           <button class="dd-btn" id="ddMixPhrase" type="button" title="Mix when the live track reaches its next 8-bar phrase (N)">Mix on phrase</button>
@@ -1646,6 +1653,7 @@
           <span class="dd-xf-label">B</span>
         </div>
         <div class="dd-xf-gains" id="ddXfGains" aria-hidden="true"><i data-k="A"></i><i data-k="B"></i></div>
+        </div>
         <div class="dd-cue" id="ddCue">
           <div class="dd-cue-row">
             <label for="ddCueVol">Phones</label>

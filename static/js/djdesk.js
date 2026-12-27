@@ -13,8 +13,8 @@
 // always null for a fixed element). Manual mode lives only while the desk is open.
 
 import { store } from './store.js';
-import { $, esc, showToast, historyBack, setArt } from './utils.js';
-import { apiJson } from './api.js';
+import { $, esc, showToast as _toast, historyBack, setArt } from './utils.js';
+import { apiJson, authHeaders } from './api.js';
 import { getPlayerEngine, getPlayerModule } from './player_active.js';
 import { getCachedUrl } from './prefetch.js';
 import { getDjData, displayBpm, energyLevel, hydrateBpmByName, fetchTrackBpm } from './bpm.js';
@@ -22,7 +22,10 @@ import * as cuebus from './cuebus.js';
 import * as cuemath from './cuemath.js';
 import * as dm from './deskmath.js';
 import * as browser from './deskbrowser.js';
-import { songKey as browserKey } from './deskpool.js';
+import { songKey as browserKey, parseFilters } from './deskpool.js';
+import * as deskdata from './deskdata.js';
+import { createController, createHost } from './deskremote.js';
+import { playOrder } from './queue.js';
 
 const KEYS = ['A', 'B'];
 const other = (k) => (k === 'A' ? 'B' : 'A');
@@ -61,11 +64,31 @@ const _ik = (item) => item ? `${(item.artist || '').toLowerCase().trim()}::${(it
 
 export function isDeskOpen() { return !!store.deskOpen; }
 
+// ── another device (see deskremote.js) ──
+// `_rc`: this device shows ANOTHER device's desk — the same markup drawn from a mirror,
+// every control sent as an intention; no engine, no audio, no saved state of this device.
+// `_host`: other devices control THIS desk — their intentions run the functions below.
+let _rc = null;               // { hostId, name, link, info, queue, lostAt, gest, nudges }
+let _host = null;
+let _chooser = false;         // "control the desk on <device>?" is on screen
+let _capture = null;          // error toasts of the remote intention being applied
+let _remoteNudge = null;      // watchdog of a nudge held from another device
+
+function showToast(msg, isError = false, opts) {
+  if (_capture && isError) _capture.push(msg);
+  _toast(msg, isError, opts);
+}
+const _queue = () => (_rc ? _rc.queue : store.playerQueue);
+
 // ───────────────────────── engine access ─────────────────────────
 
-function _el(key) { return _graph && _graph.els ? _graph.els[key] || null : null; }
+function _el(key) {
+  if (_rc) return _mirrorEl(key);
+  return _graph && _graph.els ? _graph.els[key] || null : null;
+}
 
 function _dur(key) {
+  if (_rc) return _rc.link.mirror.pos?.[key]?.d || 0;
   let d = 0;
   try { d = _eng && _eng.deskDur ? _eng.deskDur(key) : 0; } catch { d = 0; }
   if (!d) {
@@ -82,6 +105,7 @@ function _dur(key) {
 /** DJ data of what a deck holds: the engine's, else the BPM cache, else ask once. */
 function _data(key) {
   if (!_info) return null;
+  if (_rc) return _info.data[key] || null;
   const d = _info.data && _info.data[key];
   if (d) return d;
   const it = _info.items[key];
@@ -98,6 +122,7 @@ function _indexOf(key) {
   if (!_info) return -1;
   if (key === _info.loan && Number.isInteger(_info.loanIndex)) return _info.loanIndex;
   const it = _info.items[key];
+  if (_rc) return key === _info.active ? _info.index : -1;
   return it ? store.playerQueue.indexOf(it) : -1;
 }
 
@@ -125,23 +150,35 @@ const BLOCK_TEXT = {
   noengine: ['The DJ desk is not available', 'This version of the player has no desk support.'],
   cast: ['Not available while casting', 'The desk and the headphone cue mix on this device only. Stop casting to use them.'],
   remote: ['Not available while controlling another device', 'The desk mixes on this device only. Stop the remote control to use it here.'],
+  rjoin: ['Connecting to the desk…', ''],
   rec: ['Not available during a recommendation preview', 'A recommended track is playing outside the queue. The desk comes back when the queue plays again.'],
 };
 
 // ───────────────────────── open / close ─────────────────────────
 
-export async function openDesk() {
-  if (store.deskOpen) return;
+function _show() {
   const root = $('#djDesk');
-  if (!root) return;
-  store.deskOpen = true;
-  history.pushState({ layer: 'desk' }, '');
+  if (!root) return false;
+  if (!store.deskOpen) {
+    store.deskOpen = true;
+    history.pushState({ layer: 'desk' }, '');
+  }
   root.classList.add('open');
   root.setAttribute('aria-hidden', 'false');
   document.body.classList.add('dd-active');
   _listDirty = true;
+  return true;
+}
+
+/** `here`: this device's own desk, without asking about other devices. */
+export async function openDesk({ here = false } = {}) {
+  if (store.deskOpen && !_chooser) return;
+  const other_ = !here && !_chooser ? _offer() : null;
+  if (!_show()) return;
+  if (other_) { _showChooser(other_); return; }
+  _hideChooser();
   await _attach();
-  if (!store.deskOpen) return;      // closed while the engine resolved
+  if (!store.deskOpen || _rc) return;      // closed while the engine resolved
   try { _djmix = await import('./djmix.js'); } catch { _djmix = null; }
   _refreshInfo();
   _syncMode();
@@ -157,6 +194,14 @@ export function closeDesk(fromPopstate) {
   if (!store.deskOpen) return;
   store.deskOpen = false;
   if (_raf) { cancelAnimationFrame(_raf); _raf = 0; }
+  _hideChooser();
+  if (_rc) _leaveRemote(); else _leaveLocal('closed');
+  _hideDesk(fromPopstate);
+}
+
+/** This device's own desk goes: the decks back to the player, controllers told. */
+function _leaveLocal(reason) {
+  _host?.end(reason);
   _cancelPhrase();
   _nudgeEnd();
   if (_eng) {
@@ -170,6 +215,9 @@ export function closeDesk(fromPopstate) {
   }
   if (_cueHeld && typeof cuebus.releaseCue === 'function') { cuebus.releaseCue('desk'); }
   _cueHeld = false;
+}
+
+function _hideDesk(fromPopstate) {
   _toggleHelp(false);
   const root = $('#djDesk');
   if (root) { root.classList.remove('open'); root.setAttribute('aria-hidden', 'true'); }
@@ -236,7 +284,7 @@ function _cueMode() {
  *  again when it can work — not after a failure of the route itself, which would only
  *  fail (and toast) again. */
 function _onCueChange(ev) {
-  if (!store.deskOpen) return;
+  if (!store.deskOpen || _rc) return;
   if (typeof cuebus.cueStatus === 'function') {
     let held = _cueHeld;
     try { held = cuebus.cueStatus().owners.includes('desk'); } catch {}
@@ -270,15 +318,18 @@ async function _openCueSetup() {
   _syncCueUi();
 }
 
-async function _togglePfl(key) {
+async function _togglePfl(key, want) {
+  if (want !== undefined && _cueHeld && want === !!cuebus.cueSettings().pfl[key]) return;
   if (!_cueApi()) { showToast('Headphone cue is not available here', true); return; }
+  // A press from another device must not open a dialog here.
+  if (_cueMode() === 'off' && _capture) { showToast('Headphone output is off on the desk’s device', true); return; }
   if (_cueMode() === 'off') { await _openCueSetup(); if (_cueMode() === 'off') return; }
   if (!_cueHeld) {
     const held = await _acquireCue();
     // Calling the other device again: a PFL that was on stays on, or the feed comes back silent.
     if (held && _cueMode() === 'remote' && cuebus.cueSettings().pfl[key]) { _syncCueUi(); return; }
   }
-  const on = !cuebus.cueSettings().pfl[key];
+  const on = want ?? !cuebus.cueSettings().pfl[key];
   cuebus.setDeckCue(key, on);
   _syncCueUi();
 }
@@ -286,6 +337,7 @@ async function _togglePfl(key) {
 function _syncCueUi(error) {
   const box = $('#ddCue');
   if (!box) return;
+  if (_rc) { _syncMirrorCue(box); return; }
   const api = _cueApi();
   const mode = _cueMode();
   for (const k of KEYS) {
@@ -332,6 +384,8 @@ function _remoteNote(s) {
 // ───────────────────────── state refresh ─────────────────────────
 
 function _refreshInfo() {
+  if (_chooser) return;
+  if (_rc) { _refreshMirror(); return; }
   let info = null;
   if (_eng) { try { info = _eng.deskInfo(); } catch { info = null; } }
   _info = info;
@@ -339,24 +393,8 @@ function _refreshInfo() {
     try { _graph = _eng.deskGraph(); } catch { _graph = null; }
   }
   const reason = _blockReason();
-  if (reason !== _blocked) {
-    _blocked = reason;
-    const b = $('#ddBlocked'), main = $('#ddMain');
-    if (b) b.hidden = !reason;
-    if (main) main.hidden = !!reason;
-    if (reason) {
-      const [t, m] = BLOCK_TEXT[reason] || ['The DJ desk is not available', ''];
-      $('#ddBlockedTitle').textContent = t;
-      $('#ddBlockedMsg').textContent = m;
-      _cancelPhrase();
-      _nudgeEnd();
-      _mix = null;
-    } else {
-      _listDirty = true;
-      _acquireCue();
-    }
-    $('#djDesk')?.classList.toggle('dd-is-blocked', !!reason);
-  }
+  _showBlocked(reason);
+  if (['cast', 'remote', 'classic', 'noengine'].includes(reason)) _host?.end(reason);
   if (reason || !info) return;
   // A mix the engine ended (or one this page did not start) must not be steered blindly.
   if (_mix && !info.mixing) _mix = null;
@@ -368,6 +406,26 @@ function _refreshInfo() {
   _syncMode();
   _syncTransport();
   _syncFader();
+}
+
+function _showBlocked(reason, text) {
+  if (reason === _blocked) return;
+  _blocked = reason;
+  const b = $('#ddBlocked'), main = $('#ddMain');
+  if (b) b.hidden = !reason;
+  if (main) main.hidden = !!reason;
+  if (reason) {
+    const [t, m] = text || BLOCK_TEXT[reason] || ['The DJ desk is not available', ''];
+    $('#ddBlockedTitle').textContent = t;
+    $('#ddBlockedMsg').textContent = m;
+    _cancelPhrase();
+    _nudgeEnd();
+    _mix = null;
+  } else {
+    _listDirty = true;
+    if (!_rc) _acquireCue();
+  }
+  $('#djDesk')?.classList.toggle('dd-is-blocked', !!reason);
 }
 
 function _badgeFor(key) {
@@ -436,7 +494,7 @@ function _syncTransport() {
     if (_mix) txt = `Mixing ${_mix.from} → ${_mix.to} by hand`;
     else if (info.crossfading) txt = 'The player is mixing…';
     else if (loanIdx >= 0) txt = `Ready on ${info.loan}: ${info.items[info.loan].name || ''}`;
-    else if (ni != null && store.playerQueue[ni]) txt = `Next: ${store.playerQueue[ni].name || ''}`;
+    else if (ni != null && _queue()[ni]) txt = `Next: ${_queue()[ni].name || ''}`;
     else txt = 'Nothing queued after this track';
     if (info.manual && !_mix && !info.crossfading) txt += ' · Manual';
     next.textContent = txt;
@@ -451,7 +509,10 @@ function _syncFader() {
   const f = $('#ddXfader');
   if (!f) return;
   const info = _info;
-  if (!_mix && !_faderDrag) f.value = String(dm.sideOf(info.active) * 1000);
+  const theirs = _rc && !_rc.link.holds('fader');
+  if (!_mix && !_faderDrag && (!_rc || theirs)) f.value = String(dm.sideOf(info.active) * 1000);
+  // A mix driven on the desk's device (or by another controller): the fader follows it.
+  if (_mix && theirs) f.value = String((_mix.from === 'A' ? _mix.t : 1 - _mix.t) * 1000);
   f.disabled = !!(info.crossfading && !info.mixing);
   const gains = $('#ddXfGains');
   if (gains) {
@@ -478,6 +539,7 @@ function _frame(ts) {
   if (!_raf) return;
   if (ts - _lastInfoAt >= INFO_MS) { _lastInfoAt = ts; _refreshInfo(); }
   if (_blocked || !_info) return;
+  if (_rc) _phraseLabel();
   if (ts - _lastListAt >= LIST_MS) { _lastListAt = ts; _renderLists(); }
   for (const k of KEYS) _drawDeck(k);
   _phraseTick();
@@ -526,7 +588,7 @@ function _drawDeck(key) {
   ui.elapsed.textContent = dm.formatTime(pos, { tenths: true });
   ui.remain.textContent = dm.formatRemaining(pos, dur, rate);
   ui.pitchRead.textContent = dm.formatPitch(rate);
-  if (document.activeElement !== ui.pitch && !ui.pitchDrag) {
+  if (document.activeElement !== ui.pitch && !ui.pitchDrag && !_rc?.link.holds('rate_' + key)) {
     const p = dm.rateToPct(rate);
     if (Math.abs(p) > _range[key]) _setRange(key, SYNC_MAX_PCT);
     ui.pitch.value = String(p);
@@ -739,6 +801,12 @@ function _setCue(key) {
   _status(`Cue ${key} set at ${dm.formatTime(t, { tenths: true })}`);
 }
 
+function _togglePlayTo(key, on) {
+  const el = _el(key);
+  if (on !== undefined && el && on === !el.paused) return;
+  _togglePlay(key);
+}
+
 function _jumpCue(key) {
   const item = _info && _info.items[key];
   if (!item) { showToast(`Deck ${key} is empty`, true); return; }
@@ -769,8 +837,8 @@ function _applyKeyLock() {
     b.setAttribute('aria-pressed', on ? 'true' : 'false');
   }
 }
-function _toggleKeyLock() {
-  try { localStorage.setItem('ms_desk_keylock', _keyLockOn() ? '0' : '1'); } catch {}
+function _toggleKeyLock(want) {
+  try { localStorage.setItem('ms_desk_keylock', (want ?? !_keyLockOn()) ? '1' : '0'); } catch {}
   _applyKeyLock();
 }
 
@@ -923,7 +991,7 @@ function _cancelPhrase(msg) {
 
 function _phraseTick() {
   const p = _phrase;
-  if (!p || !store.deskOpen) return;
+  if (!p || !store.deskOpen || _rc) return;
   let info = _info;
   if (_eng) { try { info = _eng.deskInfo(); } catch {} }
   if (!info || info.active !== p.key || info.items[p.key] !== p.item || info.crossfading || _blocked) {
@@ -1019,13 +1087,14 @@ function _faderStep(dir) {
   if (!f || f.disabled) return;
   const v = dm.clamp(Number(f.value) + dir * 100, 0, 1000);
   f.value = String(v);
-  _onFader(v / 1000);
+  if (_rc) _rc.link.release('fader', v / 1000);
+  else _onFader(v / 1000);
 }
 
 // ───────────────────────── lists ─────────────────────────
 
 async function _hydrate() {
-  const q = store.playerQueue;
+  const q = _queue();
   if (!q.length || _hydratedFor === q) return;
   _hydratedFor = q;
   try { await hydrateBpmByName(q); } catch {}
@@ -1041,7 +1110,7 @@ function _loadedRows() {
 
 function _renderLists(force) {
   if (!_info) return;
-  if (_hydratedFor !== store.playerQueue) _hydrate();
+  if (_hydratedFor !== _queue()) _hydrate();
   browser.render(force || _listDirty);
   _listDirty = false;
 }
@@ -1095,6 +1164,7 @@ async function _loadToFree(item, idx = null) {
   if (!ok) showToast('Could not load the track', true);
   _listDirty = true;
   _refreshInfo();
+  return ok;
 }
 
 async function _cueRow(item, idx = null) {
@@ -1119,10 +1189,545 @@ function _setNext(item, idx = null) {
 }
 
 function _rowAction(act, item, idx) {
-  if (act === 'load') _loadToFree(item, idx);
-  else if (act === 'cue') _cueRow(item, idx);
-  else if (act === 'next') _setNext(item, idx);
-  else if (act === 'add') _addRow(item);
+  _cmd(act === 'cue' ? 'cueRow' : act, { item, qi: idx });
+}
+
+// ───────────────────────── one table of intentions ─────────────────────────
+// A control pressed here and one pressed on another device end in the same function.
+
+const _DO = {
+  play: ({ key, on }) => _togglePlayTo(key, on),
+  cue: ({ key }) => _jumpCue(key),
+  setcue: ({ key }) => _setCue(key),
+  pfl: ({ key, on }) => _togglePfl(key, on),
+  sync: ({ key }) => _sync(key),
+  pitch0: ({ key }) => { if (_canDrive(key, 'change its tempo')) _setRate(key, 1); },
+  keylock: ({ on }) => _toggleKeyLock(on),
+  seek: ({ key, frac }) => _seekFraction(key, Number(frac)),
+  mixNow: () => _mixNow(),
+  phrase: ({ on }) => { if (on === undefined || on !== !!_phrase) _togglePhrase(); },
+  manual: ({ on }) => _setManual(!!on),
+  load: ({ item, qi }) => _loadToFree(item, qi ?? null),
+  cueRow: ({ item, qi }) => _cueRow(item, qi ?? null),
+  next: ({ item, qi }) => _setNext(item, qi ?? null),
+  add: ({ item }) => _addRow(item),
+  filters: ({ f }) => { deskdata.setFilters(parseFilters(JSON.stringify(f || {}))); _settingsChanged(); },
+  pool: ({ v }) => { deskdata.setPoolKind(String(v)); _settingsChanged(); },
+  lists: ({ ids }) => { deskdata.setChosenLists((ids || []).map(String)); _settingsChanged(); },
+  outside: ({ on }) => { deskdata.setOutside(!!on); _settingsChanged(); },
+  energy: ({ v }) => import('./djpanel.js').then((m) => { if (['auto', 'up', 'hold', 'down'].includes(v)) m.setEnergyDirection(v); }),
+};
+
+function _settingsChanged() {
+  if (deskdata.outsideOn()) { try { _eng?.reachOutside?.(); } catch {} }
+  browser.invalidate();
+}
+
+function _cmd(name, args = {}) {
+  return _rc ? _sendCmd(name, args) : _DO[name](args);
+}
+
+// ───────────────────────── controlling another device ─────────────────────────
+
+const _devName = (id) => store.remoteDevices?.[id]?.name || `Device ${String(id).slice(0, 6)}`;
+
+/** A device of this user whose desk can be controlled: the one being remote controlled,
+ *  else one that is playing. */
+function _candidate() {
+  const devs = store.remoteDevices || {};
+  const ids = Object.keys(devs).filter((id) => id !== store.deviceId && devs[id].online && devs[id].desk_host);
+  if (store.remoteTarget && ids.includes(store.remoteTarget)) return store.remoteTarget;
+  return ids.find((id) => devs[id].playing) || null;
+}
+
+/** Offered instead of this device's desk only when this device is not the one playing. */
+function _offer() {
+  if (getPlayerEngine() === 'dj' && !store.remoteTarget && store.playerPlaying) return null;
+  return _candidate();
+}
+
+function _showChooser(id) {
+  _chooser = true;
+  _blocked = null;
+  const name = _devName(id);
+  $('#ddBlocked').hidden = false;
+  $('#ddMain').hidden = true;
+  $('#ddBlockedTitle').textContent = `Control the desk on ${name}?`;
+  $('#ddBlockedMsg').textContent = 'The music and the mix stay on that device. This one stays silent.';
+  const go = $('#ddControlBtn'), here = $('#ddHereBtn');
+  go.hidden = false;
+  go.dataset.device = id;
+  go.textContent = `Control desk on ${name}`;
+  here.hidden = getPlayerEngine() !== 'dj' || !!store.remoteTarget;
+  $('#djDesk').classList.add('dd-is-blocked');
+}
+
+function _hideChooser() {
+  if (!_chooser) return;
+  _chooser = false;
+  for (const id of ['#ddControlBtn', '#ddHereBtn']) { const b = $(id); if (b) b.hidden = true; }
+  const b = $('#ddBlocked'), m = $('#ddMain');
+  if (b) b.hidden = true;
+  if (m) m.hidden = false;
+  $('#djDesk')?.classList.remove('dd-is-blocked');
+}
+
+async function _postDesk(body) {
+  return apiJson('/api/remote/desk', {
+    method: 'POST', body: { ...body, tab_id: store.tabId },
+    signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(4000) : undefined,
+  });
+}
+
+function _resetView() {
+  for (const k of KEYS) {
+    const ui = _ui[k];
+    if (ui) { ui.sig = ''; ui.bpmHtml = null; ui.playing = null; }
+  }
+  _info = null; _mix = null; _phrase = null; _faderDrag = false;
+  _cues.clear(); _hydratedFor = null; _listDirty = true;
+  $('#ddMixPhrase')?.classList.remove('armed');
+  const ph = $('#ddMixPhrase');
+  if (ph) { ph.textContent = 'Mix on phrase'; ph.disabled = false; }
+}
+
+export async function openRemoteDesk(hostId) {
+  if (!hostId || hostId === store.deviceId) return;
+  // This device's own desk goes first (the overlay and its history entry stay).
+  if (store.deskOpen && !_rc && !_chooser) { _toggleHelp(false); _leaveLocal('remote'); } else _host?.end('remote');
+  _leaveRemote();
+  if (!_show()) return;
+  _hideChooser();
+  _blocked = null;
+  _resetView();
+  const rc = { hostId, name: _devName(hostId), queue: [], queueSeen: null, lostAt: 0, gest: new Map(), nudges: new Map() };
+  _rc = rc;
+  rc.link = createController({
+    post: _postDesk, hostId,
+    onState: () => { if (_rc === rc) { _refreshInfo(); } },
+    onStatus: (status, reason) => { if (_rc === rc) _linkStatus(status, reason); },
+    onFail: (msg) => _toast(msg, true),
+  });
+  $('#djDesk').classList.add('dd-remote');
+  _linkStatus('joining');
+  rc.link.start();
+  try { _djmix = await import('./djmix.js'); } catch { _djmix = null; }
+  if (_rc !== rc) return;
+  if (!_raf) _raf = requestAnimationFrame(_frame);
+}
+
+function _leaveRemote() {
+  const rc = _rc;
+  if (!rc) return;
+  _clearGestures();
+  rc.link.stop();
+  _rc = null;
+  _resetView();
+  _blocked = null;
+  const root = $('#djDesk');
+  root?.classList.remove('dd-remote', 'dd-lost', 'dd-is-blocked');
+  const banner = $('#ddLink'), b = $('#ddBlocked'), m = $('#ddMain'), again = $('#ddRejoinBtn');
+  if (banner) banner.hidden = true;
+  if (again) again.hidden = true;
+  if (b) b.hidden = true;
+  if (m) m.hidden = false;
+  _status('');
+  browser.invalidate();
+}
+
+const END_TEXT = {
+  closed: (n) => `The desk was closed on ${n}.`,
+  cast: (n) => `${n} started casting.`,
+  remote: (n) => `${n} started controlling another device.`,
+  classic: (n) => `${n} is not using the DJ player.`,
+  noengine: (n) => `${n} is not using the DJ player.`,
+  full: (n) => `Too many devices are controlling the desk on ${n}.`,
+  gone: (n) => `${n} is no longer connected.`,
+};
+
+function _linkStatus(status, reason) {
+  const rc = _rc;
+  const root = $('#djDesk'), banner = $('#ddLink');
+  root.classList.toggle('dd-lost', status === 'lost');
+  if (banner) {
+    banner.hidden = status !== 'lost' && status !== 'live';
+    banner.textContent = status === 'lost' ? `Disconnected from ${rc.name} — reconnecting…` : `Controlling the desk on ${rc.name}`;
+  }
+  const again = $('#ddRejoinBtn');
+  if (again) again.hidden = status !== 'ended';
+  if (status === 'lost') {
+    rc.lostAt = rc.link.serverNow();
+    _clearGestures();
+  } else if (status === 'live') rc.lostAt = 0;
+  else if (status === 'joining') _showBlocked('rjoin');
+  else if (status === 'ended') {
+    _clearGestures();
+    _blocked = null;
+    _showBlocked('rended', ['Desk control ended', (END_TEXT[reason] || END_TEXT.gone)(rc.name)]);
+  }
+}
+
+/** The host's position, carried forward to now (frozen while the link is down). */
+function _mirrorEl(key) {
+  const p = _rc.link.mirror.pos?.[key];
+  if (!p) return null;
+  const now = _rc.lostAt || _rc.link.serverNow();
+  let t = p.p + (p.paused ? 0 : Math.max(0, now - p.at) * p.r);
+  if (p.d > 0) t = Math.min(t, p.d);
+  return { currentTime: t, playbackRate: p.r, paused: p.paused, duration: p.d };
+}
+
+function _refreshMirror() {
+  const m = _rc.link.mirror;
+  if (_rc.link.status === 'ended' || !m.info) return;
+  if (m.queue && m.queue !== _rc.queueSeen) {
+    _rc.queueSeen = m.queue;
+    const head = Array.from({ length: m.queue.off || 0 }, () => ({ name: '', artist: '' }));
+    _rc.queue = head.concat(m.queue.rows || []);
+    _listDirty = true;
+    browser.invalidate();
+  }
+  if (m.prefs !== _rc.prefsSeen) { _rc.prefsSeen = m.prefs; browser.invalidate(); }
+  const items = { A: m.decks?.A?.item || null, B: m.decks?.B?.item || null };
+  const data = { A: m.decks?.A?.data || null, B: m.decks?.B?.data || null };
+  _info = { ...m.info, items, data };
+  _showBlocked(m.info.blocked || null);
+  if (_blocked) return;
+  _mix = m.mix ? { ...m.mix } : null;
+  const ph = m.ui?.phrase || null;
+  if (!ph && _phrase) _cancelPhrase();
+  _phrase = ph ? { ...ph } : null;
+  $('#ddMixPhrase')?.classList.toggle('armed', !!ph);
+  _cues.clear();
+  for (const k of KEYS) if (items[k] && fin(m.decks[k].cue)) _cues.set(`${k}|${_ik(items[k])}`, m.decks[k].cue);
+  for (const k of KEYS) {
+    _syncDeckStatic(k);
+    const b = _ui[k]?.keylock;
+    if (b) { b.classList.toggle('on', !!m.ui?.keylock); b.setAttribute('aria-pressed', m.ui?.keylock ? 'true' : 'false'); }
+  }
+  _syncMode();
+  _syncTransport();
+  _syncFader();
+  _syncCueUi();
+  const st = $('#ddStatus');
+  if (st && st.textContent !== (m.ui?.status || '')) st.textContent = m.ui?.status || '';
+}
+
+function _phraseLabel() {
+  const b = $('#ddMixPhrase'), p = _phrase;
+  if (!b) return;
+  const el = p && _mirrorEl(p.key);
+  const txt = el ? `Mix in ${Math.max(0, (p.at - el.currentTime) / el.playbackRate).toFixed(1)} s · cancel` : 'Mix on phrase';
+  if (b.textContent !== txt) b.textContent = txt;
+}
+
+function _syncMirrorCue(box) {
+  const c = _rc.link.mirror.ui?.cue;
+  if (!c) return;
+  for (const k of KEYS) {
+    const b = _ui[k]?.pfl;
+    if (!b) continue;
+    const on = !!c['pfl' + k];
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    b.disabled = !c.available;
+  }
+  box.classList.toggle('dd-cue-na', !c.available);
+  const vol = $('#ddCueVol'), mix = $('#ddCueMix'), note = $('#ddCueNote');
+  if (vol && !_rc.link.holds('cuevol')) vol.value = Math.round((c.volume ?? 0.8) * 100);
+  if (mix && !_rc.link.holds('cuemix')) mix.value = Math.round((c.mix ?? 0) * 100);
+  if (note) note.textContent = c.note || '';
+}
+
+/** The queue and desk settings the track browser draws while another desk is shown. */
+let _env = null;
+function _mirrorEnv() {
+  if (!_rc) return null;
+  const prefs = () => _rc.link.mirror.prefs || {};
+  const queue = () => _rc.link.mirror.queue || {};
+  return (_env ||= {
+    get queue() { return _rc.queue; },
+    order: () => queue().order || _rc.queue.map((_, i) => i),
+    get shuffle() { return !!prefs().shuffle; },
+    get repeat() { return prefs().repeat || 'off'; },
+    get radio() { return !!prefs().radio; },
+    get playlistId() { return prefs().playlistId || ''; },
+    get smart() { return prefs().smart || null; },
+    get energyDir() { return prefs().energy || 'auto'; },
+    setEnergyDir: (v) => _cmd('energy', { v }),
+    filters: () => parseFilters(JSON.stringify(prefs().filters || {})),
+    setFilters: (f) => _cmd('filters', { f }),
+    poolKind: () => prefs().pool || 'queue',
+    setPoolKind: (v) => _cmd('pool', { v }),
+    chosenLists: () => prefs().lists || [],
+    setChosenLists: (ids) => _cmd('lists', { ids }),
+    outsideOn: () => !!prefs().outside,
+    setOutside: (on) => _cmd('outside', { on }),
+    history: () => queue().history || [],
+    get unplayed() { return queue().unplayed || null; },
+    get pick() { return queue().pick ?? null; },
+  });
+}
+
+/** A press here → an intention sent. Toggles go out as the state wanted, and name the
+ *  track they were aimed at, so nothing lands on a deck that has changed meanwhile. */
+function _sendCmd(name, args) {
+  const rc = _rc;
+  if (!_info || _blocked) return;
+  const a = { ...args };
+  if (a.key) {
+    const it = _info.items[a.key];
+    if (it) a.track = _ik(it);
+    const el = _mirrorEl(a.key);
+    if (name === 'play') a.on = !el || el.paused;
+    if (name === 'pfl') a.on = !rc.link.mirror.ui?.cue?.['pfl' + a.key];
+  }
+  if (name === 'keylock') { delete a.key; delete a.track; a.on = !rc.link.mirror.ui?.keylock; }
+  if (name === 'phrase') a.on = !_phrase;
+  if (a.item) {
+    const { data, ...item } = a.item;
+    a.item = item;
+    if (a.qi == null || a.qi < 0) delete a.qi;
+  }
+  return rc.link.act(name, a);
+}
+
+/** A slider being moved here. */
+function _gesture(control, v) {
+  _rc.gest.set(control, v);
+  _rc.link.move(control, v);
+}
+function _gestureEnd(control) {
+  if (!_rc || !_rc.gest.has(control)) return;
+  const v = _rc.gest.get(control);
+  _rc.gest.delete(control);
+  _rc.link.release(control, v).then((r) => { if (_rc && !r.ok) _refreshInfo(); });
+}
+
+function _sendPitchStep(key, delta) {
+  const el = _mirrorEl(key);
+  if (el) _rc.link.release('rate_' + key, dm.clamp(el.playbackRate + delta, 1 - SYNC_MAX_PCT / 100, 1 + SYNC_MAX_PCT / 100));
+}
+function _sendNudge(key, dir, via) {
+  _endSentNudge(via);
+  const rc = _rc, c = 'nudge_' + key;
+  rc.link.move(c, dir);
+  rc.nudges.set(via, { c, timer: setInterval(() => rc.link.move(c, dir), 250) });
+}
+function _endSentNudge(via) {
+  const n = _rc?.nudges.get(via);
+  if (!n) return false;
+  clearInterval(n.timer);
+  _rc.nudges.delete(via);
+  _rc.link.release(n.c, 0);
+  return true;
+}
+function _clearGestures() {
+  if (!_rc) return;
+  for (const n of _rc.nudges.values()) clearInterval(n.timer);
+  _rc.nudges.clear();
+  _rc.gest.clear();
+  _faderDrag = false;
+  for (const k of KEYS) if (_ui[k]) _ui[k].pitchDrag = false;
+}
+
+// ───────────────────────── being controlled ─────────────────────────
+
+const _slim = (it, art = true) => (it ? {
+  name: it.name, artist: it.artist, id: it.id, type: it.type, mix_url: it.mix_url, duration_ms: it.duration_ms,
+  album: art ? it.album : undefined, image: art ? it.image : undefined,
+} : null);
+const _round = (v) => Math.round(v * 1000) / 1000;
+const _slimData = (d) => (d ? {
+  bpm: d.bpm, tempo_feel: d.tempo_feel, camelot: d.camelot, key: d.key, energy: d.energy, feature_version: d.feature_version,
+  beat_grid: d.beat_grid?.map(_round), downbeats: d.downbeats?.map(_round),
+} : null);
+
+let _queueSig = '', _queueSec = null;
+const QUEUE_ROWS = 2000;
+function _queueSection(info) {
+  const q = store.playerQueue;
+  const off = Math.max(0, Math.min(info.index - 100, q.length - QUEUE_ROWS));
+  const order = store.shuffleEnabled ? playOrder() : null;
+  const live = info.data[info.active];
+  const smart = localStorage.getItem('ms_dj_smart_queue');
+  const history = deskdata.history();
+  const rows = q.slice(off, off + QUEUE_ROWS);
+  const sig = [q.length, off, info.index, info.next, smart, !!_djmix, live?.bpm, live?.camelot, history.length,
+    rows.map((t) => `${t.name}${t.artist}`).join(''), order?.join(',')].join('|');
+  if (sig === _queueSig) return _queueSec;
+  _queueSig = sig;
+  let unplayed = null, pick = null;
+  if (_djmix && smart && smart !== 'off' && !order && live?.bpm) {
+    unplayed = _djmix.rankSmartCandidates(q, info.index, live, smart, false, { includePlayed: false }).map((r) => r.index);
+    pick = _djmix.pickSmartNext(q, info.index, live, smart, false);
+  }
+  return (_queueSec = { off, rows: rows.map((t) => _slim(t, false)), order, unplayed, pick, history: history.slice(-100).map((t) => _slim(t)) });
+}
+
+/** What controllers are shown (sections; only changed ones are sent). */
+function _snapshot(now) {
+  if (!store.deskOpen || _rc || _chooser) return null;
+  _refreshInfo();
+  const info = _info;
+  if (_blocked || !info) return { info: { blocked: _blocked || 'noengine', items: undefined }, pos: {} };
+  const decks = {}, pos = {};
+  for (const k of KEYS) {
+    const it = info.items[k], el = _el(k);
+    decks[k] = { item: _slim(it), data: it ? _slimData(_data(k)) : null, cue: it ? _cues.get(`${k}|${_ik(it)}`) ?? null : null };
+    pos[k] = it && el ? { p: el.currentTime || 0, r: el.playbackRate > 0 ? el.playbackRate : 1, paused: !!el.paused, d: _dur(k), at: now } : null;
+  }
+  const { items, data, ...rest } = info;
+  const api = _cueApi(), mode = _cueMode();
+  const s = api ? cuebus.cueSettings() : null;
+  const note = $('#ddCueNote')?.textContent || '';
+  return {
+    info: rest,
+    mix: _mix ? { from: _mix.from, to: _mix.to, t: _mix.t } : null,
+    decks,
+    pos,
+    ui: {
+      keylock: _keyLockOn(),
+      status: $('#ddStatus')?.textContent || '',
+      phrase: _phrase ? { key: _phrase.key, at: _phrase.at, boundary: _phrase.boundary } : null,
+      cue: {
+        available: api, pflA: mode !== 'off' && !!s?.pfl.A, pflB: mode !== 'off' && !!s?.pfl.B,
+        volume: s?.volume ?? 0.8, mix: s?.mix ?? 0,
+        note: mode === 'off' ? 'Headphone output is off on the desk’s device.' : note,
+      },
+    },
+    prefs: {
+      filters: deskdata.filters(), pool: deskdata.poolKind(), lists: deskdata.chosenLists(), outside: deskdata.outsideOn(),
+      energy: localStorage.getItem('ms_dj_energy_dir') || 'auto',
+      smart: ((v) => (v && v !== 'off' ? v : null))(localStorage.getItem('ms_dj_smart_queue')),
+      shuffle: !!store.shuffleEnabled, repeat: store.repeatMode, radio: !!store.radioMode,
+      playlistId: store.playlistMode?.id || '',
+    },
+    queue: _queueSection(info),
+  };
+}
+
+/** Why the desk cannot be driven from outside right now, or null. */
+function _cannot() {
+  if (getPlayerEngine() !== 'dj') return 'classic';
+  if (store.castDevice) return 'cast';
+  if (store.remoteTarget || _rc) return 'remote';
+  return null;
+}
+
+/** An intention from another device, run by the same functions the desk's own controls call. */
+async function _applyRemote(name, args) {
+  if (!store.deskOpen || _rc || !_eng) return { ok: false, msg: 'The desk is not open' };
+  _refreshInfo();
+  if (_blocked || !_info) return { ok: false, msg: 'The desk cannot be used right now' };
+  const a = { ...args };
+  const fn = Object.prototype.hasOwnProperty.call(_DO, name) ? _DO[name] : null;
+  if (!fn) return { ok: false, msg: 'Unknown action' };
+  if (['play', 'cue', 'setcue', 'sync', 'pitch0', 'seek', 'pfl'].includes(name)) {
+    if (!KEYS.includes(a.key)) return { ok: false, msg: 'Unknown deck' };
+    if (a.track && _ik(_info.items[a.key]) !== a.track) return { ok: false, msg: 'The deck changed — try again' };
+  }
+  if (['load', 'cueRow', 'next', 'add'].includes(name)) {
+    if (!a.item || !a.item.name) return { ok: false, msg: 'No track' };
+    if (a.qi != null) {
+      // A queue row: the desk's own object, found by name if the queue moved since.
+      const q = store.playerQueue;
+      const k = browserKey(a.item);
+      const i = q[a.qi] && browserKey(q[a.qi]) === k ? a.qi : q.findIndex((t) => browserKey(t) === k);
+      a.qi = i >= 0 ? i : null;
+      if (i >= 0) a.item = q[i];
+    }
+  }
+  const errors = (_capture = []);
+  let done;
+  try { done = await fn(a); } finally { if (_capture === errors) _capture = null; }
+  // `false`: a load that failed after other presses took over the error capture.
+  return { ok: !errors.length && done !== false, msg: errors[0] || (done === false ? 'Could not load the track' : undefined) };
+}
+
+/** A value from another device's slider or nudge button. */
+function _moveRemote(control, v) {
+  if (!store.deskOpen || _rc || !_eng) return { ok: false, msg: 'The desk is not open' };
+  _refreshInfo();
+  if (_blocked || !_info) return { ok: false, msg: 'The desk cannot be used right now' };
+  const errors = (_capture = []);
+  try {
+    const [what, key] = control.split('_');
+    if (what === 'fader') {
+      const f = $('#ddXfader');
+      if (!f || f.disabled) return { ok: false, msg: 'Wait until the player finishes its transition' };
+      // A fader being held here is not yanked; the mix still follows the last move.
+      if (!_faderDrag) f.value = String(Math.round(v * 1000));
+      _onFader(dm.clamp(v, 0, 1));
+    } else if (what === 'rate') {
+      if (_canDrive(key, 'change its tempo')) _setRate(key, dm.clamp(v, 1 - SYNC_MAX_PCT / 100, 1 + SYNC_MAX_PCT / 100));
+    } else if (what === 'nudge') {
+      const via = 'remote:' + key;
+      clearTimeout(_remoteNudge);
+      if (!v) _nudgeEnd(via);
+      else {
+        if (!_nudge || _nudge.via !== via) _nudgeStart(key, Math.sign(v), via);
+        // The release may never come (the link drops while the button is held).
+        _remoteNudge = setTimeout(() => _nudgeEnd(via), 700);
+      }
+    } else if (_cueApi()) {
+      cuebus.setCueSettings({ [control === 'cuevol' ? 'volume' : 'mix']: dm.clamp(v, 0, 1) });
+      _syncCueUi();
+    }
+  } finally { if (_capture === errors) _capture = null; }
+  return { ok: !errors.length, msg: errors[0] };
+}
+
+function _ensureHost() {
+  return (_host ||= createHost({
+    post: _postDesk, snapshot: _snapshot, apply: _applyRemote, move: _moveRemote,
+    onControllers: (names) => {
+      const b = $('#ddRemoteBadge');
+      if (!b) return;
+      b.hidden = !names.length;
+      b.textContent = names.length ? `Controlled by ${names.map((n) => n || 'another device').join(', ')}` : '';
+    },
+  }));
+}
+
+/** A message of the desk link (remote.js, SSE `desk`). */
+async function _onDeskMessage(msg) {
+  if (!msg || typeof msg.kind !== 'string') return;
+  if (msg.kind === 'state' || msg.kind === 'end') { _rc?.link.receive(msg); return; }
+  const refuse = (reason) => _postDesk({ kind: 'end', sid: msg.sid, to: [{ device: msg.from, tab: msg.from_tab, sid: msg.sid }], data: { reason } }).catch(() => {});
+  if (msg.kind === 'attach') {
+    const why = _cannot();
+    if (why) { refuse(why); return; }
+    // A first attach opens the desk here; one that follows a desk closed here does not.
+    if (!store.deskOpen || _chooser) {
+      if (msg.host_sid) { refuse('closed'); return; }
+      await openDesk({ here: true });
+      if (!store.deskOpen) return;
+      _status(`Opened by ${msg.from_name || 'another device'}`, 5000);
+    } else if (!_eng) await _attach();
+  } else if (!store.deskOpen) {
+    if (msg.kind === 'ping' || msg.kind === 'sync') refuse('closed');
+    return;
+  }
+  _ensureHost().receive(msg);
+}
+
+function _initRemoteEvents() {
+  // One at a time: an attach that opens the desk must finish before what follows it.
+  let chain = Promise.resolve();
+  document.addEventListener('remote:desk', (e) => {
+    const msg = e.detail;
+    chain = chain.then(() => _onDeskMessage(msg)).catch(() => {});
+  });
+  document.addEventListener('remote:stopped', () => { if (_rc) closeDesk(); });
+  window.addEventListener('offline', () => _rc?.link.offline());
+  window.addEventListener('pagehide', () => {
+    const body = _host?.end('gone');
+    if (!body) return;
+    try {
+      fetch('/api/remote/desk', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json', ...authHeaders() }, body: JSON.stringify(body) }).catch(() => {});
+    } catch {}
+  });
 }
 
 // ───────────────────────── keyboard ─────────────────────────
@@ -1176,6 +1781,8 @@ function _onKey(e) {
   if (e.key === '?') { stop(); _toggleHelp(); return; }
   if (e.key === '/') { stop(); return; }                      // the global search jump would land under the desk
   if (_blocked) return;
+  // The controller's own player is not to start under the desk of another device.
+  if (_rc && e.code === 'Space' && document.activeElement?.tagName !== 'BUTTON') { stop(); return; }
   const onButton = document.activeElement && document.activeElement.tagName === 'BUTTON';
   // Space / Enter on a focused desk button press that button, and only that: the global
   // Space (play / pause) must not fire as well.
@@ -1186,26 +1793,27 @@ function _onKey(e) {
   if (e.key === 'Enter') {
     stop();
     if (e.repeat) return;
-    if (e.shiftKey) _togglePhrase(); else _mixNow();
+    _cmd(e.shiftKey ? 'phrase' : 'mixNow');
     return;
   }
   const m = KEYMAP[e.code];
   if (!m) return;
   stop();
   const [act, key, dir] = m;
-  if (act === 'nudge') { if (!e.repeat) _nudgeStart(key, dir, 'key:' + e.code); return; }
-  if (act === 'pitch') { _pitchBy(key, dir * PITCH_STEP); return; }
+  if (act === 'nudge') { if (!e.repeat) { if (_rc) _sendNudge(key, dir, 'key:' + e.code); else _nudgeStart(key, dir, 'key:' + e.code); } return; }
+  if (act === 'pitch') { if (_rc) _sendPitchStep(key, dir * PITCH_STEP); else _pitchBy(key, dir * PITCH_STEP); return; }
   if (act === 'fader') { _faderStep(dir); return; }
   if (e.repeat) return;
-  if (act === 'pfl') _togglePfl(key);
-  else if (act === 'cue') { if (e.shiftKey) _setCue(key); else _jumpCue(key); }
-  else if (act === 'sync') _sync(key);
-  else if (act === 'mode') _setManual(!(_info && _info.manual));
-  else if (act === 'phrase') _togglePhrase();
+  if (act === 'pfl') _cmd('pfl', { key });
+  else if (act === 'cue') _cmd(e.shiftKey ? 'setcue' : 'cue', { key });
+  else if (act === 'sync') _cmd('sync', { key });
+  else if (act === 'mode') _cmd('manual', { on: !(_info && _info.manual) });
+  else if (act === 'phrase') _cmd('phrase');
 }
 
 function _onKeyUp(e) {
   if (_nudge && _nudge.via === 'key:' + e.code) { e.stopPropagation(); _nudgeEnd(); }
+  if (_rc && _endSentNudge('key:' + e.code)) e.stopPropagation();
 }
 
 // ───────────────────────── build + init ─────────────────────────
@@ -1231,38 +1839,34 @@ function _buildDeck(key) {
     const b = e.target.closest('button[data-act]');
     if (!b || !root.contains(b)) return;
     const act = b.dataset.act;
-    if (act === 'play') _togglePlay(key);
-    else if (act === 'cue') _jumpCue(key);
-    else if (act === 'setcue') _setCue(key);
-    else if (act === 'pfl') _togglePfl(key);
-    else if (act === 'sync') _sync(key);
-    else if (act === 'pitch0') { if (_canDrive(key, 'change its tempo')) _setRate(key, 1); }
-    else if (act === 'range') _setRange(key, _range[key] === 8 ? 16 : 8);
-    else if (act === 'keylock') _toggleKeyLock();
+    if (act === 'range') _setRange(key, _range[key] === 8 ? 16 : 8);
+    else if (act in _DO) _cmd(act, { key });
   });
   for (const b of root.querySelectorAll('.dd-nudge')) {
     const dir = b.dataset.act === 'nudge+' ? 1 : -1;
     b.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       try { b.setPointerCapture(e.pointerId); } catch {}
-      _nudgeStart(key, dir, 'ptr');
+      if (_rc) _sendNudge(key, dir, 'ptr:' + key); else _nudgeStart(key, dir, 'ptr');
     });
-    for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(t, () => _nudgeEnd('ptr'));
+    for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(t, () => { if (_rc) _endSentNudge('ptr:' + key); else _nudgeEnd('ptr'); });
     b.addEventListener('contextmenu', (e) => e.preventDefault());
   }
   const pitch = ui.pitch;
   pitch.addEventListener('pointerdown', () => { ui.pitchDrag = true; });
   pitch.addEventListener('input', () => {
+    if (_rc) { _gesture('rate_' + key, dm.pctToRate(Number(pitch.value))); return; }
     if (!_canDrive(key, 'change its tempo')) return;
     _setRate(key, dm.pctToRate(Number(pitch.value)));
   });
-  const endPitch = () => { ui.pitchDrag = false; pitch.blur(); };
+  const endPitch = () => { ui.pitchDrag = false; pitch.blur(); _gestureEnd('rate_' + key); };
+  pitch.addEventListener('change', () => _gestureEnd('rate_' + key));
   pitch.addEventListener('pointerup', endPitch);
   pitch.addEventListener('pointercancel', endPitch);
-  pitch.addEventListener('dblclick', () => { if (_canDrive(key, 'change its tempo')) _setRate(key, 1); });
+  pitch.addEventListener('dblclick', () => _cmd('pitch0', { key }));
   ui.over.addEventListener('click', (e) => {
     const r = ui.over.getBoundingClientRect();
-    if (r.width > 0) _seekFraction(key, (e.clientX - r.left) / r.width);
+    if (r.width > 0) _cmd('seek', { key, frac: (e.clientX - r.left) / r.width });
   });
 }
 
@@ -1276,34 +1880,42 @@ export function init() {
   $('#ddHelpBtn')?.addEventListener('click', () => _toggleHelp());
   $('#ddHelpClose')?.addEventListener('click', () => _toggleHelp(false));
   $('#ddCueSetupBtn')?.addEventListener('click', () => _openCueSetup());
-  $('#ddMixNow')?.addEventListener('click', () => _mixNow());
-  $('#ddMixPhrase')?.addEventListener('click', () => _togglePhrase());
+  $('#ddMixNow')?.addEventListener('click', () => _cmd('mixNow'));
+  $('#ddMixPhrase')?.addEventListener('click', () => _cmd('phrase'));
+  $('#ddControlBtn')?.addEventListener('click', () => { const id = $('#ddControlBtn').dataset.device; if (id) openRemoteDesk(id); });
+  $('#ddHereBtn')?.addEventListener('click', () => openDesk({ here: true }));
+  $('#ddRejoinBtn')?.addEventListener('click', () => { if (_rc) openRemoteDesk(_rc.hostId); });
 
   const mode = $('#ddMode');
   mode?.addEventListener('click', (e) => {
     const b = e.target.closest('button[data-v]');
-    if (b) _setManual(b.dataset.v === 'manual');
+    if (b) _cmd('manual', { on: b.dataset.v === 'manual' });
   });
   mode?.addEventListener('keydown', (e) => {
     if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
     e.preventDefault(); e.stopPropagation();
     const manual = !(_info && _info.manual);
-    _setManual(manual);
+    _cmd('manual', { on: manual });
     mode.querySelector(`button[data-v="${manual ? 'manual' : 'auto'}"]`)?.focus();
   });
 
   const f = $('#ddXfader');
   if (f) {
     f.addEventListener('pointerdown', () => { _faderDrag = true; });
-    f.addEventListener('input', () => _onFader(Number(f.value) / 1000));
-    const end = () => { _faderDrag = false; f.blur(); };
+    f.addEventListener('input', () => { if (_rc) _gesture('fader', Number(f.value) / 1000); else _onFader(Number(f.value) / 1000); });
+    const end = () => { _faderDrag = false; f.blur(); _gestureEnd('fader'); };
     f.addEventListener('pointerup', end);
     f.addEventListener('pointercancel', end);
-    f.addEventListener('change', () => { _faderDrag = false; });
+    f.addEventListener('change', () => { _faderDrag = false; _gestureEnd('fader'); });
   }
-  $('#ddCueVol')?.addEventListener('input', (e) => { if (_cueApi()) cuebus.setCueSettings({ volume: Number(e.target.value) / 100 }); });
-  $('#ddCueMix')?.addEventListener('input', (e) => { if (_cueApi()) cuebus.setCueSettings({ mix: Number(e.target.value) / 100 }); });
-  for (const id of ['#ddCueVol', '#ddCueMix']) $(id)?.addEventListener('pointerup', (e) => e.target.blur());
+  for (const [id, control, setting] of [['#ddCueVol', 'cuevol', 'volume'], ['#ddCueMix', 'cuemix', 'mix']]) {
+    const el = $(id);
+    el?.addEventListener('input', () => {
+      if (_rc) _gesture(control, Number(el.value) / 100);
+      else if (_cueApi()) cuebus.setCueSettings({ [setting]: Number(el.value) / 100 });
+    });
+    for (const t of ['pointerup', 'pointercancel', 'change']) el?.addEventListener(t, () => { if (t === 'pointerup') el.blur(); _gestureEnd(control); });
+  }
 
   browser.init({
     info: () => _info,
@@ -1311,14 +1923,18 @@ export function init() {
     loaded: _loadedRows,
     djmix: () => _djmix,
     engine: () => _eng,
+    env: _mirrorEnv,
     act: _rowAction,
   });
+  _initRemoteEvents();
 
   // Entry points: the full player's action row and the DJ controls drawer (DJ engine only;
   // switching the engine reloads the page, so this is decided once).
   const isDj = getPlayerEngine() === 'dj';
   const fpBtn = $('#fpDeskBtn');
   if (fpBtn) { fpBtn.style.display = isDj ? '' : 'none'; fpBtn.addEventListener('click', () => openDesk()); }
+  // A device without the DJ player gets the button while there is a desk to control.
+  if (fpBtn && !isDj) document.addEventListener('remote:devices', () => { fpBtn.style.display = _candidate() ? '' : 'none'; });
   const drawerBtn = $('#fpDjDeskOpen');
   if (drawerBtn) {
     drawerBtn.addEventListener('click', () => {
@@ -1328,7 +1944,7 @@ export function init() {
   }
 
   document.addEventListener('desk:engine', (e) => {
-    if (!store.deskOpen) return;
+    if (!store.deskOpen || _rc) return;
     const d = (e && e.detail) || {};
     if (d.type === 'revoked' && d.reason && !['release', 'mixnow', 'advance'].includes(d.reason)) {
       _status(`Deck ${d.key || ''} went back to the player (${d.reason})`);
@@ -1341,5 +1957,5 @@ export function init() {
 
   window.addEventListener('keydown', _onKey, true);
   window.addEventListener('keyup', _onKeyUp, true);
-  window.addEventListener('blur', () => _nudgeEnd());
+  window.addEventListener('blur', () => { _nudgeEnd(); for (const via of [...(_rc?.nudges.keys() || [])]) _endSentNudge(via); });
 }

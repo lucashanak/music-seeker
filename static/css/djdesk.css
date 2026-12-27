@@ -260,3 +260,39 @@
   .dd-row-meta .dd-row-key, .dd-row-meta .energy-badge { display: none; }
   .dd-row-pos { width: 16px; }
 }
+
+/* ── control from another device ── */
+.dd-mixbar { display: flex; flex-direction: column; gap: 10px; }
+.dd-remote-badge {
+  flex: 0 1 auto; min-width: 0; font-size: 11px; font-weight: 700; color: #0a0a0f; background: #ffd24d;
+  border-radius: 999px; padding: 3px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.dd-remote-badge[hidden], .dd-link[hidden], .dd-choose[hidden] { display: none; }
+.dd-choose { min-height: 48px; min-width: 240px; font-size: 14px; }
+.dd-link { flex: none; padding: 6px 16px; font-size: 12px; font-weight: 700; text-align: center; color: var(--accent); background: var(--accent-dim); }
+.dd-lost .dd-link { color: #111; background: #ffd24d; }
+/* Disconnected: the last picture stays, nothing on it can be pressed (scrolling still works). */
+.dd-lost .dd-main button, .dd-lost .dd-main input, .dd-lost .dd-main select,
+.dd-lost .dd-main canvas, .dd-lost .dd-mode button { pointer-events: none; opacity: .4; }
+/* This device neither sets up nor meters the other device's headphones. */
+.dd-remote #ddCueSetupBtn, .dd-remote .dd-meters { display: none; }
+
+@media (max-width: 640px) {
+  .dd-mixbar { gap: 8px; }
+  .dd-remote .dd-nudge { display: inline-flex; }
+  .dd-remote .dd-xfader input { height: 52px; }
+  .dd-remote .dd-xfader input::-webkit-slider-thumb { width: 44px; height: 44px; }
+  .dd-remote .dd-transport .dd-btn { min-height: 52px; font-size: 14px; }
+  /* Crossfader and Mix now stay under the thumb while decks and lists scroll above. */
+  .dd-remote .dd-board, .dd-remote .dd-mixer { display: contents; }
+  .dd-remote .dd-main { padding-bottom: 0; }
+  .dd-remote .dd-list { order: 2; }
+  .dd-remote .dd-cue { order: 1; padding: 10px; background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); }
+  .dd-remote .dd-cue-row input { height: 34px; }
+  .dd-remote .dd-mixbar {
+    order: 3; position: sticky; bottom: 0; z-index: 3; flex: none; margin: 0 -12px; padding: 8px 12px 10px;
+    background: var(--bg-card); border-top: 1px solid var(--border);
+  }
+  .dd-remote .dd-next { white-space: nowrap; display: block; text-overflow: ellipsis; }
+  .dd-head .dd-remote-badge { max-width: 34vw; }
+}
