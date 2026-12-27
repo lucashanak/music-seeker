@@ -417,7 +417,8 @@ export function castTrack(item, opts = {}) {
 // On a receiver that stopped mid-track, the server answers Play by casting the same
 // track again at its last position — so Play is always just Play here.
 export function castPlay() {
-  if (!store.castDevice) return Promise.resolve();
+  // A desk remote starts nothing, on the speaker either.
+  if (!store.castDevice || store.deskControlling) return Promise.resolve();
   return apiJson('/api/dlna/play', { method: 'POST' }).then(() => {
     _lastState = 'playing';
     _publish(true);

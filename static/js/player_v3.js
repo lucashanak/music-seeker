@@ -1,7 +1,7 @@
 // player_v3.js — DJ Player with 3-band EQ transitions
 // Drop-in replacement for player.js — same exports, same API.
 
-import { store, remoteTrack } from './store.js';
+import { store, remoteTrack, playsElsewhere } from './store.js';
 import { $, $$, fmtTime, showToast, setArt} from './utils.js';
 import { apiJson, refreshStreamToken, streamToken, freshStreamToken, mixPlayUrl, MIX_TOKEN_MAX_AGE_MS, freshStreamTokenWithin } from './api.js';
 import { mixLog, watchMixSrc, watchMixEvents } from './mixlog.js';
@@ -251,7 +251,7 @@ let _outsideTerminal = false;
 
 function _outsideAllowed() {
   return deskdata.outsideOn() && _smartOn() && store.repeatMode === 'off' && !store.radioMode
-    && !store.castDevice && !store.remoteTarget && !_currentRecItem && !_deskMix && _deskForcedIdx() == null;
+    && !store.castDevice && !playsElsewhere() && !_currentRecItem && !_deskMix && _deskForcedIdx() == null;
 }
 function _curDjData() {
   if (_outDjData) return _outDjData;
@@ -343,7 +343,7 @@ function _outsideAtEnd() {
   Promise.race([data?.bpm ? _outsidePick(data) : Promise.resolve(null), timeout])
     .catch(() => null).then((item) => {
       _outsideTerminal = false;
-      if (gen !== _loadGen || store.playerQueue !== q || store.remoteTarget || store.castDevice) return;
+      if (gen !== _loadGen || store.playerQueue !== q || playsElsewhere() || store.castDevice) return;
       // The wait was long: a next picked or queued meanwhile, or shuffle / repeat / radio
       // switched on, comes first.
       if (!_outsideAllowed() || _upcomingIdx() != null) { nextTrack({ reason: 'ended' }); return; }
@@ -1924,7 +1924,11 @@ export function addToQueue(items, playNow = false) {
 // including a synchronous throw — so an exception can never permanently wedge
 // _advanceInFlight (which would silently block all future track advances).
 export async function loadAndPlay() {
-  if (store.deskControlling) return; // this device controls another desk: it stays silent
+  if (store.deskControlling) { // this device controls another desk: it stays silent
+    _cancelErrorBackoff();
+    _advanceInFlight = false; // the caller may have claimed it (nextTrack loads after an import)
+    return;
+  }
   // The recommender's cursor is what picks the NEXT autoplay track, so stopping it
   // here would make the station serve its first pick again — and append it to the
   // queue a second time. It stays alive for as long as the queue still carries an
@@ -2480,6 +2484,8 @@ export function nextTrack(opts = {}) {
   // is _currentRecItem, not isPlayingRec(): the recommender's cursor stays set while
   // the autoplay tail plays, and those rows are ordinary queue rows.
   import('./recommendations.js').then(m => {
+    // Control of another device began meanwhile: the queue must not move on here.
+    if (playsElsewhere()) { _advanceInFlight = false; return; }
     if (_currentRecItem) {
       // Rec advance does not go through loadAndPlay — release the latch here.
       _advanceInFlight = false;
@@ -2615,7 +2621,7 @@ function _nextTrackTerminal() {
       const params = new URLSearchParams({ track: seed.name || '', artist: seed.artist || '', artist_id: seed.id || store.currentArtistId || '' });
       const _radioOpts = (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? { signal: AbortSignal.timeout(20000) } : {};
       apiJson(`/api/radio?${params}`, _radioOpts).then(data => {
-        if (store.remoteTarget) return; // started before control began: nothing plays here now
+        if (playsElsewhere()) return; // started before control began: nothing plays here now
         const newTracks = (data.tracks || []).filter(t => {
           const key = (t.name || '').toLowerCase() + '|' + (t.artist || '').toLowerCase();
           return !store.playerQueue.some(q => (q.name || '').toLowerCase() + '|' + (q.artist || '').toLowerCase() === key);
@@ -2778,7 +2784,7 @@ function _castPeekAutoplay(n) {
 // ── Play a track from recommendations (virtual, not in queue) ──
 let _currentRecItem = null;
 export async function playRecTrack(item) {
-  if (store.deskControlling) return; // this device controls another desk: it stays silent
+  if (store.deskControlling) { _autofillPending = false; return; } // it stays silent
   // An autoplay pick is automatic: on a controller it would transfer this device's queue.
   if (_takeAutofill()) { if (!store.remoteTarget) _appendAutoplay(item); return; }
   // On a controller: the target appends it and plays it now (queue_op play_now). A remote:play
@@ -2970,6 +2976,7 @@ export function silenceForRemote() {
   _loadGen++;    // a load waiting on cache/canplay gives up at its next check
   _analyzeGen++; // and so does a pre-analysis
   _crossfadeTriggered = false; _endedBlend = false; _noNextLatch = false;
+  _advanceInFlight = false; // whatever held it gave up with the generations above
   try {
     if (_crossfading) _finalizeCrossfadeOnPause();
     _deckA.pause(); _deckB.pause();

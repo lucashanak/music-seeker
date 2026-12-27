@@ -174,6 +174,10 @@ export const store = {
   deskOpen: false,
 };
 
+/** This page is a remote for another device (plain remote control, or its DJ desk):
+ *  nothing started here earlier may start or change local playback now. */
+export const playsElsewhere = () => !!(store.remoteTarget || store.deskControlling);
+
 /** The track the controlled device reports, as the full row of its saved queue when that
  *  row is it (the report carries no `url` / `mix_url`, which Download needs). */
 export function remoteTrack() {

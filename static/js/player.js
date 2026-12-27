@@ -1,6 +1,6 @@
 // player.js — Audio playback, controls, media session, queue persistence
 
-import { store, remoteTrack } from './store.js';
+import { store, remoteTrack, playsElsewhere } from './store.js';
 import { $, $$, fmtTime, showToast, setArt} from './utils.js';
 import { apiJson, mixPlayUrl, freshStreamToken, freshStreamTokenWithin, MIX_TOKEN_MAX_AGE_MS } from './api.js';
 import { mixLog, watchMixSrc, watchMixEvents } from './mixlog.js';
@@ -736,7 +736,7 @@ function _nextTrackInQueue() {
       showToast('Loading more similar tracks...');
       const params = new URLSearchParams({ track: seed.name || '', artist: seed.artist || '', artist_id: seed.id || store.currentArtistId || '' });
       apiJson(`/api/radio?${params}`).then(data => {
-        if (store.remoteTarget) return; // started before control began: nothing plays here now
+        if (playsElsewhere()) return; // started before control began: nothing plays here now
         const newTracks = (data.tracks || []).filter(t => {
           const key = (t.name || '').toLowerCase() + '|' + (t.artist || '').toLowerCase();
           return !store.playerQueue.some(q => (q.name || '').toLowerCase() + '|' + (q.artist || '').toLowerCase() === key);
@@ -841,7 +841,7 @@ function _appendAutoplay(item) {
 // ── Play a track from recommendations (virtual, not in queue) ──
 let _currentRecItem = null;
 export function playRecTrack(item) {
-  if (store.deskControlling) return; // this device controls another desk: it stays silent
+  if (store.deskControlling) { _autofillPending = false; return; } // it stays silent
   // An autoplay pick is automatic: on a controller it would transfer this device's queue.
   if (_takeAutofill()) { if (!store.remoteTarget) _appendAutoplay(item); return; }
   // On a controller: the target appends it and plays it now (queue_op play_now). A remote:play

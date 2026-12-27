@@ -418,6 +418,9 @@ function _onCommand(c) {
   // (its engine turns a load into `remote:play`) — and two devices controlling each
   // other would ping-pong forever. Being controlled ends controlling.
   if (store.remoteTarget) exitRemoteMode();
+  // The same for a device showing another one's DJ desk: the desk closes (at once), or
+  // its silence guard would refuse the very command it was sent.
+  document.dispatchEvent(new Event('remote:inbound'));
   const order = ++_received;
   _applyInbound(c.action, c.value, typeof c.id === 'number' ? _ackOf(c) : 0)
     .catch(() => {})

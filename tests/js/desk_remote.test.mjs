@@ -802,3 +802,85 @@ test('one stalled request does not move the clock estimate', () => {
   clock.sample(3000, 3010, 8.005);          // the clock really jumped
   assert.ok(Math.abs(clock.now() - 5) < 0.05, `offset ${clock.now()}`);
 });
+
+test('Next pressed just before the desk opens leaves no latch: the player works afterwards', async () => {
+  await control();                        // a host snapshot to open with
+  const sections = relay.fake;
+  D.closeDesk(); await flush();
+  await fresh();
+  relay.fake = sections;
+  mock.timers.tick(1000);                 // past the Next throttle
+  P.nextTrack();                          // loads after an import: still pending
+  await D.openRemoteDesk('other');
+  await flush(); await run(1000);
+  assert.equal(store.playerIndex, 0, 'the queue did not move under desk control');
+  D.closeDesk(); await run(1000);
+  P.nextTrack(); await flush(); await run(300);
+  assert.equal(store.playerIndex, 1, 'Next works');
+});
+
+test('the queue sent names only rows that were sent, shuffle on', async () => {
+  await fresh();
+  const c = await connect();
+  const long = 'Příliš žluťoučký kůň úpěl ďábelské ódy '.repeat(4);
+  for (let i = 0; i < 2600; i++) store.playerQueue.push({ name: `${long}${i}`, artist: long });
+  store.playerIndex = 1800;
+  store.shuffleEnabled = true;
+  Q.resetShuffleOrder();
+  await run(1500);
+  const { off, rows, order } = c.mirror.queue;
+  assert.ok(off > 0 && off + rows.length < store.playerQueue.length, `window ${off}..${off + rows.length}`);
+  assert.ok(order.includes(1800));
+  assert.deepEqual(order.filter((i) => i < off || i >= off + rows.length), []);
+});
+
+test('the guard goes when the link has ended, with the end screen still open', async () => {
+  await control();
+  relay.deliver({ kind: 'end', sid: relay.got[0].sid, host_sid: 'h1', from: 'other', from_tab: 'tab-o', data: { reason: 'closed' } });
+  await flush();
+  assert.ok(D.isDeskOpen(), 'the end screen is up');
+  P.resumePlayback(); await flush();
+  assert.equal(el(liveKey()).paused, false);
+});
+
+test('a radio refill in flight when control begins adds nothing', async () => {
+  await control();
+  const sections = relay.fake;
+  D.closeDesk(); await flush();
+  await fresh();
+  relay.fake = sections;
+  let answer;
+  apiFake = (u) => (u.pathname === '/api/radio' ? new Promise((res) => { answer = res; }) : null);
+  try {
+    store.radioMode = true;
+    store.playerIndex = store.playerQueue.length - 1;
+    mock.timers.tick(1000);
+    P.nextTrack(); await flush(); await run(300);
+    assert.ok(answer, 'the refill is on its way');
+    const queue = JSON.stringify(store.playerQueue), index = store.playerIndex;
+    await D.openRemoteDesk('other');
+    await flush();
+    answer({ tracks: tracks(3) });
+    await flush(); await run(300);
+    assert.equal(JSON.stringify(store.playerQueue), queue);
+    assert.equal(store.playerIndex, index);
+  } finally { apiFake = null; store.radioMode = false; store.radioLoading = false; }
+});
+
+test('the cast toggle of a desk controller does not start the speaker', async () => {
+  await control();
+  const sections = relay.fake;
+  D.closeDesk(); await flush();
+  await fresh();
+  relay.fake = sections;
+  const posts = [];
+  apiFake = (u) => (u.pathname.startsWith('/api/dlna/') ? (posts.push(u.pathname), { ok: true }) : null);
+  try {
+    const cast = await import('../../static/js/cast.js');
+    store.castDevice = { id: 'r', name: 'R' };
+    await D.openRemoteDesk('other');
+    await flush(); await run(300);
+    await cast.castToggle(); await flush();
+    assert.deepEqual(posts.filter((p) => p === '/api/dlna/play'), []);
+  } finally { apiFake = null; D.closeDesk(); store.castDevice = null; }
+});

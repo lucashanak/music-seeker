@@ -485,6 +485,33 @@ try {
   check('a playing phone takes over the desk from the Devices panel', !!await openFromDevices(busy.page), await view(busy.page));
   await staysSilent('phone (classic engine)', busy, bPlayed);
 
+  // ── a command sent TO a device that is showing this desk: the desk closes, it is obeyed ──
+  const senders = [];
+  for (const [who, s, id] of [['desktop (DJ engine)', desktop, 'e2e-desk-desktop'], ['phone (classic engine)', busy, 'e2e-desk-busyphone']]) {
+    const sender = await session(`${id}-sender`, { ms_player_engine: 'classic' }, { viewport: { width: 1024, height: 768 } });
+    await playLocal(sender.page);
+    check(`${who}: back on the desk, silent`, !!await openFromDevices(s.page) && !!await until(async () => (await own(s.page)).sounding === 0), await own(s.page));
+    await sender.page.evaluate(() => { document.querySelector('#remoteDevicesPanel')?.classList.remove('open'); document.querySelector('#playerDevicesBtn').click(); });
+    const btn = `[data-remote-action="transfer"][data-remote-id="${id}"]`;
+    await sender.page.waitForSelector(btn, { state: 'attached', timeout: 20000 });
+    await sender.page.evaluate((b) => document.querySelector(b).click(), btn);
+    const got = await until(async () => { const o = await own(s.page); return o.sounding > 0 && !(await view(s.page)).open ? o : null; });
+    check(`${who}: "Send to" closes the desk and the music plays there`, !!got, { own: await own(s.page), view: await view(s.page) });
+    check(`${who}: what plays is what was sent`, await s.page.evaluate(() => document.querySelector('#playerTitle')?.textContent) === 'Tone Mid'
+      && await s.page.evaluate(() => window.__m.store.playerQueue[0]?.name) === 'Tone Mid');
+
+    check(`${who}: on the desk again`, !!await openFromDevices(s.page) && !!await until(async () => (await own(s.page)).sounding === 0), await own(s.page));
+    await sender.page.evaluate(async (target) => {
+      const v = [...document.scripts].map((x) => x.src).find((x) => /app\.js\?v=/.test(x)).split('?v=')[1];
+      const { apiJson } = await import(`/static/js/api.js?v=${v}`);
+      await apiJson('/api/remote/command', { method: 'POST', body: { target_device_id: target, action: 'play' } });
+    }, id);
+    check(`${who}: a remote Play closes the desk and plays`, !!await until(async () => (await own(s.page)).sounding > 0 && !(await view(s.page)).open), { own: await own(s.page), view: await view(s.page) });
+    await s.page.evaluate(() => window.__m.eng.audio?.pause?.());
+    senders.push(sender);
+    await sender.browser.close(); // the next round needs a device that controls nothing
+  }
+
   // ── closing on the host ends it visibly; no traffic afterwards ──
   await host.page.click('#ddClose');
   check('the phone is told the desk was closed', !!await until(async () => (await view(phone.page)).blocked === 'Desk control ended', 8000), await view(phone.page));
@@ -492,7 +519,7 @@ try {
   const n = host.desk.length;
   await sleep(2500);
   check('no desk traffic once nobody is attached', host.desk.length === n, host.desk.length - n);
-  check('no page errors', [host, phone, tablet, desktop, busy].every((s) => !s.errors.length), [host, phone, tablet, desktop, busy].map((s) => s.errors));
+  check('no page errors', [host, phone, tablet, desktop, busy, ...senders].every((s) => !s.errors.length), [host, phone, tablet, desktop, busy, ...senders].map((s) => s.errors));
 } catch (e) {
   failed++;
   console.log('FAIL (threw)', e.stack || e);

@@ -1371,6 +1371,7 @@ function _linkStatus(status, reason) {
   } else if (status === 'live') rc.lostAt = 0;
   else if (status === 'joining') _showBlocked('rjoin');
   else if (status === 'ended') {
+    store.deskControlling = false; // the link is over: this player is the user's again
     _clearGestures();
     _blocked = null;
     _showBlocked('rended', ['Desk control ended', (END_TEXT[reason] || END_TEXT.gone)(rc.name)]);
@@ -1457,7 +1458,7 @@ function _mirrorEnv() {
   const queue = () => _rc.link.mirror.queue || {};
   return (_env ||= {
     get queue() { return _rc.queue; },
-    order: () => queue().order || _rc.queue.map((_, i) => i),
+    order: () => queue().order || _rc.queue.map((_, i) => i).slice(queue().off || 0), // not the unsent head
     get shuffle() { return !!prefs().shuffle; },
     get repeat() { return prefs().repeat || 'off'; },
     get radio() { return !!prefs().radio; },
@@ -1580,7 +1581,10 @@ function _queueSection(info) {
   let from = sizes.reduce((a, b) => a + b, 0) > QUEUE_BYTES ? Math.max(0, info.index - 100 - off) : 0;
   const first = off + from, sent = [];
   for (let bytes = 0; from < slim.length && (bytes += sizes[from]) <= QUEUE_BYTES; from++) sent.push(slim[from]);
-  return (_queueSec = { off: first, rows: sent, order, unplayed, pick, history: history.slice(-100).map((t) => _slim(t)) });
+  // Everything that names a row names one that was sent: a controller has no other.
+  const inSent = (i) => i >= first && i < first + sent.length;
+  return (_queueSec = { off: first, rows: sent, order: order && order.filter(inSent), unplayed: unplayed && unplayed.filter(inSent),
+    pick: inSent(pick) ? pick : null, history: history.slice(-100).map((t) => _slim(t)) });
 }
 
 /** What controllers are shown (sections; only changed ones are sent). */
@@ -1747,6 +1751,7 @@ function _initRemoteEvents() {
     chain = chain.then(() => _onDeskMessage(msg)).catch(() => {});
   });
   document.addEventListener('remote:stopped', () => { if (_rc) closeDesk(); });
+  document.addEventListener('remote:inbound', () => { if (_rc) closeDesk(); });
   window.addEventListener('offline', () => _rc?.link.offline());
   window.addEventListener('pagehide', () => {
     const body = _host?.end('gone');
