@@ -767,6 +767,13 @@ test('the state of a 2000-row queue with long titles fits a message', async () =
   const sizes = relay.posts.map((p) => new TextEncoder().encode(JSON.stringify(p)).length);
   assert.ok(Math.max(...sizes) < 512 * 1024, `${Math.max(...sizes)} bytes`);
   assert.ok(c.mirror.queue.rows.length > 300);
+  // Deep in the queue the window moves with the playing row.
+  store.playerIndex = 1800;
+  relay.posts.length = 0;
+  await run(1500);
+  const { off, rows } = c.mirror.queue;
+  assert.ok(off <= 1800 && off + rows.length > 1900, `rows ${off}..${off + rows.length}`);
+  assert.equal(rows[1800 - off].name, store.playerQueue[1800].name);
 });
 
 test('the host posts at most every 40 ms and backs off after a refusal', async () => {

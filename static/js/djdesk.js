@@ -1574,15 +1574,13 @@ function _queueSection(info) {
     pick = _djmix.pickSmartNext(q, info.index, live, smart, false);
   }
   const utf8 = new TextEncoder();
-  const sent = [];
-  let bytes = 0;
-  for (const t of rows) {
-    const row = _slim(t, false);
-    bytes += utf8.encode(JSON.stringify(row)).length + 1;
-    if (bytes > QUEUE_BYTES) break;
-    sent.push(row);
-  }
-  return (_queueSec = { off, rows: sent, order, unplayed, pick, history: history.slice(-100).map((t) => _slim(t)) });
+  const slim = rows.map((t) => _slim(t, false));
+  const sizes = slim.map((r) => utf8.encode(JSON.stringify(r)).length + 1);
+  // Too big: what is dropped must not be the playing row and what follows it.
+  let from = sizes.reduce((a, b) => a + b, 0) > QUEUE_BYTES ? Math.max(0, info.index - 100 - off) : 0;
+  const first = off + from, sent = [];
+  for (let bytes = 0; from < slim.length && (bytes += sizes[from]) <= QUEUE_BYTES; from++) sent.push(slim[from]);
+  return (_queueSec = { off: first, rows: sent, order, unplayed, pick, history: history.slice(-100).map((t) => _slim(t)) });
 }
 
 /** What controllers are shown (sections; only changed ones are sent). */
