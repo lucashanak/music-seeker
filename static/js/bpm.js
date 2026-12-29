@@ -101,8 +101,21 @@ export function coverageText(cov, shown = null) {
   if (shown != null) {
     return `Showing ${shown} of ${cov.total}` + (cov.noBpm ? ` \u00b7 ${cov.noBpm} without BPM hidden` : '');
   }
-  return `BPM known for ${cov.known}/${cov.total}` + (cov.noBpm ? ` (${cov.noBpm} no BPM)` : '');
+  return `BPM for ${cov.known} of ${cov.total} tracks` + (cov.noBpm ? ` (${cov.noBpm} without)` : '');
 }
+
+/** The tempo presets, on the scale the badges show (`displayBpm`): the stored BPM is
+ *  folded into 60–120 and a calm track's felt tempo is halved below that, so a 128 BPM
+ *  house track reads 64. Bounds on the old 90/110 split left "Fast 110+" nearly empty and
+ *  put every house track under "Slow". The stored data is never changed for this.
+ *  NOTE: the DJ panel's Tempo preference (djmix.js `_bandOk`) still uses 90/110. */
+export const TEMPO_PRESETS = [
+  { label: 'Slow &lt;75', min: 0, max: 75 },
+  { label: 'Mid 75–95', min: 75, max: 95 },
+  { label: 'Fast 95+', min: 95, max: 999 },
+];
+export const TEMPO_SCALE_NOTE = 'BPM on the half-time scale shown on the tracks (about 50–120): a 128 BPM track reads 64';
+const TEMPO_INPUT_MIN = 30, TEMPO_INPUT_MAX = 130;
 
 /** Get full cached DJ data (bpm, key, camelot, beat_grid). Returns object or null. */
 export function getDjData(name, artist) {
@@ -282,22 +295,20 @@ export function createBpmFilter(tracksContainerId, opts = {}) {
   const el = document.createElement('div');
   el.className = 'bpm-filter';
   el.innerHTML = `
-    <button class="bpm-preset active" data-min="0" data-max="999">All</button>
-    <button class="bpm-preset" data-min="0" data-max="90">Slow &lt;90</button>
-    <button class="bpm-preset" data-min="90" data-max="110">Mid 90-110</button>
-    <button class="bpm-preset" data-min="110" data-max="150">Fast 110+</button>
+    <button class="bpm-preset active" data-min="0" data-max="999" aria-pressed="true">All</button>
+    ${TEMPO_PRESETS.map(p => `<button class="bpm-preset" data-min="${p.min}" data-max="${p.max}" aria-pressed="false" title="${TEMPO_SCALE_NOTE}">${p.label}</button>`).join('')}
     <span class="bpm-filter-sep">|</span>
-    <label class="bpm-range-label">
-      <input type="number" class="bpm-range-input" id="bpmMin" min="40" max="200" placeholder="Min">
+    <label class="bpm-range-label" title="${TEMPO_SCALE_NOTE}">
+      <input type="number" class="bpm-range-input" id="bpmMin" min="${TEMPO_INPUT_MIN}" max="${TEMPO_INPUT_MAX}" placeholder="Min" aria-label="Minimum BPM">
       &ndash;
-      <input type="number" class="bpm-range-input" id="bpmMax" min="40" max="200" placeholder="Max">
+      <input type="number" class="bpm-range-input" id="bpmMax" min="${TEMPO_INPUT_MIN}" max="${TEMPO_INPUT_MAX}" placeholder="Max" aria-label="Maximum BPM">
     </label>
     <span class="bpm-filter-sep">|</span>
     <button class="bpm-preset" id="bpmPlayFiltered">&#9654; Play filtered</button>
     <button class="bpm-preset" id="bpmPlayRamp">&#9654; Play slow&rarr;fast</button>
     <span class="bpm-filter-sep">|</span>
     <label class="bpm-lowconf-label" title="Include tracks whose BPM detection is low-confidence">
-      <input type="checkbox" id="bpmLowConf" checked> low-conf
+      <input type="checkbox" id="bpmLowConf" checked> Include uncertain BPM
     </label>
     <span class="bpm-coverage" id="bpmCoverage"></span>
   `;
@@ -349,8 +360,10 @@ export function createBpmFilter(tracksContainerId, opts = {}) {
       el.querySelectorAll('.bpm-preset').forEach(b => {
         if (b.id === 'bpmPlayFiltered' || b.id === 'bpmPlayRamp') return;
         b.classList.remove('active');
+        b.setAttribute('aria-pressed', 'false');
       });
       btn.classList.add('active');
+      btn.setAttribute('aria-pressed', 'true');
       const min = parseInt(btn.dataset.min), max = parseInt(btn.dataset.max);
       el.querySelector('#bpmMin').value = min > 0 ? min : '';
       el.querySelector('#bpmMax').value = max < 999 ? max : '';
@@ -362,11 +375,12 @@ export function createBpmFilter(tracksContainerId, opts = {}) {
     el.querySelectorAll('.bpm-preset').forEach(b => {
       if (b.id === 'bpmPlayFiltered' || b.id === 'bpmPlayRamp') return;
       b.classList.remove('active');
+      b.setAttribute('aria-pressed', 'false');
     });
     apply(parseInt(el.querySelector('#bpmMin').value) || 0,
           parseInt(el.querySelector('#bpmMax').value) || 999);
     // Both ends cleared: that is "All" again.
-    if (!_filterActive()) el.querySelector('.bpm-preset').classList.add('active');
+    if (!_filterActive()) { const a = el.querySelector('.bpm-preset'); a.classList.add('active'); a.setAttribute('aria-pressed', 'true'); }
   };
   el.querySelector('#bpmMin').addEventListener('input', onRange);
   el.querySelector('#bpmMax').addEventListener('input', onRange);

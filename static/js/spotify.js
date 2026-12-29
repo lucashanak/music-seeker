@@ -54,23 +54,33 @@ function loadSpTab(tab) {
         renderSpGrid('podcasts', data.shows, grid);
       }
     } catch (e) {
-      _spUnavailable(tab, grid);
+      _spUnavailable(tab, grid, e);
     }
   })();
 }
 
 // Any failure here ends the same way for the user: the account cannot be read now. A
 // playlist can still come in by its link, which does not use the Spotify API.
-function _spUnavailable(tab, grid) {
+// A revoked connection (409 from the server) is not a passing outage: "Try again"
+// would fail every time, so it points to Settings instead.
+function _spUnavailable(tab, grid, err) {
+  const revoked = !!(err && err.status === 409);
   grid.innerHTML = `<div class="empty-state">
-    <p>Spotify is not available right now. You can still import a playlist by its link.</p>
+    <p>${revoked
+      ? 'Your Spotify connection was revoked. Reconnect Spotify in Settings, or import a playlist by its link.'
+      : 'Spotify is not available right now. You can still import a playlist by its link.'}</p>
     <div class="empty-state-actions">
       <button type="button" class="btn-check-new" data-act="import">Import playlist</button>
-      <button type="button" class="btn-check-new" data-act="retry">Try again</button>
+      ${revoked
+        ? '<button type="button" class="btn-check-new" data-act="settings">Open Settings</button>'
+        : '<button type="button" class="btn-check-new" data-act="retry">Try again</button>'}
     </div>
   </div>`;
   grid.querySelector('[data-act="import"]').addEventListener('click', () => import('./playlistimport.js').then(m => m.openImportModal()));
-  grid.querySelector('[data-act="retry"]').addEventListener('click', () => loadSpTab(tab));
+  const retry = grid.querySelector('[data-act="retry"]');
+  if (retry) retry.addEventListener('click', () => loadSpTab(tab));
+  const settings = grid.querySelector('[data-act="settings"]');
+  if (settings) settings.addEventListener('click', () => switchPage('settings'));
 }
 
 function renderSpGrid(tab, items, grid) {

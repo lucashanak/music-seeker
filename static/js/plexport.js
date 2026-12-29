@@ -14,6 +14,7 @@ import { playlistAsText, playlistAsCsv, exportFileName, exportStats } from './pl
 const BTN = 'padding:13px 12px;border-radius:10px;cursor:pointer;font-size:13px;font-weight:600;';
 const PRIMARY = BTN + 'border:none;background:var(--accent);color:#000;';
 const SECONDARY = BTN + 'border:1px solid var(--border);background:none;color:var(--text);';
+const HINT = 'font-weight:400;opacity:.8;';
 
 function _download(text, fileName) {
   const blob = new Blob([text], { type: 'text/csv;charset=utf-8' });
@@ -81,17 +82,19 @@ export function showPlaylistExport(name, tracks) {
     <div style="font-size:15px;font-weight:600;">Share “${esc(name)}”</div>
     <div style="font-size:13px;color:var(--text-muted);line-height:1.5;">
       For someone on Spotify (or another service): send them the file or the track list.
-      Spotify cannot import it by itself — on <b>tunemymusic.com</b> they choose
-      <i>Upload file</i> or <i>Free text</i> as the source and Spotify as the destination,
-      and the playlist appears in their account. Free up to 500 tracks.
+      Spotify cannot import it by itself — on
+      <a class="plexport-tmm" href="https://www.tunemymusic.com/" target="_blank" rel="noopener noreferrer" style="color:var(--accent);font-weight:600;">tunemymusic.com</a>
+      they choose <i>Upload file</i> (for the file) or <i>Free text</i> (for the copied list)
+      as the source and Spotify as the destination, and the playlist appears in their
+      account. Free up to 500 tracks.
     </div>
     <div class="plexport-stats" style="font-size:12px;color:var(--text-dim);">
       ${stats.total} track${stats.total === 1 ? '' : 's'}${stats.isrc ? ` · ${stats.isrc} with an ISRC code, which helps find the exact recording` : ''}
     </div>
     <div style="display:flex;flex-direction:column;gap:8px;">
-      ${canDownload ? `<button type="button" class="plexport-csv" style="${PRIMARY}">Download file (CSV)</button>` : ''}
-      ${canShare ? `<button type="button" class="plexport-share" style="${canDownload ? SECONDARY : PRIMARY}">Share…</button>` : ''}
-      <button type="button" class="plexport-copy" style="${SECONDARY}">Copy track list</button>
+      ${canDownload ? `<button type="button" class="plexport-csv" style="${PRIMARY}">Download file (CSV)<span style="${HINT}"> — for Upload file</span></button>` : ''}
+      ${canShare ? `<button type="button" class="plexport-share" style="${canDownload ? SECONDARY : PRIMARY}">Share…<span style="${HINT}"> — the file, for Upload file</span></button>` : ''}
+      <button type="button" class="plexport-copy" style="${SECONDARY}">Copy track list<span style="${HINT}"> — paste into Free text</span></button>
     </div>
     <textarea class="plexport-text" readonly style="display:none;width:100%;height:30vh;background:var(--bg-elevated);color:var(--text);border:1px solid var(--border);border-radius:10px;padding:8px;font:12px/1.4 monospace;"></textarea>
     <button type="button" class="plexport-close" style="${BTN}border:none;background:none;color:var(--text-muted);font-weight:400;">Close</button>`;

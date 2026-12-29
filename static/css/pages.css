@@ -50,6 +50,10 @@
 }
 .sp-tab:hover { background: var(--bg-card); color: var(--text); }
 .sp-tab.active { background: var(--accent); color: #000; }
+/* Library tabs wider than the screen (libtabs.js): a fade on the side with more tabs. */
+#libraryTabs.fade-right { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent); }
+#libraryTabs.fade-left { -webkit-mask-image: linear-gradient(to right, transparent, #000 48px); mask-image: linear-gradient(to right, transparent, #000 48px); }
+#libraryTabs.fade-left.fade-right { -webkit-mask-image: linear-gradient(to right, transparent, #000 48px, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(to right, transparent, #000 48px, #000 calc(100% - 48px), transparent); }
 
 /* Muted one-line subtitle under a page/sub-view heading. */
 .page-subtitle {
@@ -520,7 +524,12 @@ a.mix-src:hover { color: var(--accent); border-color: var(--accent); }
 /* ── Library → Manager (static/js/plmanager.js) ── */
 .plm-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
 .plm-sub { margin: 4px 0 0; }
-.plm-mode { display: flex; gap: 6px; }
+.plm-mode { display: flex; gap: 6px; align-items: center; }
+/* What Move / Copy decide, on every width above a phone (the phone line says it there). */
+.plm-mode-label { font-size: 12px; color: var(--text-muted); margin-right: 2px; }
+@media (hover: none) and (min-width: 641px) {
+  #pagePlManager .plm-mode .mix-chip { min-height: 40px; padding: 6px 16px; }
+}
 .plm-hint-phone { display: none; margin: 0; font-size: 13px; color: var(--text-muted); }
 .plm-panes { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .plm-pane {
@@ -541,6 +550,7 @@ a.mix-src:hover { color: var(--accent); border-color: var(--accent); }
   background: none; color: var(--text-muted); font-size: 16px; cursor: pointer;
 }
 .plm-export:hover { color: var(--text); background: var(--bg-elevated); }
+.plm-export[aria-disabled="true"] { opacity: .4; cursor: default; }
 .plm-pane-tools { display: flex; align-items: center; gap: 8px; padding: 0 10px 8px; }
 .plm-filter {
   flex: 1; min-width: 0; padding: 7px 10px; border: 1px solid var(--border); border-radius: var(--radius-xs);
@@ -603,6 +613,7 @@ body.plm-drag-active, body.plm-drag-active * { cursor: grabbing !important; }
   /* The tab already says Manager; its line says what Move / Copy are about instead. */
   .plm-head .page-title, .plm-sub { display: none; }
   .plm-hint-phone { display: block; }
+  .plm-mode-label { display: none; }
   .plm-pane-head { padding: 8px 8px 6px; }
   .plm-pane-tools { padding: 0 8px 6px; }
   .plm-select { padding: 7px 8px; }

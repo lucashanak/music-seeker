@@ -16,7 +16,7 @@ import { store } from './store.js';
 import { $, esc, escAttr, showToast, keyActivate, showInputModal, showConfirmModal, formatDuration } from './utils.js';
 import { apiJson } from './api.js';
 import { showContextMenu } from './contextmenu.js';
-import { dropIndex } from './plmdrop.js';
+import { dropIndex, undoPlan } from './plmdrop.js';
 import { hydrateBpmByName, bpmBadgeFor, energyBadgeFor } from './bpm.js';
 
 const PANES_KEY = 'ms_plm_panes';
@@ -65,7 +65,8 @@ function _build() {
         <p class="page-subtitle plm-sub">Drag a track by &#x2630; to reorder it, or into the other playlist. Click a track to play.</p>
         <p class="plm-hint-phone">Drag &#x2630; to the other list:</p>
       </div>
-      <div class="plm-mode" role="group" aria-label="Dropping into the other playlist">
+      <div class="plm-mode" role="group" aria-labelledby="plmModeLabel">
+        <span class="plm-mode-label" id="plmModeLabel">Dropping into the other list:</span>
         <button type="button" class="mix-chip" data-plm-mode="move">Move</button>
         <button type="button" class="mix-chip" data-plm-mode="copy">Copy</button>
       </div>
@@ -249,6 +250,13 @@ function _renderPane(i) {
   const count = pane.querySelector('.plm-count');
   const id = _panes[i].id;
   pane.classList.toggle('plm-empty-pane', !id);
+  // ↗ has nothing to share in an empty (or not yet loaded) pane: say so before a tap.
+  const exp = pane.querySelector('.plm-export');
+  const shareable = !!(id && Array.isArray(_tracks.get(id)) && _tracks.get(id).length);
+  if (exp) {
+    exp.setAttribute('aria-disabled', String(!shareable));
+    exp.title = shareable ? 'Share for Spotify…' : 'Nothing to share yet';
+  }
   if (!id) {
     list.innerHTML = '<div class="plm-note">Choose a playlist above.</div>';
     count.textContent = '';
@@ -497,7 +505,7 @@ function _markLibraryStale() {
 // For the same playlist, `toIdx` is the place in the list WITHOUT the row.
 // `songId` is the song the user grabbed: the list may have been redrawn since
 // (a write's answer, a reload), and an index alone would then name another row.
-function _transfer(fromId, fromIdx, songId, toId, toIdx, mode) {
+function _transfer(fromId, fromIdx, songId, toId, toIdx, mode, undoable = true) {
   const src = _tracks.get(fromId);
   if (!src || !songId) return;
   if (!src[fromIdx] || src[fromIdx].id !== songId) {
@@ -557,12 +565,18 @@ function _transfer(fromId, fromIdx, songId, toId, toIdx, mode) {
       }
       _markLibraryStale();
       const toName = _plName(toId);
+      // Between two playlists every write says what it did and can be undone — a
+      // Move takes the track out of its playlist, and a drop is easy to misplace.
+      const undo = (!same && undoable) ? _undoFor(fromId, fromIdx, t.id, toId, toIdx, mode, r) : null;
+      const act = undo ? { actionLabel: 'Undo', duration: 6000, onAction: undo } : undefined;
       if (r.status === 'already') {
-        showToast(mode === 'move' && r.removed ? `Already in ${toName} — removed from ${_plName(fromId)}` : `Already in ${toName}`);
+        showToast(mode === 'move' && r.removed ? `Already in ${toName} — removed from ${_plName(fromId)}` : `Already in ${toName}`, false, act);
       } else if (!same && mode === 'move' && !r.removed) {
-        showToast(`Copied to ${toName}, but it could not be removed from ${_plName(fromId)}`, true);
+        showToast(`Copied to ${toName}, but it could not be removed from ${_plName(fromId)}`, true, act);
       } else if (!r.placed) {
-        showToast(`Added to the end of ${toName}`);
+        showToast(`Added to the end of ${toName}`, false, act);
+      } else if (!same) {
+        showToast(mode === 'move' ? `Moved to ${toName}` : `Copied to ${toName}`, false, act);
       }
     } catch (e) {
       showToast(_writeError(e), true);
@@ -572,6 +586,15 @@ function _transfer(fromId, fromIdx, songId, toId, toIdx, mode) {
   });
 }
 
+// The reverse of a transfer between two playlists, through the same (index, song id)
+// endpoints — never by name (plmdrop.undoPlan). Null when there is nothing to undo.
+function _undoFor(fromId, fromIdx, songId, toId, toIdx, mode, r) {
+  const p = undoPlan(r, songId, toIdx, mode);
+  if (!p) return null;
+  if (p.kind === 'remove') return () => _removeRow(toId, p.at, songId);
+  return () => _transfer(toId, p.at, songId, fromId, fromIdx, p.kind, false);
+}
+
 async function _remove(id, idx, songId) {
   const t = (_tracks.get(id) || [])[idx];
   if (!t || t.id !== songId) return;
@@ -579,6 +602,10 @@ async function _remove(id, idx, songId) {
     `"${t.artist ? t.artist + ' - ' : ''}${t.name || ''}" stays in your library.`,
     { okLabel: 'Remove', danger: false });
   if (!ok) return;
+  return _removeRow(id, idx, songId);
+}
+
+function _removeRow(id, idx, songId) {
   // The index may have moved while the dialog was open (a queued write landed).
   const now = _tracks.get(id) || [];
   const at = now[idx] && now[idx].id === songId ? idx : now.findIndex(x => x.id === songId);
