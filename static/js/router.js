@@ -1,7 +1,8 @@
 // router.js — Page switching, searchFor, historyBack, popstate handler
 
 import { store } from './store.js';
-import { $, $$, ownPopstate } from './utils.js';
+import { $, $$, ownPopstate, showToast } from './utils.js';
+import { routeHash, parseRoute, pageTitle, isNativeShell, startRoute } from './route.js';
 import { closeModal, closePanel, openPanel } from './downloads.js';
 import { closeFullPlayer } from './fullplayer.js';
 import { closeQueuePanel, closeFpQueuePanel } from './queue.js';
@@ -64,18 +65,20 @@ export function switchPage(page, fromPopstate) {
       // does nothing — i.e. one swallowed Back.
       history.replaceState({ page }, '');
       if (pageLoaders[page]) pageLoaders[page]();
+      syncRoute();
     }
     return;
   }
-  if (!fromPopstate) history.pushState({ page }, '');
-  // Update desktop nav
-  $$('.nav-btn[data-page]').forEach(b => b.classList.remove('active'));
-  const deskBtn = $(`.nav-btn[data-page="${page}"]`);
-  if (deskBtn) deskBtn.classList.add('active');
-  // Update mobile nav
-  $$('.bnav-btn[data-page]').forEach(b => b.classList.remove('active'));
-  const mobBtn = $(`.bnav-btn[data-page="${page}"]`);
-  if (mobBtn) mobBtn.classList.add('active');
+  // The entry carries the page in its URL (SHELL-2); the Library sub-tab is added by
+  // syncRoute() below once the loader has picked it.
+  if (!fromPopstate) { _userMoved = true; history.pushState({ page }, '', routeHash(page)); }
+  // Update desktop + mobile nav. aria-current says which one is on (SHELL-13): the
+  // colour of .active was the only sign of it.
+  $$('.nav-btn[data-page], .bnav-btn[data-page]').forEach(b => {
+    const on = b.dataset.page === page;
+    b.classList.toggle('active', on);
+    if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  });
   store.currentPage = page;
   $('#pageSearch').style.display = page === 'search' ? '' : 'none';
   $('#pageDiscover').style.display = page === 'discover' ? '' : 'none';
@@ -101,6 +104,68 @@ export function switchPage(page, fromPopstate) {
   if (!fromPopstate) window.scrollTo(0, 0);
   // Call registered page loaders
   if (pageLoaders[page]) pageLoaders[page]();
+  syncRoute();
+}
+
+// ── The page in the address bar (SHELL-2) ──
+const ROUTE_KEY = 'ms_route';
+
+// The Library sub-tab on screen, read from the tab buttons library.js marks — the one
+// record of it this module can read without reaching into library.js.
+function activeLibTab() {
+  const t = $('#libraryTabs .sp-tab[aria-current="page"]');
+  return t ? t.dataset.libTab : null;
+}
+
+// Make the current entry's URL and the tab title name the page on screen. Replaces, never
+// pushes: Back keeps stepping through exactly the entries it did before.
+function syncRoute() {
+  const page = store.currentPage || 'search';
+  // A detail borrows a Library sub-view to render into (showLibrarySubView): while one is
+  // up the active tab is the borrowed one, not the user's — leave the URL as it was.
+  const borrowed = LAYER_IDS.some(id => onScreen(id));
+  const hash = page === 'library'
+    ? (borrowed ? null : routeHash(page, activeLibTab()))
+    : routeHash(page);
+  if (hash && location.hash !== hash) {
+    try { history.replaceState(history.state, '', hash); } catch {}
+  }
+  if (hash) { try { localStorage.setItem(ROUTE_KEY, hash); } catch {} }
+  syncTitle();
+}
+
+// The browser tab says what plays, else which page is open (SHELL-13). The mini bar's
+// title is what both engines, a cast and remote control all write.
+function syncTitle() {
+  const name = store.playerPlaying ? $('#playerTitle').textContent.trim() : '';
+  const t = pageTitle(store.currentPage || 'search', name && { name, artist: $('#playerArtist').textContent.trim() });
+  if (document.title !== t) document.title = t;
+}
+
+// Open a route (start-up, a hash typed into the address bar). The sub-tab first, so the
+// page loader finds it chosen and does not load Downloaded on the way.
+function openRoute(r, fromPopstate) {
+  if (!r) return;
+  if (r.page === 'library' && r.sub) {
+    import('./library.js').then(m => {
+      if (m.switchLibraryTab) m.switchLibraryTab(r.sub);
+      if (store.currentPage === 'library') syncRoute();
+      else switchPage('library', fromPopstate);
+    });
+    return;
+  }
+  if (r.page === store.currentPage) { syncRoute(); return; }
+  switchPage(r.page, fromPopstate);
+}
+
+// The route the page was opened with; applied once, when the app is shown (auth.js
+// initApp). A user who has already gone somewhere is not pulled back.
+let _startRoute = null;
+let _userMoved = false;
+export function applyStartRoute() {
+  const r = _startRoute;
+  _startRoute = null;
+  if (r && !_userMoved) openRoute(r, true);
 }
 
 // ── Search For (used by clickable elements) ──
@@ -226,9 +291,25 @@ function handlePopstate(e) {
   // element of its own, so there is nothing to measure — its own flag is the
   // only record that it is up.
   if (store.genreOpen) { import('./search.js').then(m => m.closeGenre && m.closeGenre(true)); return; }
-  // Guard: prevent exiting the app
+  // An entry with no state of ours is a hash typed into the address bar (SHELL-2): open
+  // what it names.
+  if (!state) {
+    const r = parseRoute(location.hash);
+    if (r) { history.replaceState({ page: r.page }, ''); openRoute(r, true); return; }
+  }
+  // Guard: in the Android/Tauri shells Back never leaves the app. In a browser tab the
+  // entry below the guard is the site the user came from: stay on the guard this once and
+  // say so, and the next Back leaves like any site (SHELL-18). The user may walk on from
+  // the guard (a nav click), so it remembers which page it stands for.
+  if (state && state.guard && !isNativeShell(window, location.search)) {
+    if (state.page && state.page !== store.currentPage) switchPage(state.page, true);
+    else { history.replaceState({ guard: true, page: store.currentPage }, ''); syncRoute(); }
+    showToast('Press Back again to leave MusicSeeker');
+    return;
+  }
   if (!state || state.guard) {
     history.pushState({ page: store.currentPage }, '');
+    syncRoute();
     return;
   }
   // A layer's own entry that nothing above claimed: the layer is already closed,
@@ -285,18 +366,37 @@ function handleKeydown(e) {
 
 // ── Init ──
 export function init() {
-  // Push a guard entry so back button never exits the app
-  history.replaceState({ guard: true }, '');
-  history.pushState({ page: 'search' }, '');
+  // The page to open: the URL's (a reload, a bookmark), else where a native shell was.
+  let saved = null;
+  try { saved = localStorage.getItem(ROUTE_KEY); } catch {}
+  _startRoute = startRoute(location.hash, saved, isNativeShell(window, location.search));
+  // Push a guard entry under the first page (see the popstate guard for what it does).
+  // A reload keeps its entry's state, and the guard is already below it: another one per
+  // reload would take one more Back each to get out of the tab.
+  const first = [{ page: _startRoute.page }, '', routeHash(_startRoute.page, _startRoute.sub)];
+  if (history.state && !history.state.guard && (history.state.page || history.state.layer)) history.replaceState(...first);
+  else { history.replaceState({ guard: true }, ''); history.pushState(...first); }
 
   document.addEventListener('click', handleClickableSearch);
 
-  $$('.nav-btn[data-page]').forEach(btn => {
+  $$('.nav-btn[data-page], .bnav-btn[data-page]').forEach(btn => {
     btn.addEventListener('click', () => switchPage(btn.dataset.page));
   });
-  $$('.bnav-btn[data-page]').forEach(btn => {
-    btn.addEventListener('click', () => switchPage(btn.dataset.page));
-  });
+  // A Library sub-tab chosen from anywhere (its buttons, a cross-module jump) ends in
+  // library.js marking the button: follow that into the URL.
+  const tabs = $('#libraryTabs');
+  if (tabs && typeof MutationObserver !== 'undefined') {
+    let queued = false;
+    new MutationObserver(() => {
+      if (queued) return;
+      queued = true;
+      queueMicrotask(() => { queued = false; if (store.currentPage === 'library') syncRoute(); });
+    }).observe(tabs, { subtree: true, attributes: true, attributeFilter: ['aria-current'] });
+  }
+  if (typeof MutationObserver !== 'undefined') {
+    const mo = new MutationObserver(syncTitle);
+    ['#playerTitle', '#playerArtist', '#playPauseIcon'].forEach(q => { if ($(q)) mo.observe($(q), { childList: true, characterData: true, subtree: true }); });
+  }
 
   window.addEventListener('popstate', handlePopstate);
   document.addEventListener('keydown', handleKeydown);

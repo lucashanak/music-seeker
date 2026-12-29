@@ -231,6 +231,9 @@ export async function initApp() {
     $('#downloadSourcesSection').style.display = me.is_admin ? '' : 'none';
     $$('#downloadsSection .setting-input, #downloadsSection .setting-select, #settingRecommendation, #settingDlnaDevice, #settingDlnaUrl, #dlnaScanBtn')
       .forEach(el => { el.disabled = !me.is_admin; });
+    // Downloads is one sentence for them instead of a page of greyed fields (SHELL-16);
+    // loadSettings writes it into the section's note.
+    $('#downloadsSection').classList.toggle('read-only', !me.is_admin);
     $$('.setting-admin-note').forEach(el => { el.style.display = me.is_admin ? 'none' : ''; });
 
     // Load defaults
@@ -238,6 +241,10 @@ export async function initApp() {
       const s = await apiJson('/api/settings');
       store.appSettings = s;
     } catch {}
+
+    // Open the page the URL names (a reload, a bookmark) — SHELL-2. Here, not after the
+    // queue restore below: that takes seconds, all of them on the wrong page.
+    import('./router.js').then(r => r.applyStartRoute()).catch(() => {});
 
     // Load per-device settings (output mode, device name)
     try {

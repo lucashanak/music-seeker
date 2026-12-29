@@ -461,7 +461,7 @@ async def _run_ytdlp(job: Job):
     if failed:
         job.progress_text = f"Done with {len(failed)} failures: {', '.join(failed[:3])}"
     else:
-        job.progress_text = f"Downloaded {total} {label}"
+        job.progress_text = f"Downloaded {total} {label if total != 1 else label[:-1]}"
 
     return len(failed) < total
 
@@ -693,7 +693,7 @@ async def _run_slskd(job: Job):
     if failed:
         job.progress_text = f"Done with {len(failed)} not found: {', '.join(failed[:3])}"
     else:
-        job.progress_text = f"Downloaded {total} tracks from Soulseek"
+        job.progress_text = f"Downloaded {total} track{'' if total == 1 else 's'} from Soulseek"
 
     return True
 

@@ -2,11 +2,12 @@
 
 import { downloadFields } from './mixstream.js';
 import { store } from './store.js';
-import { $, $$, esc, showToast, historyBack, setArt, showConfirmModal, rememberFocus, returnFocus, trapFocus } from './utils.js';
+import { $, $$, esc, showToast, historyBack, historySettled, setArt, showConfirmModal, rememberFocus, returnFocus, trapFocus } from './utils.js';
 import { apiJson } from './api.js';
 import { getPlayerModule } from './player_active.js';
 import { forgetBpmUnavailable } from './bpm.js';
 import { errorSentence } from './errorstate.js';
+import { jobMeta, jobOpenTarget, jobOpenLabel } from './jobfmt.js';
 
 // ── Download Modal ──
 // Shown when the item has no artwork (or it fails to load): an <img> without src is drawn
@@ -265,14 +266,18 @@ function _jobCard(j) {
   // No percentage exists for a single-track download, so show that it is moving
   // rather than a bar frozen at zero.
   const unknownProgress = j.status === 'running' && !(j.progress > 0);
+  // SHELL-10: a time tells repeated rows apart, title= shows the cut-off end, and a
+  // finished row leads to what it downloaded.
+  const target = jobOpenTarget(j);
   return `
       <div class="job-item">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
-          <div class="job-title" style="flex:1; min-width:0;">${esc(j.title)}</div>
+          <div class="job-title" style="flex:1; min-width:0;" title="${esc(j.title)}">${esc(j.title)}</div>
           <span class="job-status ${j.status}${handed ? ' handed-off' : ''}">${handed ? 'Sent to Lidarr' : esc(j.status)}</span>
         </div>
         <div class="job-meta">
-          <span>${esc(j.method || '')} / ${esc(j.format || '')}</span>
+          <span class="job-when">${esc(jobMeta(j))}</span>
+          ${target ? `<button class="job-open" data-job-id="${esc(j.id)}">${esc(jobOpenLabel(target))}</button>` : ''}
           ${active ? `<button class="job-cancel" data-job-id="${esc(j.id)}">Cancel</button>` : ''}
           ${(j.status === 'failed' || j.status === 'cancelled') ? `<button class="job-retry" data-job-id="${esc(j.id)}">Retry</button>` : ''}
         </div>
@@ -359,6 +364,7 @@ export async function refreshJobs() {
   const mobileBadge = $('#jobsBadgeMobile');
   if (mobileBadge) mobileBadge.textContent = active.length || '';
   const finished = jobs.filter(j => !_ACTIVE.has(j.status));
+  _jobsById = new Map(jobs.map(j => [j.id, j]));
   _showClearHistory(finished);
   if (!jobs.length) { _renderJobsEmpty(); return; }
   const html = _jobsGroup('In progress', active) + _jobsGroup('Finished', finished);
@@ -378,6 +384,33 @@ export async function refreshJobs() {
   $$('.job-retry', $('#jobsList')).forEach(btn => {
     btn.addEventListener('click', () => retryJob(btn.dataset.jobId));
   });
+  $$('.job-open', $('#jobsList')).forEach(btn => {
+    btn.addEventListener('click', () => _openJob(_jobsById.get(btn.dataset.jobId)));
+  });
+}
+
+// The jobs of the last poll, for the rows' Find / Show in Library buttons.
+let _jobsById = new Map();
+
+// Close the panel, wait for its Back to land, then go where the job leads (SHELL-10).
+async function _openJob(job) {
+  const target = jobOpenTarget(job);
+  if (!target) return;
+  closePanel();
+  await historySettled();
+  if (target.kind === 'library') {
+    const [{ switchPage }, lib] = await Promise.all([import('./router.js'), import('./library.js')]);
+    const open = $('#libraryDetail');
+    if (target.tab === 'downloaded' && open && open.offsetParent !== null) {   // a playlist covers the list
+      lib.closeLibraryDetail();
+      await historySettled();
+    }
+    switchPage('library');
+    lib.switchLibraryTab(target.tab);
+  } else {
+    const m = await import('./contextmenu.js');
+    m.searchForType(target.type, target.q);
+  }
 }
 
 // Clear History removes only the caller's own finished jobs (the server scopes it,
@@ -508,6 +541,31 @@ export function init() {
 
   $('#downloadsToggle').addEventListener('click', () => store.panelOpen ? closePanel() : openPanel());
   $('#panelClose').addEventListener('click', () => closePanel());
+  // SHELL-11: beside the page (wider than a phone) a press outside the panel closes it,
+  // as it does for every other side panel. Only while the panel is the top layer — its
+  // Back would otherwise close whatever was opened over it — and never for a press on its
+  // own toggles (they toggle) or inside a dialog it opened (Clear History asks first).
+  let pressClosed = false;
+  document.addEventListener('pointerdown', (e) => {
+    pressClosed = false;
+    if (!store.panelOpen || !window.matchMedia('(min-width: 641px)').matches) return;
+    if (!history.state || history.state.layer !== 'panel') return;
+    if (store.dialogStack && store.dialogStack.length) return;
+    const t = e.target;
+    if (!(t instanceof Element) || t.closest('#downloadsPanel, #downloadsToggle, #bnavDownloads, .modal-overlay, .ctx-menu, #toastMsg')) return;
+    closePanel();
+    pressClosed = true;
+  }, true);
+  // …and the click of that one press waits for the panel's Back to land: a layer or page
+  // it opened would push its entry under a Back still on its way. Never longer than 500 ms.
+  document.addEventListener('click', (e) => {
+    if (!pressClosed || !e.isTrusted) return;
+    pressClosed = false;
+    if (!store._ignorePopstate || !(e.target instanceof Element)) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    const t = e.target;
+    Promise.race([historySettled(), new Promise(done => setTimeout(done, 500))]).then(() => t.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: e.clientX, clientY: e.clientY, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey })));
+  }, true);
 
   $('#clearHistory').addEventListener('click', _clearHistory);
 
