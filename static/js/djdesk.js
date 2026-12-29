@@ -1210,9 +1210,21 @@ function _bindLoaded(deck) {
   let fresh;
   try { fresh = _eng.deskInfo(); } catch { return false; }
   _info = fresh;
-  const idx = _indexOf(deck);
+  // Under shuffle a bind moves the saved permutation, which giving the deck back cannot
+  // undo: Load leaves the next alone there (the mixer says what Auto plays next).
+  if (store.shuffleEnabled) return false;
+  let idx = _indexOf(deck);
   if (idx < 0 || idx === fresh.index) return false;
   const q = store.playerQueue;
+  if (idx < fresh.index) {
+    // An already-played row (History tab, or the same song earlier in the queue): binding
+    // it would send the player back and replay everything after it. Only a later copy of
+    // the same song may be bound.
+    const held = (fresh.items && fresh.items[deck]) || q[idx];
+    const k = held ? browserKey(held) : null;
+    idx = k ? q.findIndex((t, i) => i > fresh.index && t && browserKey(t) === k) : -1;
+    if (idx < 0) return false;
+  }
   // A second Load keeps the next the FIRST one replaced.
   const prev = _loadBind ? _loadBind.prev : (fresh.deskNext != null ? q[fresh.deskNext] || null : null);
   let ok = false;
@@ -1221,11 +1233,13 @@ function _bindLoaded(deck) {
   return ok;
 }
 
-/** The loaded deck went back unused: the next Load chose is undone, if it still stands. */
-function _unbindLoaded() {
+/** The loaded deck went back unused: the next Load chose is undone, if it still stands.
+ *  Not for a device that turns into a silent remote or a cast sender: restoring the next
+ *  would warm (prefetch) a track this device is not going to play. */
+function _unbindLoaded(reason) {
   const b = _loadBind;
   _loadBind = null;
-  if (!b || !_eng) return;
+  if (!b || !_eng || reason === 'remote' || reason === 'cast') return;
   let fresh;
   try { fresh = _eng.deskInfo(); } catch { return; }
   const q = store.playerQueue;
@@ -2076,7 +2090,7 @@ export function init() {
     const d = (e && e.detail) || {};
     // The deck is mixed in (or the player takes it): what Load bound is being served. Given
     // back unused (closed desk, cast, …): the next it replaced comes back.
-    if (d.type === 'revoked') { if (['mixnow', 'advance'].includes(d.reason)) _loadBind = null; else _unbindLoaded(); }
+    if (d.type === 'revoked') { if (['mixnow', 'advance'].includes(d.reason)) _loadBind = null; else _unbindLoaded(d.reason); }
     if (d.type === 'mixend' && d.commit) _loadBind = null;
     if (!store.deskOpen || _rc) return;
     if (d.type === 'revoked' && d.reason && !['release', 'mixnow', 'advance'].includes(d.reason)) {
