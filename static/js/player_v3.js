@@ -5,7 +5,7 @@ import { store, remoteTrack, playsElsewhere } from './store.js';
 import { $, $$, fmtTime, showToast, setArt} from './utils.js';
 import { apiJson, refreshStreamToken, streamToken, freshStreamToken, mixPlayUrl, MIX_TOKEN_MAX_AGE_MS, freshStreamTokenWithin } from './api.js';
 import { mixLog, watchMixSrc, watchMixEvents } from './mixlog.js';
-import { isMixStreamSrc, isPrematureMixEnd, mixKnownDuration, mixStatus, awaitFinished, keepMixAlive, planMixSeek, toastSeekBeyondBuilt, explainMixFailure, resumeWhenBuilt, streamTokenExpired, streamTokenExp, tokenExpired, withStreamToken, finishedMixSrc, isHlsSrc, downloadFields } from './mixstream.js';
+import { isMixStreamSrc, isPrematureMixEnd, mixKnownDuration, mixStatus, awaitFinished, keepMixAlive, planMixSeek, toastSeekBeyondBuilt, explainMixFailure, resumeWhenBuilt, streamTokenExpired, streamTokenExp, tokenExpired, withStreamToken, finishedMixSrc, isHlsSrc, downloadFields, mixSourceLabel } from './mixstream.js';
 import { openModal } from './downloads.js';
 import { renderQueue, shuffleNext, shufflePrev, peekShuffleNext, playOrder, resetShuffleOrder, serializeShuffleOrder, restoreShuffleOrder, autoplayStart, markAutoplayStart, appendAutoplayRows, capAutoplayTail, adoptShuffleIndex, moveInPlayOrder, noteShuffleJump, undoShuffleJump, snapshotPlayingPlaylist, mirrorQueueToTemp, tempMirrorBusy } from './queue.js';
 import { syncFullPlayer, syncSourceLabel } from './fullplayer.js';
@@ -2336,6 +2336,12 @@ function resolveSource(item) {
   const fpBadge = $('#fpSourceBadge');
   if (badge) { badge.textContent = ''; badge.className = 'source-badge'; }
   if (fpBadge) { fpBadge.textContent = ''; fpBadge.className = 'source-badge'; }
+  // A streamed mix plays its own URL: no title lookup (it would spend a YouTube search).
+  if (item && item.mix_url) {
+    const label = mixSourceLabel(item.mix_url);
+    for (const b of [badge, fpBadge]) if (b) { b.textContent = label; b.className = 'source-badge source-mix source-navidrome'; }
+    return;
+  }
   const params = new URLSearchParams({ name: _decodeEntities(item.name || ''), artist: _decodeEntities(item.artist || '') });
   apiJson(`/api/player/resolve-source?${params}`).then(data => {
     const src = data.source || 'youtube';
