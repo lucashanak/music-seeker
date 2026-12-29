@@ -32,17 +32,28 @@ export async function restoreAt(api, plId, id, at, { append = true } = {}) {
   return 'ok';
 }
 
-/** The row of playlist `plId` that holds song `id`, nearest to `guess`; -1 when the
- *  playlist does not hold it. The queue's idea of the index can be off: a row removed
- *  from the queue only (its ✕) is still in the playlist. */
-export async function findRow(api, plId, id, guess) {
+const _exact = (s) => String(s || '').normalize('NFC').trim().toLowerCase();
+
+/** The row of playlist `plId` that is `item`, nearest to `guess`: { index, id }, or null
+ *  when the playlist does not hold it. The queue's idea of the index can be off: a row
+ *  removed from the queue only (its ✕) is still in the playlist. By song id first; a row
+ *  added from search or recommendations keeps the provider's id in the queue, so then by
+ *  exact name and artist — never loosely: a remix would answer for the original. */
+export async function findRow(api, plId, item, guess) {
   const pl = await api(`/api/library/playlist/${encodeURIComponent(plId)}`);
-  const ids = ((pl && pl.tracks) || []).map((t) => String(t.id));
-  let best = -1;
-  ids.forEach((x, i) => {
-    if (x === id && (best < 0 || Math.abs(i - guess) < Math.abs(best - guess))) best = i;
-  });
-  return best;
+  const rows = (pl && pl.tracks) || [];
+  const nearest = (same) => {
+    let best = -1;
+    rows.forEach((t, i) => {
+      if (same(t) && (best < 0 || Math.abs(i - guess) < Math.abs(best - guess))) best = i;
+    });
+    return best;
+  };
+  const id = item.id != null ? String(item.id) : '';
+  const name = _exact(item.name), artist = _exact(item.artist);
+  let at = id ? nearest((t) => String(t.id) === id) : -1;
+  if (at < 0 && name) at = nearest((t) => _exact(t.name) === name && _exact(t.artist) === artist);
+  return at < 0 ? null : { index: at, id: String(rows[at].id) };
 }
 
 /**
@@ -52,12 +63,13 @@ export async function findRow(api, plId, id, guess) {
  */
 export async function removePlayingFromPlaylist({ api, toast, pl, at, item, cleanName, cleanArtist, onChange }) {
   if (!pl || !item || at == null || at < 0) { toast('Not in this playlist'); return false; }
-  const id = item.id != null && item.id !== '' ? String(item.id) : '';
+  let id = item.id != null && item.id !== '' ? String(item.id) : '';
   if (id) {
-    let found = at;
-    try { found = await findRow(api, pl.id, id, at); } catch { /* unread: the index as given */ }
-    if (found < 0) { toast(`"${_title(item)}" is not in ${pl.name}`, true); return false; }
-    at = found;
+    let found = { index: at, id };
+    try { found = await findRow(api, pl.id, item, at); } catch { /* unread: the row as given */ }
+    if (!found) { toast(`"${_title(item)}" is not in ${pl.name}`, true); return false; }
+    at = found.index;
+    id = found.id;   // the playlist's own id, for the remove and for Undo
   }
   try {
     if (id) {
