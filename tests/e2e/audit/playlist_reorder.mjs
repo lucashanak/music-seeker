@@ -81,6 +81,23 @@ try {
   want = expectMove(b2, 3, 2);
   await drag(3, 2);
   check('the last row can be dragged up', JSON.stringify(await order()) === JSON.stringify(want), (await order()).join(' | '));
+  // Two selected rows that are not neighbours: a drag of one takes both, in their own order.
+  const mark = (i) => page.locator('#libraryTracks .card .lib-bulk-cb').nth(i).evaluate((el) => el.click());
+  const picked = () => page.evaluate(() => [...document.querySelectorAll('#libraryTracks .card')].map((c, i) => (c.dataset.selected ? i : -1)).filter((i) => i >= 0).join());
+  const b3 = await order();
+  await mark(0); await mark(2);
+  await drag(0, 3);
+  want = [b3[1], b3[3], b3[0], b3[2]];
+  check('two selected rows move down together', JSON.stringify(await shown()) === JSON.stringify(want), (await shown()).join(' | '));
+  check('…and the server has them', JSON.stringify(await order()) === JSON.stringify(want), (await order()).join(' | '));
+  check('…and they stay selected', await picked() === '2,3', await picked());
+  await drag(3, 0);
+  want = [b3[0], b3[2], b3[1], b3[3]];
+  check('and up again, held by the last one', JSON.stringify(await order()) === JSON.stringify(want), (await order()).join(' | '));
+  // A row outside the selection still moves alone.
+  await drag(3, 2);
+  want = [b3[0], b3[2], b3[3], b3[1]];
+  check('a row that is not selected moves alone', JSON.stringify(await order()) === JSON.stringify(want), (await order()).join(' | '));
   check('rows are still inside the list wrapper', await page.evaluate(() => [...document.querySelectorAll('#libraryTracks .card')].every(c => c.parentNode !== document.querySelector('#libraryTracks'))));
   check('no page errors', errors.length === 0, errors.join(' | ').slice(0, 200));
 } catch (e) {

@@ -703,38 +703,46 @@ function _wireDragHandle(handle, card, playlistId) {
     const container = $('#libraryTracks');
     if (!container) return;
     const cards0 = () => Array.from(container.querySelectorAll('.card'));
-    const fromIdx = cards0().indexOf(card);
+    const start = cards0();
+    const fromIdx = start.indexOf(card);
     if (fromIdx < 0) return;
-    card.classList.add('lib-dragging');
+    // A handle of a selected row takes the whole selection along, in its own order.
+    const block = _selectSet.has(fromIdx) ? start.filter((c, i) => _selectSet.has(i)) : [card];
+    block.forEach(c => c.classList.add('lib-dragging'));
     let moved = false;
     const onMove = (ev) => {
       const el = document.elementFromPoint(ev.clientX, ev.clientY);
       const overCard = el && el.closest('#libraryTracks .card');
-      if (!overCard || overCard === card) return;
+      if (!overCard || block.includes(overCard)) return;
       const sibs = cards0();
       const overIdx = sibs.indexOf(overCard);
       const curIdx = sibs.indexOf(card);
       if (overIdx < 0 || curIdx < 0) return;
-      // Move the dragged node toward the hovered card (works for list + grid).
+      // Move the dragged rows toward the hovered card (works for list + grid).
       // Into the hovered card's OWN parent: since the playlist became a row list the
       // rows sit in a wrapper inside #libraryTracks, and inserting into the outer
       // container threw NotFoundError ("not a child of this node") on every move —
       // the row never left its place. Only a drop past the last row, where the
       // reference node is null and the call degrades to an append, did anything.
       const parent = overCard.parentNode;
-      if (overIdx < curIdx) parent.insertBefore(card, overCard);
-      else parent.insertBefore(card, overCard.nextSibling);
+      const ref = overIdx < curIdx ? overCard : overCard.nextSibling;
+      // The next row may itself be selected: skip to the first one that stays.
+      let at = ref;
+      while (at && block.includes(at)) at = at.nextSibling;
+      block.forEach(c => parent.insertBefore(c, at));
       moved = true;
     };
     const onUp = () => {
       document.removeEventListener('pointermove', onMove);
       document.removeEventListener('pointerup', onUp);
       document.removeEventListener('pointercancel', onUp);
-      card.classList.remove('lib-dragging');
+      block.forEach(c => c.classList.remove('lib-dragging'));
       if (!moved) return;
-      const toIdx = cards0().indexOf(card);
-      if (toIdx < 0 || toIdx === fromIdx) return;
-      _commitLibReorder(playlistId, fromIdx, toIdx);
+      const order = cards0().map(c => start.indexOf(c));   // new place -> old place
+      // A redraw during the drag left other rows here: nothing of it can be saved.
+      if (order.length !== start.length || order.includes(-1)) return;
+      if (order.every((from, to) => from === to)) return;
+      _commitLibReorder(playlistId, order, block.length > 1 ? block.map(c => start.indexOf(c)) : []);
     };
     document.addEventListener('pointermove', onMove);
     document.addEventListener('pointerup', onUp);
@@ -742,18 +750,22 @@ function _wireDragHandle(handle, card, playlistId) {
   });
 }
 
-async function _commitLibReorder(playlistId, from, to) {
-  // Splice the local model to match the DOM the drag already produced.
-  const [movedTrack] = currentLibPlaylistTracks.splice(from, 1);
-  currentLibPlaylistTracks.splice(to, 0, movedTrack);
+async function _commitLibReorder(playlistId, order, selected = []) {
+  if (order.length !== currentLibPlaylistTracks.length) { loadLibraryDetail(playlistId); return; }
+  const before = currentLibPlaylistTracks.map(t => t.id).filter(Boolean);   // what was drawn before this drag
+  // Bring the local model to the order the drag already produced in the DOM.
+  currentLibPlaylistTracks = order.map(i => currentLibPlaylistTracks[i]);
   // Re-render locally so index-based checkbox/remove handlers resync to new order.
   _renderLibDetailTracks(playlistId);
   const filter = $('#libraryDetail .bpm-filter');   // fresh rows: hide the filtered ones again
   if (filter) filter._refreshCoverage();
   _setLibDetailCount();
+  // The moved rows stay selected, so they can be moved on or acted on.
+  if (selected.length) {
+    selected.forEach(i => _selectSet.add(order.indexOf(i)));
+    _updateSelectUI();
+  }
   const songIds = currentLibPlaylistTracks.map(t => t.id).filter(Boolean);
-  const before = songIds.slice();                       // what was drawn before this drag
-  before.splice(from, 0, ...before.splice(to, 1));
   try {
     await apiJson(`/api/library/playlist/${playlistId}/reorder`, {
       method: 'PUT', body: { song_ids: songIds, read_ids: before },
