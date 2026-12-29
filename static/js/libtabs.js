@@ -30,8 +30,10 @@ export function init() {
   window.addEventListener('resize', sync);
   // The page is display:none until opened; the strip's box appears then.
   if (typeof ResizeObserver === 'function') new ResizeObserver(() => { _revealActive(strip); sync(); }).observe(strip);
-  // The active class moves, and the Spotify tab is shown or hidden (style).
-  new MutationObserver(() => { _revealActive(strip); sync(); })
+  // The active class moves, and the Spotify tab is shown or hidden (style). Reveal only
+  // for a change on a TAB: the strip's own fade classes change on every swipe, and
+  // revealing then pulled the active tab back and locked the strip in place.
+  new MutationObserver((recs) => { if (recs.some((r) => r.target !== strip)) _revealActive(strip); sync(); })
     .observe(strip, { subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
   sync();
 }

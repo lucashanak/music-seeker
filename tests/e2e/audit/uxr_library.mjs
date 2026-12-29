@@ -99,6 +99,13 @@ async function run(vp) {
     const strip = await page.evaluate(() => { const s = document.querySelector('#libraryTabs'); return { cw: s.clientWidth, sw: s.scrollWidth, cls: s.className }; });
     if (strip.sw > strip.cw + 2) {
       check('LIBRARY-1 a strip wider than the screen fades at the edge with more tabs', /fade-right/.test(strip.cls) && !/fade-left/.test(strip.cls), JSON.stringify(strip));
+      // A swipe must stay put: the fade class it adds must not re-reveal the active tab.
+      await page.evaluate(() => { const s = document.querySelector('#libraryTabs'); s.scrollLeft = s.scrollWidth; });
+      await wait(400);
+      const swiped = await page.evaluate(() => { const s = document.querySelector('#libraryTabs'); return { left: s.scrollLeft, max: s.scrollWidth - s.clientWidth, cls: s.className }; });
+      check('LIBRARY-1 the strip can be swiped to its end and stays there', swiped.left >= swiped.max - 2 && /fade-left/.test(swiped.cls) && !/fade-right/.test(swiped.cls), JSON.stringify(swiped));
+      await page.evaluate(() => { document.querySelector('#libraryTabs').scrollLeft = 0; });
+      await wait(300);
       await js('#libraryTabs [data-lib-tab="favorites"]'); await wait(700);
       const after = await page.evaluate(() => { const s = document.querySelector('#libraryTabs'), a = s.querySelector('[data-lib-tab="favorites"]'); const sr = s.getBoundingClientRect(), ar = a.getBoundingClientRect(); return { inside: ar.left >= sr.left - 1 && ar.right <= sr.right + 1, left: s.scrollLeft, cls: s.className, y: Math.round(window.scrollY) }; });
       check('LIBRARY-1 the active tab is scrolled into view, and the faded edge follows', after.inside && after.left > 0 && /fade-left/.test(after.cls), JSON.stringify(after));
