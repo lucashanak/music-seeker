@@ -147,6 +147,7 @@ test('the other device plays a named playlist: Add all is refused', async () => 
 });
 
 test('the other device plays its temp queue: Add all goes there', async () => {
+  await flush(1100);                             // the row's button is locked for a second after the last press
   store.remoteTarget = 'kitchen';
   store.remoteQueue = { queue: [], playlist_mode: { id: 'T', name: '__upnext_x' } };
   addAll('My list').click();
