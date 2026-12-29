@@ -647,7 +647,7 @@ export async function loadUsers() {
     diskData.usage.forEach(d => { diskMap[d.name] = d; });
     $('#usersList').innerHTML = data.users.map(u => {
       const fmts = (u.allowed_formats || ['mp3', 'flac']).map(f => `<span class="user-perm-tag">${esc(f)}</span>`).join('');
-      const methLabels = { 'yt-dlp': 'YouTube', 'slskd': 'Soulseek', 'lidarr': 'Torrent' };
+      const methLabels = { 'yt-dlp': 'YouTube', 'slskd': 'Soulseek', 'lidarr': 'Lidarr' };
       const meths = (u.allowed_methods || ['yt-dlp', 'slskd', 'lidarr']).map(m => `<span class="user-perm-tag">${esc(methLabels[m] || m)}</span>`).join('');
       const disk = diskMap[u.username];
       const usedBytes = disk ? disk.size_bytes : 0;
@@ -700,7 +700,7 @@ export async function editPerms(username) {
       <div class="perm-section-body">
         <label class="perm-check" title="Stahuje audio z YouTube, metadata ze Spotify"><span>YouTube</span> <input type="checkbox" id="ep_ytdlp" ${meths.includes('yt-dlp') ? 'checked' : ''}></label>
         <label class="perm-check" title="P2P stahování přes síť Soulseek, preferuje zvolený formát"><span>Soulseek</span> <input type="checkbox" id="ep_slskd" ${meths.includes('slskd') ? 'checked' : ''}></label>
-        <label class="perm-check" title="Torrent stahování přes Lidarr, monitoruje diskografie"><span>Torrent</span> <input type="checkbox" id="ep_lidarr" ${meths.includes('lidarr') ? 'checked' : ''}></label>
+        <label class="perm-check" title="Lidarr: adds the whole artist, keeps it monitored and downloads every missing album"><span>Lidarr</span> <input type="checkbox" id="ep_lidarr" ${meths.includes('lidarr') ? 'checked' : ''}></label>
       </div>
     </details>
     <details class="perm-section" open>
