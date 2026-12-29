@@ -38,7 +38,7 @@
 //   primeLocal(idx, pos)   after a cast ends: load queue[idx] paused, so Play continues at pos
 
 import { store } from './store.js';
-import { $, fmtTime, showToast } from './utils.js';
+import { $, esc, fmtTime, showToast, pushDialog, popDialog, isTopDialog } from './utils.js';
 import { apiJson } from './api.js';
 import { abPlay, abPause, abProgress } from './androidbridge.js';
 
@@ -885,7 +885,8 @@ export function syncCastButtons(color) {
     if (!btn) return;
     btn.style.color = color;
     // One press on the lit button ends the cast; say so, and where the music is.
-    btn.title = color && store.castDevice ? `Stop casting to ${store.castDevice.name || 'the speaker'}` : 'Cast to speaker';
+    btn.title = color && store.castDevice ? `Stop casting to ${store.castDevice.name || 'the speaker'}`
+      : (_lastSpeaker ? `Cast to ${_lastSpeaker}` : 'Cast to speaker');
     btn.setAttribute?.('aria-label', btn.title);
   });
   _call(_ctx.onCastUi);
@@ -900,6 +901,55 @@ export function syncCastButtons(color) {
   if (localVol) localVol.style.display = isCasting ? 'none' : '';
 }
 
+// The speaker a tap casts to. A saved renderer that resolves: one tap, as before. No
+// preference, or the saved one is missing: a picker — music never starts on whichever
+// renderer answered the scan first. A pick holds for the rest of the page's life.
+let _sessionPick = '';
+let _lastSpeaker = '';
+export function chooseRenderer(devices, saved, sessionPick = '') {
+  const list = devices || [];
+  const want = saved || sessionPick;
+  const hit = want ? _resolveRenderer(list, want) : null;
+  if (hit) return { device: hit };
+  return { pick: list, missing: !!saved };
+}
+
+function _pickSpeaker(devices, missing) {
+  return new Promise((resolve) => {
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay open';
+    overlay.setAttribute('aria-label', 'Cast to speaker');
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:1000;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;backdrop-filter:blur(8px);';
+    const modal = document.createElement('div');
+    modal.style.cssText = 'background:var(--bg-card);border-radius:16px;padding:20px;min-width:280px;max-width:420px;max-height:70vh;display:flex;flex-direction:column;box-shadow:0 16px 48px rgba(0,0,0,.5);';
+    const btn = 'display:block;width:100%;text-align:left;padding:12px;margin-top:6px;border:1px solid var(--border);background:none;color:var(--text);border-radius:10px;cursor:pointer;font-size:14px;min-height:44px;';
+    modal.innerHTML = `
+      <div style="font-size:15px;font-weight:600;margin-bottom:6px;">Cast to which speaker?</div>
+      ${missing ? '<div style="font-size:13px;color:var(--text-muted);line-height:1.5;">The speaker chosen in Settings is not on the network.</div>' : ''}
+      <div class="cast-pick-list" style="overflow-y:auto;flex:1;">${devices.map((d, i) => `<button class="cast-pick" data-i="${i}" style="${btn}">${esc(d.name || 'Speaker')}${d.ip ? ` <span style="color:var(--text-muted);font-size:12px;">${esc(d.ip)}</span>` : ''}</button>`).join('')}</div>
+      <button class="cast-pick-cancel" style="margin-top:12px;padding:10px;border:1px solid var(--border);background:none;color:var(--text-muted);border-radius:10px;cursor:pointer;font-size:13px;">Cancel</button>`;
+    overlay.appendChild(modal);
+    document.body.appendChild(overlay);
+    const done = (val, fromPopstate) => {
+      if (!popDialog(entry, fromPopstate)) return;
+      document.removeEventListener('keydown', onKey);
+      overlay.remove();
+      resolve(val);
+    };
+    const entry = { kind: 'castPicker', cancel: (fromPopstate) => done(null, fromPopstate) };
+    const onKey = (e) => {
+      if (!isTopDialog(entry)) return;
+      if (e.key === 'Escape') { e.preventDefault(); done(null); }
+    };
+    document.addEventListener('keydown', onKey);
+    modal.querySelectorAll('.cast-pick').forEach((b) => b.addEventListener('click', () => done(devices[Number(b.dataset.i)] || null)));
+    modal.querySelector('.cast-pick-cancel').addEventListener('click', () => done(null));
+    overlay.addEventListener('click', (e) => { if (e.target === overlay) done(null); });
+    pushDialog(entry, overlay);
+    setTimeout(() => { const f = modal.querySelector('.cast-pick'); if (f) f.focus(); }, 30);
+  });
+}
+
 async function handleCastClick() {
   if (store.deviceOutputMode === 'local') return;
   if (store.castDevice) {
@@ -911,18 +961,15 @@ async function handleCastClick() {
     showToast('Searching for cast devices…');
     const devices = await _getDevicesOrScan();
     if (!devices.length) { showToast('No DLNA devices found. Configure in Settings.'); return; }
-    const savedUrl = _savedRendererPref();
-    if (savedUrl) {
-      const savedDevice = _resolveRenderer(devices, savedUrl);
-      if (!savedDevice) {
-        showToast('Chosen DLNA renderer not found on the network — check Settings');
-        return;
-      }
-      castToDevice(savedDevice);
-    } else {
-      // No stated preference — unchanged behaviour: take the first renderer found.
-      castToDevice(devices[0]);
+    const choice = chooseRenderer(devices, _savedRendererPref(), _sessionPick);
+    let device = choice.device;
+    if (!device) {
+      device = await _pickSpeaker(choice.pick, choice.missing);
+      if (!device) return;
+      _sessionPick = device.location || device.id || '';
     }
+    _lastSpeaker = device.name || '';
+    castToDevice(device);
   } catch (e) {
     showToast('Cast failed: ' + (e.message || ''));
   }
