@@ -121,7 +121,12 @@ fn open_main_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>, url: &str) -> 
         .min_inner_size(400.0, 600.0);
 
         #[cfg(target_os = "macos")]
-        let builder = builder.title_bar_style(tauri::TitleBarStyle::Overlay);
+        // Not Overlay: there the page lies under the title bar and takes the mouse, so the
+        // window cannot be moved by its top. This bar is the system's own, in the page's colour.
+        let builder = builder
+            .title_bar_style(tauri::TitleBarStyle::Transparent)
+            .theme(Some(tauri::Theme::Dark))
+            .background_color(tauri::window::Color(10, 10, 15, 255));
 
         builder.build().map_err(|e| e.to_string())?;
     }
