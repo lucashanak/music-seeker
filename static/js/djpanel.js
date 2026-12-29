@@ -266,14 +266,19 @@ async function _applyEngineChange() {
   const el = $('#fpPlayerEngine');
   if (!el || el.value === getPlayerEngine()) return;
   if (store.remoteTarget) { el.value = getPlayerEngine(); return; } // hidden under remote control
-  const next = el.value;
+  if (!(await switchEngine(el.value))) el.value = getPlayerEngine();
+}
+
+/** Ask, then reload into the `next` engine. Resolves false when the user said no (the
+ *  caller puts its select back). The drawer and the Settings page both switch here. */
+export async function switchEngine(next) {
   // The switch reloads the app and stops the music — say so first (it used to happen
   // on the select's change with no warning).
   const label = next === 'dj' ? 'DJ player' : 'Classic player';
   const ok = await showConfirmModal(`Switch to the ${label}?`,
     'The app reloads and playback stops for a moment. Press Play afterwards to continue where it was.',
     { okLabel: 'Switch', danger: false });
-  if (!ok) { el.value = getPlayerEngine(); return; }
+  if (!ok) return false;
   const wasPlaying = !!store.playerPlaying;
   try { const m = await getPlayerModule(); await m.flushQueue?.(); } catch {}
   localStorage.setItem('ms_player_engine', next);
@@ -284,6 +289,7 @@ async function _applyEngineChange() {
   const av = new URLSearchParams(window.location.search).get('app_version')
     || localStorage.getItem('app_installed_version');
   window.location.href = window.location.origin + '/?_=' + Date.now() + (av ? '&app_version=' + av : '');
+  return true;
 }
 
 const ENGINE_SWITCH_KEY = 'ms_engine_switched';

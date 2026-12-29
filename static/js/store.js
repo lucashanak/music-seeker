@@ -156,6 +156,7 @@ export const store = {
   remoteEventSource: null,
   remoteStateTimer: null,
   remoteDevices: {},
+  controlledFrom: '',          // names of the devices controlling THIS one ('' = none)
   remoteTarget: null,          // device id this device is CONTROLLING (null = plays itself)
   deskControlling: false,      // controlling another device's DJ desk: nothing here may start
   remoteReconnectTimer: null,

@@ -160,3 +160,14 @@ export function paintPosition(cur, dur, fmtTime) {
   set('fpProgressFill', (el) => { el.style.width = pct + '%'; });
   set('fpTimeCurrent', (el) => { el.textContent = fmtTime(cur); });
 }
+
+/** A track that waits for Play (a restored queue): its length and where Play will take it
+ *  up. Only painted — the element is given nothing before the press. */
+export function paintStart(pos, dur, fmtTime) {
+  if (typeof document === 'undefined' || !(dur > 0)) return;
+  for (const id of ['playerTimeTotal', 'fpTimeTotal']) {
+    const el = document.getElementById(id);
+    if (el) el.textContent = fmtTime(dur);
+  }
+  paintPosition(Math.min(pos > 0 ? pos : 0, dur), dur, fmtTime);
+}

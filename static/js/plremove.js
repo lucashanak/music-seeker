@@ -32,6 +32,19 @@ export async function restoreAt(api, plId, id, at, { append = true } = {}) {
   return 'ok';
 }
 
+/** The row of playlist `plId` that holds song `id`, nearest to `guess`; -1 when the
+ *  playlist does not hold it. The queue's idea of the index can be off: a row removed
+ *  from the queue only (its ✕) is still in the playlist. */
+export async function findRow(api, plId, id, guess) {
+  const pl = await api(`/api/library/playlist/${encodeURIComponent(plId)}`);
+  const ids = ((pl && pl.tracks) || []).map((t) => String(t.id));
+  let best = -1;
+  ids.forEach((x, i) => {
+    if (x === id && (best < 0 || Math.abs(i - guess) < Math.abs(best - guess))) best = i;
+  });
+  return best;
+}
+
 /**
  * Remove `item` (playlist row `at` of `pl`) from the playlist.
  * `onChange()` is called after the queue row's mark changed (render + save).
@@ -40,6 +53,12 @@ export async function restoreAt(api, plId, id, at, { append = true } = {}) {
 export async function removePlayingFromPlaylist({ api, toast, pl, at, item, cleanName, cleanArtist, onChange }) {
   if (!pl || !item || at == null || at < 0) { toast('Not in this playlist'); return false; }
   const id = item.id != null && item.id !== '' ? String(item.id) : '';
+  if (id) {
+    let found = at;
+    try { found = await findRow(api, pl.id, id, at); } catch { /* unread: the index as given */ }
+    if (found < 0) { toast(`"${_title(item)}" is not in ${pl.name}`, true); return false; }
+    at = found;
+  }
   try {
     if (id) {
       try {

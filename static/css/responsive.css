@@ -10,6 +10,7 @@
 /* Mobile full player */
 @media (max-width: 640px) {
   .fp-art { max-width: 280px; }
+  .fp-art-wrap { touch-action: none; }   /* both directions are the player's: skip, close */
   .fp-title { font-size: 18px; }
   .fp-artist { font-size: 13px; }
   .fp-actions .fp-vol-wrap { display: none; }
@@ -126,13 +127,22 @@
 /* Between the phone bar and the full one: every control was shown in a bar too narrow
    for them, which left no room for the title and pushed the volume off the edge. What is
    hidden here is in the full player. */
-@media (min-width: 641px) and (max-width: 960px) {
-  #playerVolume, #playerMute, #playerShuffle, #playerRepeat,
+@media (min-width: 641px) and (max-width: 1279px) {
+  #playerShuffle, #playerRepeat, #playerAddToPlaylist,
   #playerRemoveFromPlaylist, #playerDownloadBtn { display: none !important; }
-  .player-bar .player-text { min-width: 120px; }
 }
-@media (min-width: 641px) and (max-width: 767px) {
+@media (min-width: 641px) and (max-width: 1023px) {
+  #playerVolume, #playerMute { display: none !important; }
+}
+@media (min-width: 641px) and (max-width: 900px) {
+  #playerDevicesBtn, #playerCastBtn { display: none !important; }
   .player-bar { gap: 8px; padding: 0 12px; }
+}
+/* The seek bar itself gets 200px; the two times beside it take the rest. */
+@media (min-width: 641px) { .player-bar .player-progress-wrap { min-width: 284px; } }
+@media (min-width: 641px) and (max-width: 767px) {
+  .player-bar .player-progress-wrap { min-width: 200px; }
+  .player-bar .player-time { display: none; }
   .fp-controls { gap: 10px; }
 }
 @media (max-width: 640px) {
@@ -168,8 +178,8 @@
     padding: 1px 5px; border-radius: 8px; min-width: 14px; text-align: center;
   }
   .bottom-nav .bnav-btn .bnav-badge:empty { display: none; }
-  .bottom-nav .bnav-now-playing { color: var(--accent); }
-  .bottom-nav .bnav-now-playing svg { animation: npPulse 2s ease-in-out infinite; }
+  /* An inactive tab: the accent belongs to the page one is on. */
+  .bottom-nav .bnav-now-playing.playing svg { animation: npPulse 2s ease-in-out infinite; }
   @keyframes npPulse { 0%, 100% { opacity: 1; } 50% { opacity: .5; } }
 
   main {
@@ -263,6 +273,10 @@
 }
 @media (min-width: 641px) and (max-width: 1264px) {
   body.player-active:not(.plm-active) main::after { content: ''; display: block; height: 44px; }
+}
+
+@media (min-width: 641px) and (pointer: coarse) {
+  .player-bar .player-controls button, .player-bar .player-actions button { width: 44px; height: 44px; }
 }
 
 /* Touch devices have no hover: reveal card controls permanently so the

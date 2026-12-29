@@ -175,7 +175,7 @@ async function scenarioOne() {
       await page.evaluate(() => document.querySelector('#playerPlayPause').click()); await wait(600);
       const b9 = await pp();
       await page.evaluate(() => document.querySelector('#playerPlayPause').click()); await wait(800);
-      check(`${tag}: PLAYER-9 play/pause says Pause while playing, Play when paused`, a9.every((x) => x === 'Pause/Pause') && b9.every((x) => x === 'Play/Play'), `${a9} → ${b9}`);
+      check(`${tag}: PLAYER-9 play/pause says Pause while playing, Play when paused`, a9.every((x) => x === 'Pause (Space)/Pause') && b9.every((x) => x === 'Play (Space)/Play'), `${a9} → ${b9}`);
 
       // PLAYER-2
       const before = await st();

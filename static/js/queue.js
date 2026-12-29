@@ -472,8 +472,12 @@ export async function snapshotPlayingPlaylist(playlistId) {
     const row = q[i];
     if (j < tracks.length && _sameSong(row, tracks[j])) { j++; continue; }
     if (row && (_placed.has(row) || row.desk)) continue;
+    // A playlist row the user took out of the queue only (the row's ✕).
+    while (j < tracks.length && _takenOut(playlistId, tracks[j]) && !_sameSong(row, tracks[j])) j++;
+    if (j < tracks.length && _sameSong(row, tracks[j])) { j++; continue; }
     return null;
   }
+  while (j < tracks.length && _takenOut(playlistId, tracks[j])) j++;
   if (j !== tracks.length) return null;
   return (item) => {
     // The queue may have been replaced while the add was on its way.
@@ -483,6 +487,17 @@ export async function snapshotPlayingPlaylist(playlistId) {
     return true;
   };
 }
+
+// Rows taken out of the queue but not out of the named playlist behind it: the queue is
+// still that playlist, minus these.
+let _out = { id: null, q: null, rows: [] };   // of the queue array `q` only
+function _noteTakenOut(row) {
+  const id = store.playlistMode && store.playlistMode.id;
+  if (!id || !row || row.desk || _activeTempId()) return;
+  if (_out.id !== String(id) || _out.q !== store.playerQueue) _out = { id: String(id), q: store.playerQueue, rows: [] };
+  _out.rows.push(row);
+}
+const _takenOut = (id, t) => _out.id === String(id) && _out.q === store.playerQueue && _out.rows.some((r) => _sameSong(r, t));
 
 // Rows this page put into the playlist part itself (see placeAddedInPlaylist).
 const _placed = new WeakSet();
@@ -680,7 +695,7 @@ function _rowHtml(item, i, pos, isCur, draggable) {
       </div>
       ${(() => { const b = getCachedBpm(item.name, item.artist); return b ? `<span class="qi-bpm">${Math.round(b)}</span>` : (isBpmUnavailable(item.name, item.artist) ? _noBpmBadgeHtml() : ''); })()}
       <span class="track-len">${trackLength(item)}</span>
-      <button class="qi-remove" data-qi-rm="${i}" title="Remove">&times;</button>
+      <button class="qi-remove" data-qi-rm="${i}" title="Remove from queue" aria-label="Remove from queue">&times;</button>
     </div>
   `;
 }
@@ -729,7 +744,9 @@ function _wireRows(el) {
       e.stopPropagation();
       const idx = parseInt(btn.dataset.qiRm);
       if (store.remoteTarget) { remoteRemove(idx); return; }
-      removeQueueIndex(idx, { mirror: true });
+      // Out of the queue only (PLAYER-1): it used to delete the song from the saved
+      // playlist behind the queue, silently. That is the menu's worded item now.
+      removeQueueIndex(idx, { mirror: 'temp' });
     });
   });
 }
@@ -825,9 +842,10 @@ export function renderQueueInto(el) {
 
 // ── Local queue edits (shared by the panel, the context menu and applyQueueOp) ──
 
-/** Remove queue row `idx` — what the row's ✕ does. `mirror`: also remove it from
- *  the Navidrome playlist the queue is mirrored to (the ✕ and "Remove from
- *  playlist" do; the menu's "Remove from queue" does not). */
+/** Remove queue row `idx`. `mirror`: also remove it from the Navidrome playlist the
+ *  queue is mirrored to — true: any; 'temp': only an Up Next / Radio playlist, which is
+ *  the queue's own copy (the ✕ and "Remove from queue" do that: a saved playlist is
+ *  changed only by the worded "Remove from playlist", removeRowFromPlaylist). */
 export function removeQueueIndex(idx, { mirror = false } = {}) {
   if (!Number.isInteger(idx) || idx < 0 || idx >= store.playerQueue.length) return false;
   const removed = store.playerQueue[idx];
@@ -852,13 +870,56 @@ export function removeQueueIndex(idx, { mirror = false } = {}) {
   // A row the DJ desk took from elsewhere is not in a named playlist (only Up Next /
   // Radio mirror it): removing by its name could take the playlist's own copy.
   const named = !_activeTempId();
+  if (mirror === 'temp' && named) mirror = false;
+  if (!mirror && named) _noteTakenOut(removed);
   if (mirror && store.playlistMode && removed && !(named && removed.desk) && !tempMirrorBusy(store.playlistMode.id)) {
+    const plName = store.playlistMode.name || 'the playlist';
     import('./api.js').then(m => m.apiJson(`/api/library/playlist/${store.playlistMode.id}/remove-by-name`, {
       method: 'POST',
       body: { name: removed.name || '', artist: removed.artist || '', index: named ? mirrorIndex([...store.playerQueue.slice(0, idx), removed], idx) : idx },
-    })).catch(() => {});
+    })).catch((e) => {
+      // Said, not swallowed: the queue lost the row and the playlist kept it.
+      showToast(`Not removed from ${plName}: ${(e && e.message) || 'request failed'}`, true);
+    });
   }
   return true;
+}
+
+/** "Remove from playlist" on queue row `idx` (the worded menu item): out of the saved
+ *  playlist by (index, song id) with Undo (plremove.js), and out of the queue with it —
+ *  except the playing row, which plays on, marked as not a playlist row (as the bar's
+ *  button does). Undo puts both back. Up Next / Radio: the queue's own copy, as before. */
+export async function removeRowFromPlaylist(idx) {
+  const pl = store.playlistMode;
+  const item = store.playerQueue[idx];
+  if (!pl || !item || store.remoteTarget) return false;
+  if (_activeTempId()) return removeQueueIndex(idx, { mirror: true });
+  if (item.desk) { showToast(`Not in ${pl.name}`); return false; }
+  const playing = idx === store.playerIndex;
+  let out = -1;          // where the row was taken out of the queue, for Undo
+  const { apiJson } = await import('./api.js');
+  const { removePlayingFromPlaylist } = await import('./plremove.js');
+  return removePlayingFromPlaylist({
+    api: apiJson, toast: showToast, pl, at: playlistIndex(idx), item,
+    cleanName: item.name || '', cleanArtist: item.artist || '',
+    onChange: () => {
+      const q = store.playerQueue;
+      if (item.desk && !playing && out < 0) {
+        const i = q.indexOf(item);
+        if (i >= 0 && i !== store.playerIndex && removeQueueIndex(i)) { out = i; return; }
+      } else if (!item.desk && out >= 0) {
+        const at = Math.min(out, q.length);
+        out = -1;
+        if (!q.includes(item)) {
+          _out.rows = _out.rows.filter((r) => r !== item);
+          q.splice(at, 0, item);
+          if (at <= store.playerIndex) store.playerIndex++;
+        }
+      }
+      renderQueue();
+      saveQueueDebounced();
+    },
+  });
 }
 
 // A splice that changes the queue's order (Play next, move after current, a drag)
@@ -1143,7 +1204,7 @@ export async function applyQueueOp(op) {
     }
     case 'remove': {
       const i = _resolveRow(op);
-      ok = i >= 0 && removeQueueIndex(i, { mirror: true });
+      ok = i >= 0 && removeQueueIndex(i, { mirror: 'temp' });   // the ✕: queue only
       break;
     }
     case 'move': {
@@ -1200,8 +1261,35 @@ export function updateSaveButton() {
     const btn = $(id);
     if (!btn) continue;
     btn.style.display = show ? '' : 'none';
-    btn.textContent = 'Save as playlist';
+    if (!btn.disabled) btn.textContent = _saveLabel();   // disabled: "Saving..."
   }
+}
+
+// "Save as copy…" while the queue IS the saved playlist it plays: saving would make a second
+// one. playlistMode alone does not say so (Liked Songs, a card's play and Shuffle All leave
+// it set), so the rows are compared with the playlist's, read once and after its changes.
+let _plRows = { id: null, tracks: null };
+function _saveLabel() {
+  const pm = store.playlistMode;
+  if (store.remoteTarget || !pm || !pm.id || _activeTempId()) return 'Save as playlist';
+  const id = String(pm.id);
+  if (_plRows.id !== id) {
+    // Only when somebody can see the button.
+    if (store.queuePanelOpen || store.fpQueuePanelOpen || store.fullPlayerOpen) _readPlaylistRows(id);
+    return 'Save as playlist';
+  }
+  const t = _plRows.tracks, q = store.playerQueue;
+  return t && t.length === q.length && q.every((row, i) => _sameSong(row, t[i])) ? 'Save as copy…' : 'Save as playlist';
+}
+async function _readPlaylistRows(id) {
+  const mine = _plRows = { id, tracks: null };
+  try {
+    const { apiJson } = await import('./api.js');
+    const pl = await apiJson(`/api/library/playlist/${encodeURIComponent(id)}`);
+    if (_plRows !== mine) return;
+    mine.tracks = (pl && pl.tracks) || [];
+    updateSaveButton();
+  } catch { /* stays "Save as playlist" until the playlist changes or another one plays */ }
 }
 
 export function renderQueue() {
@@ -1245,6 +1333,7 @@ export function openQueuePanel() {
   // bar over the full player.
   $('#playerBar').classList.add('queue-open');
   store.queuePanelOpen = true;
+  updateSaveButton();   // its label may need the playlist, which is read only for an open panel
   history.pushState({ layer: 'queuePanel' }, '');
   scrollToNowPlaying($('#queueList'));
 }
@@ -1536,12 +1625,13 @@ export async function saveQueueAsPlaylist(btn, ask = showInputModal) {
     showToast('Failed to save: ' + (e.message || ''));
   } finally {
     btn.disabled = false;
-    btn.textContent = 'Save as playlist';
+    updateSaveButton();
   }
 }
 
 // ── Init ──
 export function init() {
+  window.addEventListener('librarychange', () => { _plRows = { id: null, tracks: null }; });
   $('#playerQueueBtn').addEventListener('click', () => {
     store.queuePanelOpen ? closeQueuePanel() : openQueuePanel();
   });

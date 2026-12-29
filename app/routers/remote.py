@@ -419,7 +419,8 @@ async def update_state(request: Request, body: Any = Body(...), user: dict = Dep
 _SIGNAL_MAX_BODY = 32 * 1024
 _SDP_MAX = 20000
 _CANDIDATE_MAX = 1024
-_SIGNAL_KINDS = {"invite", "ringing", "accept", "decline", "offer", "answer", "ice", "bye"}
+_SIGNAL_KINDS = {"invite", "ringing", "accept", "decline", "offer", "answer", "ice", "bye",
+                 "release"}   # not WebRTC: the controlled device asks its controller to let go
 _SID_RE = re.compile(r'^[A-Za-z0-9_-]{1,64}$')
 _REASON_RE = re.compile(r'^[a-z]{1,24}$')
 

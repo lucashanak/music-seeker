@@ -477,8 +477,11 @@ export function buildActionsFor(item, type, context = {}) {
     // target's own remove already mirrors into the playlist it plays.
     if (!context.remote && store.playlistMode && store.playlistMode.name !== 'Up Next'
         && !store.playerQueue[context.queueIndex]?.desk) {
+      // Named: says which playlist, removes by (index, song id) and offers Undo.
+      const named = store.playlistMode.name !== 'Radio';
       actions.push({
-        label: 'Remove from playlist', icon: '&times;', danger: true,
+        label: named && store.playlistMode.name ? `Remove from playlist "${store.playlistMode.name}"` : 'Remove from playlist',
+        icon: '&times;', danger: true,
         onClick: () => _removeFromQueue(context.queueIndex, true),
       });
     }
@@ -545,11 +548,11 @@ function _moveQueueAfterCurrent(idx) {
   import('./queue.js').then(m => m.moveAfterCurrent(idx));
 }
 
-// "Remove from queue" (queue only) / "Remove from playlist" (also the Navidrome
-// playlist behind the queue — what the row's ✕ does).
+// "Remove from queue" (the queue, and an Up Next / Radio copy of it — what the row's ✕
+// does) / "Remove from playlist" (the saved playlist too, with Undo).
 function _removeFromQueue(idx, fromPlaylist) {
   if (typeof idx !== 'number') return;
-  import('./queue.js').then(m => m.removeQueueIndex(idx, { mirror: !!fromPlaylist }));
+  import('./queue.js').then(m => (fromPlaylist ? m.removeRowFromPlaylist(idx) : m.removeQueueIndex(idx, { mirror: 'temp' })));
 }
 
 async function _fetchAlbumTracks(album) {

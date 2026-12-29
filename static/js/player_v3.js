@@ -17,7 +17,7 @@ import * as deskdata from './deskdata.js';
 import { getDjData } from './bpm.js';
 import * as cast from './cast.js';
 import { ab as _ab, abPlay, abPause, abStop } from './androidbridge.js';
-import { createSeekNudger, arrowIntent, remoteKeyCommand, paintPosition, spaceForFocused } from './seekkeys.js';
+import { createSeekNudger, arrowIntent, remoteKeyCommand, paintPosition, paintStart, spaceForFocused } from './seekkeys.js';
 
 // ── Dual-deck Web Audio API crossfade engine with DJ mixing ──
 
@@ -2959,6 +2959,7 @@ export function updatePlayPauseIcon(playing) {
   $('#playPauseIcon').innerHTML = playing ? pausePath : playPath;
   const fpIcon = $('#fpPlayPauseIcon');
   if (fpIcon) fpIcon.innerHTML = playing ? pausePath : playPath;
+  $('#bnavNowPlaying')?.classList.toggle('playing', !!playing);   // pulses only then
   // The button's name follows what a press does (it said "Play" while playing).
   const label = playing ? 'Pause' : 'Play';
   for (const sel of ['#playerPlayPause', '#fpPlayPause']) {
@@ -3234,6 +3235,7 @@ export async function loadQueueState({ touchDeck = true } = {}) {
         $('#playerArtist').textContent = item.artist || '';
         _primeDeck(item, data.position_seconds);
         syncFullPlayer();
+        paintStart(data.position_seconds, seekDuration(), fmtTime);
         updateDownloadButtons(item);
         showPlayerBar();
       }

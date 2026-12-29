@@ -775,6 +775,30 @@ test('exit remote mode restores the controller’s queue, index and playlist', a
   assert.deepEqual(store.playlistMode, { id: 'myzouk', name: 'MyZouk' });
 });
 
+test('PLAYER-5: a release from the controlled device ends the control; one from another device does not', async () => {
+  resetWorld();
+  R.stopRemote();
+  await startControlling();
+  es().emit('signal', { kind: 'release', sid: 'release', from: 'dev-else', data: {} });
+  assert.equal(store.remoteTarget, 'dev-tgt');
+  es().emit('signal', { kind: 'release', sid: 'release', from: 'dev-tgt', data: {} });
+  assert.equal(store.remoteTarget, null);
+  assert.match(elFor('#toastMsg').textContent, /ended the remote control/);
+});
+
+test('PLAYER-5: the controlled device names its controller and lets go when it is gone', async () => {
+  resetWorld();
+  R.stopRemote();
+  R.initRemote();
+  await settle();
+  const ev = (controlling) => es().emit('devices', { server_time: nowS(), devices: {
+    'dev-tgt': { name: 'Phone', online: true, controlling, updated_at: nowS() } } });
+  ev(store.deviceId);
+  assert.equal(store.controlledFrom, 'Phone');
+  ev(null);
+  assert.equal(store.controlledFrom, '');
+});
+
 // ═════════════════════════════════════════════════════════════════════════════
 // Mute / shuffle / repeat on the controller: a second press before the target's
 // report caught up must still send the NEXT state (production, 2026-11-20: unmute

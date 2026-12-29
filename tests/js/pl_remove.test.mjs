@@ -49,7 +49,8 @@ test('removes the row by (index, song id), never by name, and keeps the queue ro
     item: queue[3], cleanName: 'B', cleanArtist: '', onChange: () => changed++ });
   assert.equal(ok, true);
   assert.deepEqual(srv.rows, ['a', 'b', 'c'], 'the SECOND copy went, not the first');
-  assert.equal(srv.calls[0].url, '/api/library/playlist-remove');
+  assert.equal(srv.calls[0].url, '/api/library/playlist/p1', 'the row is found by song id first');
+  assert.equal(srv.calls[1].url, '/api/library/playlist-remove');
   assert.ok(!srv.calls.some((c) => c.url.includes('remove-by-name')));
   assert.equal(queue.length, 4, 'the playing row stays in the queue');
   assert.equal(queue[3].desk, true, 'marked as not a playlist row');

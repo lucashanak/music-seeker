@@ -2,11 +2,11 @@
 
 import { downloadFields } from './mixstream.js';
 import { store, remoteTrack } from './store.js';
-import { $, fmtTime, showToast, historyBack, setArt, rememberFocus, returnFocus, keyActivate } from './utils.js';
+import { $, fmtTime, showToast, historyBack, setArt, rememberFocus, returnFocus, trapFocus, keyActivate } from './utils.js';
 import { apiJson } from './api.js';
 import { castToggle } from './cast.js';
 import { attachSeekDrag, barFraction } from './seekdrag.js';
-import { paintPosition } from './seekkeys.js';
+import { paintPosition, paintStart } from './seekkeys.js';
 import { renderQueueInto, renderQueue, openFpQueuePanel, closeFpQueuePanel, closeQueuePanel, scrollToNowPlaying, resetShuffleOrder } from './queue.js';
 import { toggleLike, isLiked } from './likes.js';
 import * as djPanel from './djpanel.js';
@@ -22,6 +22,7 @@ let nextTrack, prevTrack, hidePlayerBar, saveQueueDebounced, updatePlayPauseIcon
 let _audioRef = null;    // static ref (classic player)
 let _engineSeek = null;
 let _engineDuration = null; // the length the seek bar spans (the receiver's while casting)
+let _enginePosition = null; // where the row on the deck stands, or will start (a restored one)
 let _engineResume = null; // the engine's own resume: renews a stale stream token first
 let _engineVolume = null; // DJ engine: sets both decks, not just the one playing
 let _audioGetter = null; // dynamic getter (crossfade player — returns active deck)
@@ -40,6 +41,7 @@ export function setPlayerRefs(refs) {
   _audioGetter = refs.getAudio || null;
   _engineSeek = refs.seekToFraction || null;
   _engineDuration = refs.seekDuration || null;
+  _enginePosition = refs.localPosition || null;
   _engineVolume = refs.setVolume || null;
   _engineResume = refs.resumePlayback || null;
 }
@@ -187,7 +189,10 @@ export function syncShuffleRepeatUI() {
   const repeat = store.remoteTarget ? _remoteRepeat(dev) : store.repeatMode;
   for (const id of ['#fpShuffle', '#playerShuffle']) {
     const b = $(id);
-    if (b) b.classList.toggle('active', shuffle);
+    if (!b) continue;
+    b.classList.toggle('active', shuffle);
+    b.setAttribute('aria-pressed', shuffle ? 'true' : 'false');
+    b.title = shuffle ? 'Shuffle on' : 'Shuffle off';
   }
   const repeatTitle = repeat === 'off' ? 'Repeat off'
     : repeat === 'all' ? 'Repeat all' : 'Repeat one';
@@ -341,6 +346,8 @@ export function syncSourceLabel() {
     el.textContent = `Playing on ${(dev && dev.name) || 'other device'}` + (pl ? ` · ${pl}` : '');
     return;
   }
+  // Someone drives this device: that explains the music here better than its playlist.
+  if (store.controlledFrom) { el.textContent = `Controlled from ${store.controlledFrom}`; return; }
   const name = store.playlistMode && store.playlistMode.name;
   if (store.castDevice) {
     el.textContent = `Playing on ${store.castDevice.name || 'the speaker'}` + (name ? ` · ${name}` : '');
@@ -417,6 +424,32 @@ function _hideRemoteNext() {
   if (el) { el.style.display = 'none'; el.textContent = ''; }
 }
 
+// ── The full player as a dialog ──
+// It stays in the page and owns a history entry of its own, so it is not on the dialog
+// stack: the Tab trap is set once (init) and works only while nothing lies over it.
+const _BEHIND = ['#appContainer', '#playerBar'];
+const _FOCUS_DELAY_MS = 60;   // closed it is visibility:hidden and takes no focus
+
+function _onTop() {
+  if (!store.fullPlayerOpen) return false;
+  if (store.dialogStack?.length || store.deskOpen || store.partyOpen || store.modalItem
+      || store.panelOpen || store.queuePanelOpen || store.fpQueuePanelOpen) return false;
+  if (document.querySelector('.ctx-menu, .modal-overlay:not(#downloadModal)')) return false;
+  const devices = $('#remoteDevicesPanel');
+  return !devices || devices.style.display === 'none';
+}
+
+function _setBehindInert(on) {
+  for (const sel of _BEHIND) { const el = $(sel); if (el) el.inert = on; }
+}
+
+function _focusInto(fp) {
+  setTimeout(() => {
+    if (!_onTop() || fp.contains(document.activeElement)) return;
+    $('#fpClose').focus({ preventScroll: true });
+  }, _FOCUS_DELAY_MS);
+}
+
 // ── Open/Close Full Player ──
 export function openFullPlayer() {
   // Under remote control the controller's own queue may well be empty; the full
@@ -440,15 +473,20 @@ export function openFullPlayer() {
     $('#fpProgressFill').style.width = pct + '%';
     $('#fpTimeCurrent').textContent = fmtTime(_a.currentTime);
     $('#fpTimeTotal').textContent = fmtTime(_a.duration);
+  } else if (_a && _engineDuration && _enginePosition) {
+    paintStart(_enginePosition(), _engineDuration(), fmtTime);   // restored, not played yet
   }
   if (updatePlayPauseIcon && !store.remoteTarget) updatePlayPauseIcon(store.playerPlaying);
   rememberFocus($('#fullPlayer'));
   $('#fullPlayer').classList.add('open');
   store.fullPlayerOpen = true;
+  _setBehindInert(true);
+  _focusInto($('#fullPlayer'));
   // Populate desktop inline queue
   if (window.innerWidth > 640) {
     renderQueueInto($('#fpQueueList'));
     scrollToNowPlaying($('#fpQueueList'));
+    queueMod.updateSaveButton?.();
   }
   if (inheritHistory) history.replaceState({ layer: 'fullPlayer' }, '');
   else history.pushState({ layer: 'fullPlayer' }, '');
@@ -476,6 +514,7 @@ export function closeFullPlayer(fromPopstate) {
   store.fullPlayerOpen = false;
   fpInfo.onClose();
   fpPanel.onClose();
+  _setBehindInert(false);   // before the focus goes back into it
   returnFocus(fp);
   // The Devices popover may have been opened from in here; do not leave it floating.
   const devices = $('#remoteDevicesPanel');
@@ -519,6 +558,14 @@ function _currentItem() {
 
 /** The track per-track actions should act on (see _currentItem). */
 export function currentItem() { return _currentItem(); }
+
+/** Which way a touch goes: 'h' (the art: next / previous), 'v' (close), null under 10 px.
+ *  One rule for both handlers, so exactly one of them takes a gesture. */
+export function swipeAxis(dx, dy) {
+  const ax = Math.abs(dx), ay = Math.abs(dy);
+  if (ax + ay <= 10) return null;
+  return ay > ax ? 'v' : 'h';
+}
 
 // ── Init ──
 export function init() {
@@ -584,6 +631,8 @@ export function init() {
     bar.addEventListener('touchend', () => { tracking = false; }, { passive: true });
     bar.addEventListener('touchcancel', () => { tracking = false; }, { passive: true });
   })();
+
+  trapFocus($('#fullPlayer'), _onTop);
 
   // Full player close button
   $('#fpClose').addEventListener('click', () => closeFullPlayer());
@@ -815,7 +864,7 @@ export function init() {
     const artWrap = document.querySelector('.fp-art-wrap');
     const art = document.getElementById('fpImg');
     if (!artWrap || !art) return;
-    let startX = 0, startY = 0, dx = 0, tracking = false;
+    let startX = 0, startY = 0, dx = 0, tracking = false, locked = false;
     const THRESHOLD = 50;
 
     artWrap.addEventListener('touchstart', (e) => {
@@ -824,6 +873,7 @@ export function init() {
       startY = e.touches[0].clientY;
       dx = 0;
       tracking = true;
+      locked = false;
       art.classList.add('swiping');
     }, { passive: true });
 
@@ -831,12 +881,13 @@ export function init() {
       if (!tracking) return;
       const moveX = e.touches[0].clientX;
       const moveY = e.touches[0].clientY;
-      if (Math.abs(moveY - startY) > Math.abs(moveX - startX) * 1.5) {
-        tracking = false;
-        art.classList.remove('swiping');
-        art.style.transform = '';
-        art.style.opacity = '';
-        return;
+      if (!locked) {
+        // Down the page: the gesture is the close handler's (below), which measures the
+        // same touch by the same rule.
+        const dir = swipeAxis(moveX - startX, moveY - startY);
+        if (!dir) return;
+        if (dir === 'v') { tracking = false; art.classList.remove('swiping'); return; }
+        locked = true;
       }
       dx = moveX - startX;
       const pct = Math.min(Math.abs(dx) / 200, 1);
@@ -849,7 +900,7 @@ export function init() {
       tracking = false;
       art.classList.remove('swiping');
       // Tap (minimal movement) -> toggle play/pause
-      if (Math.abs(dx) < 5) {
+      if (!locked) {
         art.style.transform = '';
         art.style.opacity = '';
         // Under remote control a tap toggles the TARGET; this device's deck still
@@ -907,14 +958,15 @@ export function init() {
   (function() {
     const fpSide = document.getElementById('fpPlayerSide');
     if (!fpSide) return;
-    let sy = 0, dy = 0, tracking = false, locked = null;
+    let sx = 0, sy = 0, dy = 0, tracking = false, locked = null;
     const fp = document.getElementById('fullPlayer');
 
     fpSide.addEventListener('touchstart', (e) => {
       if (e.touches.length !== 1) return;
-      const isInteractive = e.target.closest('button, input, .fp-progress-bar, .fp-art-wrap, .fp-chips');
+      const isInteractive = e.target.closest('button, input, .fp-progress-bar, .fp-chips');
       // In a low window the side scrolls: a pull down is a scroll back up until it is there.
       if (isInteractive || (isWideLayout() && fpSide.scrollTop > 0)) { tracking = false; return; }
+      sx = e.touches[0].clientX;
       sy = e.touches[0].clientY;
       dy = 0;
       tracking = true;
@@ -928,11 +980,10 @@ export function init() {
       dy = cy - sy;
 
       if (!locked) {
-        const ax = Math.abs(cx - (fpSide._sx || cx));
-        const ay = Math.abs(dy);
-        if (ax + ay > 10) locked = ay > ax ? 'v' : 'h';
-        fpSide._sx = fpSide._sx || cx;
+        locked = swipeAxis(cx - sx, dy);
         if (locked === 'h') { tracking = false; return; }
+        // Undecided: only keep the browser from taking the pull for itself.
+        if (!locked) { if (dy > 0) e.preventDefault(); return; }
       }
 
       if (dy > 0) {
@@ -943,9 +994,8 @@ export function init() {
     }, { passive: false });
 
     fpSide.addEventListener('touchend', () => {
-      if (!tracking) { fpSide._sx = undefined; return; }
+      if (!tracking) return;
       tracking = false;
-      fpSide._sx = undefined;
       if (dy > 80) {
         fp.style.transition = 'transform .3s cubic-bezier(.32,.72,0,1)';
         fp.style.transform = 'translateY(100%)';
@@ -959,7 +1009,6 @@ export function init() {
 
     fpSide.addEventListener('touchcancel', () => {
       tracking = false;
-      fpSide._sx = undefined;
       fp.style.transition = '';
       fp.style.transform = '';
     }, { passive: true });

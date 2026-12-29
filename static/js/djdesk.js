@@ -27,6 +27,7 @@ import * as deskdata from './deskdata.js';
 import { createController, createHost } from './deskremote.js';
 import { playOrder } from './queue.js';
 import { deviceName } from './cuesignal.js';
+import { deviceLabel } from './devicelist.js';
 
 const KEYS = ['A', 'B'];
 const other = (k) => (k === 'A' ? 'B' : 'A');
@@ -2101,7 +2102,15 @@ export function init() {
   const fpBtn = $('#fpDeskBtn');
   if (fpBtn) { fpBtn.style.display = isDj ? '' : 'none'; fpBtn.addEventListener('click', () => openDesk()); }
   // A device without the DJ player gets the button while there is a desk to control.
-  if (fpBtn && !isDj) document.addEventListener('remote:devices', () => { fpBtn.style.display = _candidate() ? '' : 'none'; });
+  if (fpBtn && !isDj) document.addEventListener('remote:devices', () => {
+    const id = _candidate();
+    fpBtn.style.display = id ? '' : 'none';
+    // Not this device's desk: say whose, and mark the button.
+    const label = id ? `DJ desk on ${deviceLabel(store.remoteDevices[id], id)}` : 'DJ desk';
+    fpBtn.title = label;
+    fpBtn.setAttribute('aria-label', label);
+    fpBtn.classList.toggle('desk-remote', !!id);
+  });
   const drawerBtn = $('#fpDjDeskOpen');
   if (drawerBtn) {
     drawerBtn.addEventListener('click', () => {
