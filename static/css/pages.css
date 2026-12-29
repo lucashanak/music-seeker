@@ -50,6 +50,10 @@
 }
 .sp-tab:hover { background: var(--bg-card); color: var(--text); }
 .sp-tab.active { background: var(--accent); color: #000; }
+/* Library tabs wider than the screen (libtabs.js): a fade on the side with more tabs. */
+#libraryTabs.fade-right { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent); }
+#libraryTabs.fade-left { -webkit-mask-image: linear-gradient(to right, transparent, #000 48px); mask-image: linear-gradient(to right, transparent, #000 48px); }
+#libraryTabs.fade-left.fade-right { -webkit-mask-image: linear-gradient(to right, transparent, #000 48px, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(to right, transparent, #000 48px, #000 calc(100% - 48px), transparent); }
 
 /* Muted one-line subtitle under a page/sub-view heading. */
 .page-subtitle {

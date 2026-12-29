@@ -116,10 +116,17 @@ export function mountEnergySort(container, playlistId, onRefresh) {
   bar.setAttribute('role', 'group');
   bar.setAttribute('aria-label', 'Order');
   bar.innerHTML = '<span class="es-label">Order</span>' + MODES.map(m =>
-    `<button type="button" class="es-btn" data-mode="${m}" aria-pressed="false">${LABELS[m]}</button>`).join('');
+    `<button type="button" class="es-btn" data-mode="${m}" aria-pressed="false">${LABELS[m]}</button>`).join('')
+    // The rows move on screen only (CSS order), so a screen reader is told what changed.
+    + '<span class="es-live" aria-live="polite" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;"></span>';
   bar.addEventListener('click', (e) => {
     const b = e.target.closest('.es-btn');
-    if (b) _setMode(b.dataset.mode, el);
+    if (!b) return;
+    _setMode(b.dataset.mode, el);
+    const live = bar.querySelector('.es-live');
+    if (live) live.textContent = _mode === 'playlist'
+      ? 'Shown in playlist order'
+      : `Shown ${LABELS[_mode].toLowerCase()}. Play All plays this order; the list itself keeps playlist order.`;
   });
   parent.insertBefore(bar, el);
   _setMode(_mode, el);
@@ -163,9 +170,15 @@ export function renderEnergySummary(tracks, anchorSel) {
     ? `Tempo ${_fmtBpm(tp.min)}${tp.max !== tp.min ? '–' + _fmtBpm(tp.max) : ''} BPM · median ${_fmtBpm(tp.median)}`
       + (tp.missing ? ` · ${tp.missing} without BPM` : '')
     : '';
+  // Folded (phone, tablet): one line that names what the bars are — alone they read
+  // like a track's own energy meter, though they count tracks per level.
+  const shortText = [
+    en.measured ? `Energy ~${en.medianLevel}/5` : '',
+    tp.measured ? `${_fmtBpm(tp.min)}${tp.max !== tp.min ? '–' + _fmtBpm(tp.max) : ''} BPM` : '',
+  ].filter(Boolean).join(' \u00b7 ');
   box.innerHTML =
     `<span class="pes-bars" role="img" aria-label="Energy levels 1 to 5: ${en.levels.join(', ')} tracks">${bars}</span>` +
-    `<span class="pes-text"><span class="pes-energy" data-median-level="${en.medianLevel ?? ''}" data-missing="${en.missing}">${energyText}${missText}</span>` +
+    `<span class="pes-text"><span class="pes-short" aria-hidden="true">${shortText}</span><span class="pes-energy" data-median-level="${en.medianLevel ?? ''}" data-missing="${en.missing}">${energyText}${missText}</span>` +
     (tempoText ? `<span class="pes-tempo" data-min="${_fmtBpm(tp.min)}" data-max="${_fmtBpm(tp.max)}" data-median="${_fmtBpm(tp.median)}">${tempoText}</span>` : '') +
     `</span>`;
   return box;

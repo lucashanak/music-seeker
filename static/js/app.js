@@ -21,6 +21,7 @@ import { init as initSettings, loadSettings } from './settings.js';
 import { init as initRecognize } from './recognize.js';
 import { init as initParty } from './party.js';
 import { init as initLibrary, loadLibraryPage, closeLibraryDetail, closeLikedSongs } from './library.js';
+import { init as initLibTabs } from './libtabs.js';
 import { init as initRecommendations } from './recommendations.js';
 import { init as initFeedback } from './feedback.js';
 import { init as initPlaylistImport } from './playlistimport.js';
@@ -76,6 +77,7 @@ initSettings();
 initRecognize();
 initParty();
 initLibrary();
+initLibTabs();
 initRecommendations();
 initFeedback();
 // After initSearch(): both attach an #searchInput 'input' listener and this one
