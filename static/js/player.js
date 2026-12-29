@@ -490,10 +490,10 @@ export async function loadAndPlay() {
   } else if (store.castDevice && mode !== 'local') {
     cast.castTrack(item, { name: cleanName, artist: cleanArtist }); // the one cast POST (cast.js)
   } else {
-    let cached = getCachedUrl(cleanName, cleanArtist);
+    let cached = getCachedUrl(cleanName, cleanArtist, item.id);   // prefetch files a row with an id under it
     // If prefetch is downloading this track, wait for it (avoids competing parallel stream)
     if (!cached && localStorage.getItem('ms_prefetch_enabled') !== '0') {
-      const waited = await waitForCache(cleanName, cleanArtist, 2000);
+      const waited = await waitForCache(cleanName, cleanArtist, 2000, item.id);
       if (myLoad !== _loadGen) return; // superseded (a newer load, or remote control began)
       if (waited) cached = waited;
     }
