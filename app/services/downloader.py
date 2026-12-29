@@ -109,6 +109,15 @@ async def run_download(job: Job):
                 downloaded = await _run_ytdlp(job)
             elif job.method == "slskd":
                 downloaded = await _run_slskd(job)
+            elif job.method == "lidarr" and job.type not in LIDARR_TYPES:
+                # Lidarr can only add a whole artist; a track (or a playlist) sent
+                # there queued the artist's entire discography. Paths that pick the
+                # method from the defaults (add-and-download, retry) land here: yt-dlp
+                # when the account may use it, otherwise an honest failure.
+                if not _may_use(job.username, "yt-dlp"):
+                    raise RuntimeError("Lidarr downloads whole artists, not a single track")
+                job.method = "yt-dlp"
+                downloaded = await _run_ytdlp(job)
             elif job.method == "lidarr":
                 await _run_lidarr(job)
             else:
@@ -691,6 +700,18 @@ async def _run_slskd(job: Job):
         job.progress_text = f"Downloaded {total} tracks from Soulseek"
 
     return True
+
+
+# Job types Lidarr can serve: it adds the ARTIST (and searches every missing
+# album), so it is offered only where that is what the user is asking for, or —
+# for an album — after the client has said so and asked (SEARCH-1).
+LIDARR_TYPES = ("album", "artist")
+
+
+def _may_use(username: str, method: str) -> bool:
+    from app.services import auth
+    user = auth._load_users().get(username) or {}
+    return method in user.get("allowed_methods", auth.DEFAULT_PERMS["allowed_methods"])
 
 
 async def _run_lidarr(job: Job):
