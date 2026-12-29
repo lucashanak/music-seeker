@@ -1333,6 +1333,7 @@ export function openQueuePanel() {
   // bar over the full player.
   $('#playerBar').classList.add('queue-open');
   store.queuePanelOpen = true;
+  updateSaveButton();   // its label may need the playlist, which is read only for an open panel
   history.pushState({ layer: 'queuePanel' }, '');
   scrollToNowPlaying($('#queueList'));
 }

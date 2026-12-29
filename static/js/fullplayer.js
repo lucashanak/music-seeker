@@ -486,6 +486,7 @@ export function openFullPlayer() {
   if (window.innerWidth > 640) {
     renderQueueInto($('#fpQueueList'));
     scrollToNowPlaying($('#fpQueueList'));
+    queueMod.updateSaveButton?.();
   }
   if (inheritHistory) history.replaceState({ layer: 'fullPlayer' }, '');
   else history.pushState({ layer: 'fullPlayer' }, '');

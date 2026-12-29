@@ -10,6 +10,7 @@
 /* Mobile full player */
 @media (max-width: 640px) {
   .fp-art { max-width: 280px; }
+  .fp-art-wrap { touch-action: none; }   /* both directions are the player's: skip, close */
   .fp-title { font-size: 18px; }
   .fp-artist { font-size: 13px; }
   .fp-actions .fp-vol-wrap { display: none; }
