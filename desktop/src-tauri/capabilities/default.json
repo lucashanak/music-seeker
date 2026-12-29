@@ -16,6 +16,7 @@
     "allow-open-external",
     "allow-set-server-url",
     "allow-reset-server-url",
-    "allow-current-server-url"
+    "allow-current-server-url",
+    "allow-set-keep-awake"
   ]
 }
