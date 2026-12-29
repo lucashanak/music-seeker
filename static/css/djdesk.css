@@ -151,6 +151,10 @@
 .dd-meter #ddMeterCue { background: #ff9f43; }
 .dd-cue-note { font-size: 11px; line-height: 1.35; color: var(--text-dim); }
 .dd-cue.dd-cue-na .dd-cue-row, .dd-cue.dd-cue-na .dd-meters { display: none; }
+/* Headphone output off: one row with a way to set it up instead of dead sliders. */
+.dd-cue-off { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--text-muted); }
+.dd-cue-off[hidden], .dd-cue-off .dd-btn[hidden] { display: none; }
+.dd-cue.dd-cue-isoff .dd-cue-row, .dd-cue.dd-cue-isoff .dd-meters, .dd-cue.dd-cue-isoff .dd-cue-note { display: none; }
 
 /* ── lists ── */
 .dd-list {
@@ -234,8 +238,13 @@
 
 /* ── phone: one column, the page scrolls ── */
 @media (max-width: 640px) {
-  .dd-head { padding: 6px 10px; gap: 6px; }
+  .dd-head { padding: 6px 10px; gap: 6px; flex-wrap: wrap; }
   .dd-title { display: none; }
+  .dd-mode button { min-height: 40px; }
+  /* A status is a sentence: it gets its own line under the header controls and wraps. */
+  .dd-status { order: 9; flex: 1 0 100%; white-space: normal; overflow: visible; line-height: 1.35; }
+  .dd-status:empty { display: none; }
+  .dd-mini { min-height: 40px; min-width: 40px; }
   .dd-main { overflow-y: auto; padding: 10px 12px 24px; gap: 10px; -webkit-overflow-scrolling: touch; }
   .dd-board { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .dd-deck { padding: 10px; gap: 6px; }
@@ -251,11 +260,11 @@
   .dd-next { min-height: 0; }
   .dd-list { overflow: visible; flex: none; min-height: 0; }
   .dd-tabs { overflow-x: auto; }
-  .dd-tabs button { padding: 10px 2px; font-size: 11px; }
+  .dd-tabs button { padding: 12px 2px; font-size: 11px; min-height: 40px; }
   .dd-row { flex-wrap: wrap; }
   .dd-row-main { flex-basis: 55%; }
   .dd-row-acts { margin-left: auto; }
-  .dd-row-acts .dd-btn { min-height: 34px; min-width: 34px; }
+  .dd-row-acts .dd-btn { min-height: 40px; min-width: 40px; }
   .dd-rows { overflow: visible; flex: none; }
   .dd-row { gap: 8px; padding: 6px 4px; }
   .dd-row-meta .dd-row-key, .dd-row-meta .energy-badge { display: none; }
@@ -281,32 +290,36 @@
 @media (max-width: 640px) {
   .dd-mixbar { gap: 8px; }
   .dd-remote .dd-nudge { display: inline-flex; }
-  .dd-remote .dd-xfader input { height: 52px; }
-  .dd-remote .dd-xfader input::-webkit-slider-thumb { width: 44px; height: 44px; }
-  .dd-remote .dd-transport .dd-btn { min-height: 52px; font-size: 14px; }
-  /* Crossfader and Mix now stay under the thumb while decks and lists scroll above. */
-  .dd-remote .dd-board, .dd-remote .dd-mixer { display: contents; }
-  .dd-remote .dd-main { padding-bottom: 0; }
-  .dd-remote .dd-list { order: 2; }
-  .dd-remote .dd-cue { order: 1; padding: 10px; background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); }
-  .dd-remote .dd-cue-row input { height: 34px; }
-  .dd-remote .dd-mixbar {
+  .dd-xfader input { height: 52px; }
+  .dd-xfader input::-webkit-slider-thumb { width: 44px; height: 44px; }
+  .dd-transport .dd-btn { min-height: 52px; font-size: 14px; }
+  /* Crossfader and Mix now stay under the thumb while decks and lists scroll above
+     (this device's own desk and a controller alike). */
+  .dd-board, .dd-mixer { display: contents; }
+  .dd-main { padding-bottom: 0; }
+  .dd-list { order: 2; }
+  .dd-cue { order: 1; padding: 10px; background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); }
+  .dd-cue-row input { height: 34px; }
+  .dd-mixbar {
     order: 3; position: sticky; bottom: 0; z-index: 3; flex: none; margin: 0 -12px; padding: 8px 12px 10px;
     background: var(--bg-card); border-top: 1px solid var(--border);
   }
-  .dd-remote .dd-next { white-space: nowrap; display: block; text-overflow: ellipsis; }
+  .dd-next { white-space: nowrap; display: block; text-overflow: ellipsis; }
   .dd-head .dd-remote-badge { max-width: 34vw; }
 }
 
 /* A touch screen wider than a phone (tablet): the mixer gets the whole width under the
-   decks, or its crossfader is a 130 px sliver. */
+   decks, or its crossfader is a 130 px sliver — this device's own desk and a controller. */
 @media (min-width: 641px) and (pointer: coarse) {
-  .dd-remote .dd-board { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .dd-remote #ddDeckA { grid-area: 1 / 1; }
-  .dd-remote #ddDeckB { grid-area: 1 / 2; }
-  .dd-remote .dd-mixer { grid-area: 2 / 1 / 3 / 3; display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px; }
-  .dd-remote .dd-xfader input { height: 52px; }
-  .dd-remote .dd-xfader input::-webkit-slider-thumb { width: 44px; height: 44px; }
-  .dd-remote .dd-transport { flex-direction: row; }
-  .dd-remote .dd-transport .dd-btn { flex: 1; min-height: 52px; font-size: 14px; }
+  .dd-board { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  #ddDeckA { grid-area: 1 / 1; }
+  #ddDeckB { grid-area: 1 / 2; }
+  .dd-mixer { grid-area: 2 / 1 / 3 / 3; display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px; }
+  .dd-xfader input { height: 52px; }
+  .dd-xfader input::-webkit-slider-thumb { width: 44px; height: 44px; }
+  .dd-transport { flex-direction: row; }
+  .dd-transport .dd-btn { flex: 1; min-height: 52px; font-size: 14px; }
+  .dd-btn, .dd-mini, .dd-mode button { min-height: 40px; }
+  .dd-mini, .dd-row-acts .dd-btn { min-width: 40px; }
+  .dd-cue-row input { height: 34px; }
 }

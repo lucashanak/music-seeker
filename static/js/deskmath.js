@@ -228,6 +228,15 @@ export function mixAmount(x, fromKey) {
   return fromKey === 'B' ? 1 - v : v;
 }
 
+/** Does a touch at clientX land on (or near) the fader's thumb? A range input's thumb
+ *  travels from thumb/2 to width − thumb/2. `slop` widens the target on each side. */
+export function onThumb(clientX, left, width, value01, { thumb = 24, slop = 22 } = {}) {
+  if (!fin(clientX) || !fin(left) || !fin(width) || width <= 0) return true;
+  const t = Math.min(thumb, width);
+  const at = left + t / 2 + clamp(fin(value01) ? value01 : 0, 0, 1) * (width - t);
+  return Math.abs(clientX - at) <= t / 2 + slop;
+}
+
 // ───────────────────────── harmony ─────────────────────────
 
 /** "8A" → {n: 8, l: 'A'} or null. */
