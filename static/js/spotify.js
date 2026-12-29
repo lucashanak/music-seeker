@@ -1,7 +1,8 @@
 // spotify.js — Spotify library tabs, playlist/artist/show detail, spCache
 
 import { store } from './store.js';
-import { $, $$, esc, showToast, historyBack, setArt} from './utils.js';
+import { $, $$, esc, showToast, historyBack, setArt, showConfirmModal } from './utils.js';
+import { methodsFor, planArtistDownload } from './dlmethods.js';
 import { apiJson } from './api.js';
 import { openModal } from './downloads.js';
 import { renderResults, renderSongRows, renderSongList, checkLibrary, countLabel, hideRecognizeResult, showErrorWithRetry } from './search.js';
@@ -641,7 +642,9 @@ async function _loadArtistAlbums(id, o) {
           if (btn.disabled) return;
           const card = btn.closest('.card');
           const album = store.currentArtistAlbums[card.dataset.albumIdx];
-          if (album) { openModal(album); if (!album.inLibrary) setTimeout(() => $('#modalDownload').click(), 100); }
+          // Opens the modal on its download; never starts one by itself (it used to click
+          // #modalDownload 100 ms later: one tap = a whole album, no choice of method).
+          if (album) openModal({ ...album, type: 'album', artist: album.artist || $('#artistDetailName').textContent, provider: album.provider || _artistDetailProvider }, { intent: 'download' });
         });
       });
     });
@@ -768,6 +771,30 @@ function _albumMetaLine(album, tracks) {
   return line;
 }
 
+// The artist under an album's title opens that artist's page on top of the album
+// (Back returns to it) when the provider gave an id, else searches the name.
+function _paintAlbumArtist(album) {
+  const el = $('#albumDetailArtist');
+  el.textContent = '';
+  if (!album.artist) return;
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'album-artist-link';
+  btn.textContent = album.artist;
+  btn.title = `Open ${album.artist}`;
+  btn.addEventListener('click', () => {
+    const under = _covered[_covered.length - 1];
+    if (album.artist_id && under && under.layer === 'artistDetail' && String(store.currentArtistId) === String(album.artist_id)) {
+      _closeDetail('albumDetail');   // that artist's page is right under this album: go back to it
+    } else if (album.artist_id) {
+      loadArtistDetail(album.artist_id, _detail && _detail.source, { provider: album.provider, name: album.artist });
+    } else {
+      import('./router.js').then(m => m.searchFor(album.artist, 'artist'));
+    }
+  });
+  el.appendChild(btn);
+}
+
 export async function loadAlbumDetail(album, fromPage) {
   return _openDetail('albumDetail', fromPage, () => {
     store.currentAlbum = album;
@@ -781,7 +808,7 @@ async function _loadAlbumTracks(album) {
   tracksEl.innerHTML = Array(8).fill('<div class="skeleton skeleton-card"></div>').join('');
   setArt($('#albumDetailImg'), album.image);
   $('#albumDetailName').textContent = album.name || '';
-  $('#albumDetailArtist').textContent = album.artist || '';
+  _paintAlbumArtist(album);
   $('#albumDetailCount').textContent = '';
   try {
     // album.provider comes from the search result (stamped by the backend) or is
@@ -919,30 +946,59 @@ export function init() {
   // Note: #followArtist and #radioArtist buttons are created by radio.js init()
   // and their click handlers are attached there.
 
+  // One tap used to POST a download for every release of the artist (39 for Daft
+  // Punk) with no question asked, and errors came as a blocking alert(). Now it says
+  // what it is about to do — count, kind, method — and asks first.
   $('#downloadArtist').addEventListener('click', async () => {
-    if (!store.currentArtistAlbums.length) return;
+    const all = store.currentArtistAlbums || [];
+    if (!all.length) return;
+    const artist = $('#artistDetailName').textContent;
+    const methods = methodsFor('artist', store.currentUser?.allowed_methods);
+    const formats = store.currentUser?.allowed_formats || ['mp3', 'flac'];
+    const defMethod = store.appSettings.default_method || 'yt-dlp';
+    const defFormat = store.appSettings.default_format || 'flac';
+    const method = methods.includes(defMethod) ? defMethod : methods[0];
+    const format = formats.includes(defFormat) ? defFormat : formats[0];
+    const plan = planArtistDownload(all, { artist, method, format, splits: _splitsByKind(all) });
+    if (!plan.lidarr && !plan.todo.length) { showToast(plan.message); return; }
+    const ok = await showConfirmModal(plan.title, plan.message, { okLabel: plan.okLabel, danger: false });
+    if (!ok || store.currentArtistAlbums !== all) return;
     const btn = $('#downloadArtist');
     btn.disabled = true; btn.textContent = 'Starting...';
+    let queued = 0, failed = 0, lastError = '';
     try {
-      for (const album of store.currentArtistAlbums) {
-        const tracks = [];
+      if (plan.lidarr) {
         try {
-          const data = await apiJson(`/api/album/${album.id}/tracks${_providerQs(album.provider || _artistDetailProvider)}`);
-          (data.tracks || []).forEach(t => tracks.push({ name: t.name, artist: t.artist, album: t.album || album.name, image: t.image || album.image || '', url: t.url || '' }));
-        } catch {}
-        await apiJson('/api/download', { method: 'POST', body: {
-          url: album.url || `https://www.deezer.com/album/${album.id}`,
-          title: `${album.artist || $('#artistDetailName').textContent} - ${album.name}`,
-          method: store.appSettings.default_method || 'yt-dlp',
-          format: store.appSettings.default_format || 'flac',
-          type: 'album',
-          playlist_tracks: tracks,
-        }});
+          await apiJson('/api/download', { method: 'POST', body: {
+            url: '', title: artist, method, format, type: 'artist',
+          }});
+          queued = 1;
+        } catch (e) { failed = 1; lastError = e.message; }
+      } else {
+        for (const album of plan.todo) {
+          const tracks = [];
+          try {
+            const data = await apiJson(`/api/album/${album.id}/tracks${_providerQs(album.provider || _artistDetailProvider)}`);
+            (data.tracks || []).forEach(t => tracks.push({ name: t.name, artist: t.artist, album: t.album || album.name, image: t.image || album.image || '', url: t.url || '' }));
+          } catch {}
+          try {
+            await apiJson('/api/download', { method: 'POST', body: {
+              url: album.url || `https://www.deezer.com/album/${album.id}`,
+              title: `${album.artist || artist} - ${album.name}`,
+              method, format,
+              type: 'album',
+              playlist_tracks: tracks,
+            }});
+            queued++;
+          } catch (e) { failed++; lastError = e.message; }
+        }
       }
-      showToast(`Queued ${store.currentArtistAlbums.length} albums for download`);
-      import('./downloads.js').then(m => m.openPanel());
-    } catch (e) {
-      alert('Download failed: ' + e.message);
+      if (queued) {
+        showToast(plan.lidarr ? `Sent ${artist} to Lidarr` : `Queued ${queued} release${queued === 1 ? '' : 's'} for download${failed ? ` (${failed} failed)` : ''}`, !!failed);
+        import('./downloads.js').then(m => m.openPanel());
+      } else if (failed) {
+        showToast('Download failed: ' + lastError, true);
+      }
     } finally {
       btn.disabled = false; btn.textContent = 'Download All Albums';
     }

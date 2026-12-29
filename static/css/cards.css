@@ -103,9 +103,10 @@
 .card-play-btn { position: absolute; top: calc(100cqw - 44px); right: 8px; width: 36px; height: 36px; border-radius: 50%; background: var(--accent); color: #000; border: none; display: flex; align-items: center; justify-content: center; opacity: 0; transform: translateY(6px); transition: all .2s; cursor: pointer; box-shadow: 0 4px 12px rgba(0,0,0,.4); z-index: 3; }
 .card:hover .card-play-btn { opacity: 1; transform: translateY(0); }
 .card-play-btn:hover { transform: scale(1.1) !important; box-shadow: 0 4px 16px rgba(0,0,0,.5), var(--shadow-glow); }
-/* Download is intentionally NOT shown on cards — it lives only in the ⋮ context
-   menu so the card face stays play-first. Rule kept for any legacy render path. */
-.card-dl-btn { position: absolute; top: calc(100cqw - 44px); left: 8px; width: 36px; height: 36px; border-radius: 50%; background: var(--accent); color: #000; border: none; display: flex; align-items: center; justify-content: center; opacity: 0; transform: translateY(6px); transition: all .2s; cursor: pointer; box-shadow: 0 4px 12px rgba(0,0,0,.4); z-index: 3; }
+/* Download is intentionally NOT shown on search cards — it lives only in the ⋮ context
+   menu so the card face stays play-first. The artist page's album cards still carry it:
+   neutral like Radio (never the Play green), and it only OPENS the download modal. */
+.card-dl-btn { position: absolute; top: calc(100cqw - 44px); left: 8px; width: 36px; height: 36px; border-radius: 50%; background: var(--bg-elevated); color: var(--text); border: 1px solid var(--border); display: flex; align-items: center; justify-content: center; opacity: 0; transform: translateY(6px); transition: all .2s; cursor: pointer; box-shadow: 0 4px 12px rgba(0,0,0,.4); z-index: 3; }
 .card:hover .card-dl-btn { opacity: 1; transform: translateY(0); }
 .card-dl-btn:hover { transform: scale(1.1) !important; box-shadow: 0 4px 16px rgba(0,0,0,.5), var(--shadow-glow); }
 .card-radio-btn { position: absolute; top: calc(100cqw - 44px); left: 8px; width: 36px; height: 36px; border-radius: 50%; background: var(--bg-elevated); color: var(--text); border: 1px solid var(--border); display: flex; align-items: center; justify-content: center; opacity: 0; transform: translateY(6px); transition: all .2s; cursor: pointer; box-shadow: 0 4px 12px rgba(0,0,0,.4); z-index: 3; font-size: 16px; }
