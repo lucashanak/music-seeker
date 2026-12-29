@@ -31,6 +31,8 @@ function loadSpTab(tab) {
   const grid = $(gridMap[tab]);
   if (!grid) return;
 
+  // The sub-tabs come back with any attempt that may succeed (LIBRARY-5).
+  _spSubTabs(true);
   if (store.spCache[tab]) { renderSpGrid(tab, store.spCache[tab], grid); return; }
 
   grid.innerHTML = Array(8).fill('<div class="skeleton skeleton-card"></div>').join('');
@@ -59,11 +61,19 @@ function loadSpTab(tab) {
   })();
 }
 
+// While the empty state (_spUnavailable) shows, Playlists/Albums/Artists/Shows lead to the same
+// failure, so they are hidden (LIBRARY-5); the next load that is tried shows them.
+function _spSubTabs(on) {
+  const lib = $('#spotifyLibrary');
+  if (lib) lib.classList.toggle('sp-unavailable', !on);
+}
+
 // Any failure here ends the same way for the user: the account cannot be read now. A
 // playlist can still come in by its link, which does not use the Spotify API.
 // A revoked connection (409 from the server) is not a passing outage: "Try again"
 // would fail every time, so it points to Settings instead.
 function _spUnavailable(tab, grid, err) {
+  _spSubTabs(false);
   const revoked = !!(err && err.status === 409);
   grid.innerHTML = `<div class="empty-state">
     <p>${revoked
@@ -231,6 +241,7 @@ export function loadPlaylists() {
   $('#playlistDetail').style.display = 'none';
   $('#spotifyLibrary').style.display = '';
   if (!store.spotifyUser) {
+    _spSubTabs(false);
     $('#playlistsGrid').innerHTML = `<div class="empty-state" style="opacity:.5;"><p>Spotify user token not configured.<br>Set SPOTIFY_REFRESH_TOKEN to access playlists and liked songs.</p></div>`;
     return;
   }

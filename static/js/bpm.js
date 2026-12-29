@@ -278,6 +278,12 @@ export function removeTempoFilter(tracksContainerId) {
   box.parentNode.querySelectorAll(':scope > .bpm-filter, :scope > .bpm-empty').forEach(e => e.remove());
 }
 
+/** The filter bar mounted above a container, or null. */
+export function mountedTempoFilter(tracksContainerId) {
+  const box = $(tracksContainerId);
+  return (box && box.parentNode && box.parentNode.querySelector(':scope > .bpm-filter')) || null;
+}
+
 /**
  * Build BPM filter bar.
  * @param {string} tracksContainerId  selector for the track-card container.
@@ -412,18 +418,16 @@ export function createBpmFilter(tracksContainerId, opts = {}) {
     return true;
   };
 
+  // A filtered, energy-ordered or tempo-ordered list is a view, never the playlist
+  // itself: through Up Next, or a named playlist played before stays bound to this
+  // queue and the next "Add to queue" is written into it.
+  const _playView = async (tracks) => (await import('./plenergy.js')).playViewThroughUpNext(tracks);
+
   el.querySelector('#bpmPlayFiltered').addEventListener('click', async () => {
     const tracks = _visibleTracks();
     const noted = _noteUnknown();
     if (!tracks.length) { if (!noted) showToast('No tracks to play'); return; }
-    const box = $(tracksContainerId);
-    if (box && box.classList.contains('energy-sorted')) {
-      // An energy order is a view (plenergy.js): never bind it to the playlist.
-      (await import('./plenergy.js')).playViewThroughUpNext(tracks);
-      return;
-    }
-    const u = await import('./upnext.js');
-    u.playTracks(tracks);
+    _playView(tracks);
   });
 
   el.querySelector('#bpmPlayRamp').addEventListener('click', async () => {
@@ -439,8 +443,7 @@ export function createBpmFilter(tracksContainerId, opts = {}) {
       else showToast('BPM only available for tracks in your library');
       return;
     }
-    const u = await import('./upnext.js');
-    u.playTracks(tracks);
+    _playView(tracks);
   });
 
   // For callers whose rows or BPM data changed: the filter again, and the count.

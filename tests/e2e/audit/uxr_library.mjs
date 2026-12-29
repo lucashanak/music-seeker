@@ -179,7 +179,7 @@ async function run(vp) {
     // ── LIBRARY-8: an empty playlist ──
     await openPl(E);
     const empty = await page.evaluate(() => ({ tools: ['.bpm-filter', '.energy-sort', '.lib-tools-btn', '.lib-select-all'].map((q) => document.querySelector('#libraryDetail ' + q)).filter((e) => e && e.offsetParent !== null).length, tile: document.querySelector('#libraryDetail .hero-img-empty')?.offsetParent !== null, img: document.querySelector('#libDetailImg')?.offsetParent !== null, text: document.querySelector('#libraryTracks .empty-state')?.textContent.trim() }));
-    check('LIBRARY-8 an empty playlist hides its tools and shows the ♫ tile', empty.tools === 0 && empty.tile && !empty.img && empty.text === 'This playlist is empty', JSON.stringify(empty));
+    check('LIBRARY-8 an empty playlist hides its tools and shows the ♫ tile', empty.tools === 0 && empty.tile && !empty.img && /^This playlist is empty/.test(empty.text), JSON.stringify(empty));
     await shot('empty');
 
     // ── LIBRARY-13 / 14: the manager ──

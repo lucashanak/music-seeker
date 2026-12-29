@@ -423,7 +423,7 @@
         <!-- "+ Add All" keeps the second slot it has always had. The action
              there is ADDITIVE; Shuffle, which throws the queue away, sits
              after it so a reached-for click cannot discard a built-up queue. -->
-        <button class="btn-download btn-hero-secondary" id="queueLibPlaylist">+ Add All</button>
+        <button class="btn-download btn-hero-secondary" id="queueLibPlaylist" aria-label="Add all to queue">+ Add all<span class="hero-long"> to queue</span></button>
         <button class="btn-download btn-hero-secondary" id="shuffleLibPlaylist" aria-label="Shuffle"><svg class="hero-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg><span>Shuffle</span></button>
       </div>
     </div>
@@ -440,8 +440,12 @@
          playlist keeps its actions in reach (library.js shows it as flex). -->
     <div id="libBulkActions" class="lib-bulk-bar" style="display:none;gap:8px;align-items:center;">
       <span id="libBulkCount" style="font-size:12px;color:var(--text-muted);"></span>
+      <!-- Play and Add to queue act on the selection in the order shown (library.js). -->
+      <button class="btn-check-new" id="libBulkPlay" style="font-size:12px;padding:6px 12px;">&#9654; Play</button>
+      <button class="btn-check-new" id="libBulkQueue" style="font-size:12px;padding:6px 12px;">+ Add to queue</button>
       <button class="btn-check-new" id="libBulkCopy" style="font-size:12px;padding:6px 12px;">Copy to...</button>
       <button class="btn-delete-show" id="libBulkRemove" style="font-size:12px;padding:6px 12px;">Remove</button>
+      <button class="btn-check-new lib-bulk-clear" id="libBulkClear" aria-label="Clear selection" title="Clear selection" style="font-size:14px;padding:6px 10px;">&times;</button>
     </div>
   </div>
   </div><!-- /libTabDownloaded -->

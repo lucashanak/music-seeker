@@ -262,6 +262,26 @@
   background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius-sm, 10px);
   box-shadow: 0 -4px 16px rgba(0,0,0,.35);
 }
+/* The selection's own Clear (×) sits at the end of the bar. */
+.lib-bulk-bar { flex-wrap: wrap; }
+/* Energy order: the row's place in the order shown, for a screen reader only (plenergy.js). */
+.es-pos { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+/* ▶ on a Library list row (library.js _addRowPlay): always there on touch, on hover with a mouse. */
+.coll-row .coll-play-btn {
+  width: 40px; height: 40px; flex-shrink: 0; border-radius: 50%; border: none; cursor: pointer;
+  background: var(--accent); color: #000; display: flex; align-items: center; justify-content: center;
+}
+.coll-row .coll-play-btn[hidden] { display: none; }
+.coll-row .coll-play-btn svg { width: 18px; height: 18px; }
+@media (hover: hover) and (min-width: 641px) {
+  .coll-row .coll-play-btn { opacity: 0; transition: opacity .15s; }
+  .coll-row:hover .coll-play-btn, .coll-row .coll-play-btn:focus-visible { opacity: 1; }
+}
+/* The empty playlist's call to action, and a Library tab that failed to load. */
+.lib-empty-cta .lib-empty-how { font-size: 13px; color: var(--text-muted); max-width: 420px; margin: 6px auto 0; }
+.lib-tab-error { margin-bottom: 16px; }
+/* Spotify's empty state (revoked / unavailable): its Playlists/Albums/… tabs lead nowhere. */
+#spotifyLibrary.sp-unavailable .sp-tabs--sub { display: none; }
 /* No cover: a tile instead of the outlined box a browser draws for an <img> without src. */
 .song-thumb-empty { display: flex; align-items: center; justify-content: center; font-size: 18px; color: var(--text-muted); }
 .hero-img-empty { display: none; align-items: center; justify-content: center; font-size: 48px; color: #fff; background: linear-gradient(135deg, var(--accent), #1a1a2e); }
@@ -282,6 +302,10 @@
   #libraryDetail { margin-top: 0 !important; }
   #libraryDetail > .tag-back-btn { margin-bottom: 12px !important; }
   #libraryDetail .playlist-hero { flex-direction: row; align-items: center; gap: 12px; padding: 14px; margin-bottom: 12px; }
+  /* Liked Songs gets the same compact hero as a playlist (LIBRARY-11). */
+  #likedSongsDetail { margin-top: 0 !important; }
+  #likedSongsDetail > .tag-back-btn { margin-bottom: 12px !important; }
+  #likedSongsDetail .playlist-hero { flex-direction: row; align-items: center; gap: 12px; padding: 14px; margin-bottom: 12px; }
   /* The bars at a glance with a one-line caption; the full numbers come with the tools. */
   #libraryDetail:not(.tools-open) .pes-text > :not(.pes-short) { display: none; }
   #libraryDetail:not(.tools-open) .pes-text > .pes-short { display: block; }
@@ -291,7 +315,7 @@
   #libraryDetail:not(.tools-open) :is(.bpm-filter, .energy-sort) { display: none; }
 }
 @media (min-width: 641px) and (hover: none), (min-width: 641px) and (max-height: 820px) {
-  #libraryDetail .playlist-hero-img { width: 120px; height: 120px; }
+  #libraryDetail .playlist-hero-img, #likedSongsDetail .playlist-hero-img { width: 120px; height: 120px; }
 }
 @media (max-width: 640px) {
   /* One line of buttons. Bulk select is desktop-only here (search.css), so its master
@@ -300,6 +324,7 @@
   #shuffleLibPlaylist { min-width: 44px; }
   #shuffleLibPlaylist span { display: none; }
   #shuffleLibPlaylist .hero-ico { margin-right: 0; }
+  #queueLibPlaylist .hero-long { display: none; }
   .lib-select-all { display: none; }
 }
 

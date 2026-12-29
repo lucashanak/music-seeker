@@ -61,11 +61,13 @@ export function applyEnergySort(container) {
   if (list && !list._msPlaylistCtx) list._msPlaylistCtx = getPlayContext(list);
   if (_mode === 'playlist') {
     cards.forEach(c => { c.style.order = ''; });
+    markShownPositions(cards, null);
     if (list && list._msPlaylistCtx) setPlayContext(list, list._msPlaylistCtx);
     return;
   }
   const order = energySortOrder(items.map(_entryFor), _mode);
   order.forEach((cardIdx, pos) => { cards[cardIdx].style.order = String(pos); });
+  markShownPositions(cards, order);
   // Starting a row plays on down the list AS SHOWN. A copy, so the playlist's own
   // array (library.js currentLibPlaylistTracks) keeps its order.
   if (list) setPlayContext(list, order.map(i => items[i]).filter(Boolean));
@@ -87,6 +89,42 @@ export function applyEnergySort(container) {
       playViewThroughUpNext(ctx.tracks.slice(), ctx.index);
     }, true);
   }
+}
+
+/**
+ * Keyboard and screen-reader order still follow the DOM, which stays in playlist
+ * order (LIBRARY-7). Each row therefore names its place in the order SHOWN: a
+ * visually hidden "2 of 4, calm first:" before its title (a plain element, where an
+ * aria-label would not be read), and an aria-label on its play button. Arrow keys are not taken over: ↑/↓ are the player's volume everywhere.
+ * `order` = DOM indices in shown order, or null to clear the marks.
+ */
+export function markShownPositions(cards, order) {
+  cards.forEach(c => {
+    const old = c.querySelector('.es-pos');
+    if (old) old.remove();
+    const btn = c.querySelector('.card-play-btn');
+    if (btn && btn.dataset.esLabel) { btn.removeAttribute('aria-label'); delete btn.dataset.esLabel; }
+  });
+  if (!order) return;
+  const how = (LABELS[_mode] || '').toLowerCase();
+  order.forEach((cardIdx, pos) => {
+    const card = cards[cardIdx];
+    if (!card) return;
+    const where = `${pos + 1} of ${order.length}, ${how}`;
+    const info = card.querySelector('.song-info');
+    if (info) {
+      const s = document.createElement('span');
+      s.className = 'es-pos';
+      s.textContent = `${where}: `;
+      info.prepend(s);
+    }
+    const btn = card.querySelector('.card-play-btn');
+    if (btn && !btn.hasAttribute('aria-label')) {
+      const it = _item(card);
+      btn.setAttribute('aria-label', `Play ${it && it.name ? it.name : 'track'}, ${where}`);
+      btn.dataset.esLabel = '1';
+    }
+  });
 }
 
 function _setMode(mode, container) {
