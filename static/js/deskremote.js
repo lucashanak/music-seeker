@@ -285,7 +285,7 @@ function posChanged(prev, next, nowS) {
 /** `snapshot(serverNow)` → sections (plain JSON; `pos` = {A:{p,r,paused,d,at}, B}).
  *  `apply(name, args)` → Promise<{ok,msg}>; `move(control, v)` → {ok,msg}; both act on the
  *  desk. `onControllers(names)` when the set of controllers changes. */
-export function createHost({ post, snapshot, apply, move, onControllers, nowMs = () => Date.now() }) {
+export function createHost({ post, snapshot, apply, move, onControllers, nameOf = (id, given) => given || id, nowMs = () => Date.now() }) {
   const clock = serverClock(nowMs);
   let sid = newId();
   let rev = 0;
@@ -298,7 +298,9 @@ export function createHost({ post, snapshot, apply, move, onControllers, nowMs =
   let acks = [];
   const peers = new Map();          // link → {device, tab, name, seen, ids, seqs}
 
-  const names = () => [...peers.values()].map((p) => p.name || p.device);
+  // Asked at each change: a controller's name from Settings or its reported label, never
+  // the raw device id (a 36-character UUID).
+  const names = () => [...peers.values()].map((p) => nameOf(p.device, p.name));
   const targets = () => [...peers].map(([link, p]) => ({ device: p.device, tab: p.tab, sid: link }));
 
   function changed() {

@@ -2,6 +2,7 @@
 // remote-control channel, the ICE server list, and the diagnostics line.
 import { store } from './store.js';
 import { apiJson, authHeaders } from './api.js';
+import { peerName } from './devname.js';
 
 const RETRY_MS = 1500;
 const RETRIES = 2;            // a 404 while the peer's stream reconnects
@@ -15,9 +16,11 @@ let _logTimes = [];
 
 export const canListen = () => typeof RTCPeerConnection === 'function';
 
+/** What another device is called in the desk and headphone UIs (devname.js): the
+ *  name a message carried, its name from Settings, the label it reports ("Chrome on
+ *  Android"), else "Device 3f9a1c" — never the raw id. */
 export function deviceName(id, given = '') {
-  const d = (store.remoteDevices || {})[id];
-  return given || (d && d.name) || `Device ${String(id).slice(0, 6)}`;
+  return peerName((store.remoteDevices || {})[id], id, given);
 }
 
 function body(to, tab, sid, kind, data) {

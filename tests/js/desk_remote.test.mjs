@@ -283,14 +283,14 @@ const relay = {
     return this.answer({ sent: body.to.length });
   },
   deliver(msg) { document.dispatchEvent(new CustomEvent('remote:desk', { detail: msg })); },
-  add(device) {
+  add(device, name = device) {
     const rec = { sent: [], states: [], status: [], fails: [], mirror: null };
     rec.link = L.createController({
       hostId: HOST,
       post: async (body) => {
         if (this.down.has(device)) throw new TypeError('network');
         if (this.hostGone) throw Object.assign(new Error('Device offline'), { status: 404 });
-        const msg = JSON.parse(JSON.stringify({ ...body, from: device, from_tab: 'tab-' + device, from_name: device }));
+        const msg = JSON.parse(JSON.stringify({ ...body, from: device, from_tab: 'tab-' + device, from_name: name }));
         if (body.kind === 'ctl') msg.expires = body.t + 0.3;
         if (body.kind === 'act') msg.expires = body.t + 2;
         rec.sent.push(msg);
@@ -388,6 +388,19 @@ test('attach opens the desk on the host and mirrors both decks', async () => {
   assert.equal(m.decks[m.info.active].item.name, store.playerQueue[0].name);
   assert.equal(m.pos[m.info.active].paused, false);
   assert.equal(m.queue.rows.length, 5);
+});
+
+test('the host names an unnamed controller by its reported label, never the raw id (DJMIX-11)', async () => {
+  await fresh();
+  const id = 'c0ffee12-3456-7890-abcd-ef0123456789';
+  store.remoteDevices = { [id]: { name: '', label: 'Chrome on Android', online: true } };
+  try {
+    const c = relay.add(id, '');
+    await flush(); await run(400);
+    assert.equal(c.link.status, 'live');
+    assert.equal(document.getElementById('ddRemoteBadge').textContent, 'Controlled by Chrome on Android');
+    c.link.stop();
+  } finally { store.remoteDevices = {}; }
 });
 
 test('a load is applied once, however often it arrives', async () => {
