@@ -13,6 +13,7 @@ import { getPlayerModule } from './player_active.js';
 import { loadLikes, getLikedTracks, likedCount } from './likes.js';
 import { playlistMenuActions } from './libmenu.js';
 import { addOutsidePlaylist, remoteDeviceName } from './queue.js';
+import { icon } from './icons.js';
 
 let libraryCache = null;
 // Saved imported playlists (app-side store, NOT Navidrome). The render reads
@@ -318,12 +319,12 @@ function _savedImportMenu(pl) {
   return {
     title: pl.name,
     actions: [
-      { label: 'Open', icon: '&#128194;', onClick: () => _openSavedImport(pl) },
-      { label: 'Play all', icon: '&#9654;', onClick: () => _playSavedImport(pl, true) },
-      { label: 'Queue all', icon: '+', onClick: () => _playSavedImport(pl, false) },
+      { label: 'Open', icon: icon('open'), onClick: () => _openSavedImport(pl) },
+      { label: 'Play all', icon: icon('play'), onClick: () => _playSavedImport(pl, true) },
+      { label: 'Add all to queue', icon: icon('queueAdd'), onClick: () => _playSavedImport(pl, false) },
       { divider: true },
-      { label: 'Rename…', icon: '&#9998;', onClick: () => _renameSavedImport(pl) },
-      { label: 'Remove from Library', icon: '&times;', danger: true, onClick: () => _deleteSavedImport(pl) },
+      { label: 'Rename…', icon: icon('edit'), onClick: () => _renameSavedImport(pl) },
+      { label: 'Remove from library', icon: icon('close'), danger: true, onClick: () => _deleteSavedImport(pl) },
     ],
   };
 }
@@ -403,7 +404,7 @@ async function _deleteSavedImport(pl) {
 
 function renderLibraryGrid(playlists, grid) {
   renderCollRows(grid, playlists, {
-    emptyHtml: '<div class="empty-state"><p>No playlists yet — tap + New Playlist above, or download an album to get started.</p></div>',
+    emptyHtml: '<div class="empty-state"><p>No playlists yet — tap + New playlist above, or download an album to get started.</p></div>',
     thumb: (pl) => pl.image || '',
     fallback: () => '&#9835;',
     title: (pl) => pl.name,
@@ -649,7 +650,7 @@ function _syncEmptyPlaylist() {
   if (!box) return;
   box.classList.add('lib-empty-cta');
   box.innerHTML = `<p>This playlist is empty.</p>
-    <p class="lib-empty-how">Search for a song and choose &#8943; &rarr; Add to playlist, or bring a whole playlist in by its link.</p>
+    <p class="lib-empty-how">Search for a song and choose &#8942; &rarr; Add to playlist, or bring a whole playlist in by its link.</p>
     <div class="empty-state-actions">
       <button type="button" class="btn-check-new" data-act="search">Search</button>
       <button type="button" class="btn-check-new" data-act="import">Import a playlist link</button>
@@ -804,11 +805,11 @@ function _libraryTrackInfo(targetEl, playlistId, playlistName) {
     const base = buildActionsFor(item, type, { inLibrary: true });
     // Inject "Remove from this playlist" before Delete at the end
     const removeAction = {
-      label: `Remove from "${playlistName}"`, icon: '&times;', danger: false,
+      label: `Remove from "${playlistName}"`, icon: icon('close'), danger: false,
       onClick: () => _removeTrackFromPlaylist(playlistId, item, idx),
     };
     const deleteAction = {
-      label: 'Delete from library', icon: '&#128465;', danger: true,
+      label: 'Delete from library', icon: icon('trash'), danger: true,
       onClick: () => _deleteTrackFromLibrary(item),
     };
     return {
@@ -968,22 +969,22 @@ function _buildMultiSelectMenu(playlistId, playlistName) {
     title: `${count} tracks selected`,
     actions: [
       {
-        label: 'Play all', icon: '&#9654;',
+        label: 'Play all', icon: icon('play'),
         onClick: () => import('./upnext.js').then(m => m.playTracks(selectedItems)),
       },
       {
-        label: 'Play next', icon: '&#8595;',
+        label: 'Play next', icon: icon('playNext'),
         // Same "Play next" as the track menu (to the controlled device under remote).
         onClick: () => playNext(selectedItems),
       },
       {
-        label: 'Add to queue', icon: '+',
+        label: 'Add to queue', icon: icon('queueAdd'),
         onClick: () => {
           _queueTracks(selectedItems);
         },
       },
       {
-        label: 'Add to playlist…', icon: '&#9776;',
+        label: 'Add to playlist…', icon: icon('playlistAdd'),
         onClick: async () => {
           try {
             const data = await apiJson('/api/library/playlists');
@@ -1006,7 +1007,7 @@ function _buildMultiSelectMenu(playlistId, playlistName) {
       },
       { divider: true },
       {
-        label: `Remove ${count} from "${playlistName}"`, icon: '&times;',
+        label: `Remove ${count} from "${playlistName}"`, icon: icon('close'),
         onClick: async () => {
           const ok = await showConfirmModal('Remove tracks?', `Remove ${count} tracks from "${playlistName}"?`, { okLabel: 'Remove', danger: false });
           if (!ok) return;
@@ -1022,7 +1023,7 @@ function _buildMultiSelectMenu(playlistId, playlistName) {
         },
       },
       {
-        label: `Delete ${count} from library`, icon: '&#128465;', danger: true,
+        label: `Delete ${count} from library`, icon: icon('trash'), danger: true,
         onClick: async () => {
           const ok = await showConfirmModal('Delete tracks?', `Delete ${count} tracks from library? This cannot be undone.`, { okLabel: 'Delete' });
           if (!ok) return;

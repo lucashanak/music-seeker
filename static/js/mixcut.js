@@ -12,6 +12,7 @@
 import { $$, esc, escAttr, showToast, showConfirmModal, dialogOpen, pushDialog, popDialog } from './utils.js';
 import { apiJson, streamToken } from './api.js';
 import { store } from './store.js';
+import { iconLabel } from './icons.js';
 
 // ───────────────────────── pure logic ─────────────────────────
 
@@ -907,7 +908,7 @@ export async function openCutter(source, opener) {
           <span class="mixcut-clip-meta">${esc(fmt(c.start))}–${esc(fmt(c.end))} · ${esc(fmt(c.duration || (c.end - c.start)))}</span></span>
         <span class="mixcut-clip-actions">
           <button type="button" class="mixcut-btn mixcut-btn--sm" data-a="play">&#9654; Play</button>
-          <button type="button" class="mixcut-btn mixcut-btn--sm" data-a="queue">+ Queue</button>
+          <button type="button" class="mixcut-btn mixcut-btn--sm" data-a="queue" title="Add to queue">${iconLabel('queueAdd', 'Queue')}</button>
           <button type="button" class="mixcut-btn mixcut-btn--sm mixcut-btn--danger" data-a="del">Delete</button>
         </span>
       </div>`).join('');
@@ -1077,8 +1078,8 @@ export async function renderClipsSection(container) {
             <span class="mixcut-clip-meta">${esc(fmt(c.start))}–${esc(fmt(c.end))} · ${esc(fmt(c.duration || (c.end - c.start)))}</span></span>
           <span class="mixcut-clip-actions">
             <button type="button" class="import-btn" data-a="play">&#9654; Play</button>
-            <button type="button" class="import-btn" data-a="queue">+ Queue</button>
-            <button type="button" class="btn-delete-ep" data-a="del">&#128465; Delete</button>
+            <button type="button" class="import-btn" data-a="queue" title="Add to queue">${iconLabel('queueAdd', 'Queue')}</button>
+            <button type="button" class="btn-delete-ep" data-a="del">${iconLabel('trash', 'Delete')}</button>
           </span>
         </div>`).join('')}
     </div>`).join('')}</div>`;

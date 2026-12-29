@@ -91,9 +91,9 @@ async function run(vp) {
       // The menu's "Show album" (the phone row has no album name).
       await page.evaluate(() => document.querySelector('#searchResults .song-row .kebab-btn').click());
       await page.waitForSelector('.ctx-menu .ctx-menu-item'); await wait(200);
-      await page.evaluate(() => [...document.querySelectorAll('.ctx-menu .ctx-menu-item')].find((b) => /Show album$/.test(b.textContent.trim())).click()); await wait(1000);
+      await page.evaluate(() => [...document.querySelectorAll('.ctx-menu .ctx-menu-item')].find((b) => /Go to album$/.test(b.textContent.trim())).click()); await wait(1000);
       x = await state();
-      check('SEARCH-4 "Show album" opens that album by id', x.album && x.albumName === 'UXR Album' && /album\/al1\/tracks.*provider=deezer/.test(albumsAsked[0] || ''), albumsAsked[0]);
+      check('SEARCH-4 "Go to album" opens that album by id', x.album && x.albumName === 'UXR Album' && /album\/al1\/tracks.*provider=deezer/.test(albumsAsked[0] || ''), albumsAsked[0]);
       await back();
       // Without an id: a search with an entry of its own.
       await page.evaluate(() => { const e = document.querySelector('#searchResults .clickable[data-search-type="artist"]'); delete e.dataset.artistId; window.scrollTo(0, 260); });

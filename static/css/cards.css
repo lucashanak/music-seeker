@@ -131,13 +131,14 @@
 .card-drag-handle:hover { color: var(--text); }
 .card-drag-handle:active { cursor: grabbing; }
 .card.lib-dragging { opacity: .5; }
-/* Follow (heart-outline) button, artist cards only. Sized to match the
+/* Follow (person-plus) button, artist cards only; in the accent colour, never the
+   like heart's red. Sized to match the
    kebab/like-btn 40x40 tap target (was 32x32 — the smallest tap target on
    the page, and permanently visible on touch devices). */
 .card-fav-btn { position: absolute; top: 8px; right: 8px; width: 40px; height: 40px; border-radius: 50%; background: rgba(0,0,0,.6); color: var(--text); border: none; display: flex; align-items: center; justify-content: center; opacity: 0; transition: all .2s; cursor: pointer; z-index: 3; font-size: 18px; }
 .card:hover .card-fav-btn { opacity: 1; }
-.card-fav-btn:hover { color: var(--danger); transform: scale(1.1); }
-.card-fav-btn.following { color: var(--danger); opacity: 1; }
+.card-fav-btn:hover { color: var(--accent); transform: scale(1.1); }
+.card-fav-btn.following { color: var(--accent); opacity: 1; }
 /* When the "In Library" badge occupies the top-right corner, shift the
    follow button left to clear it — mirrors the identical .like-btn rule in
    index.html's inline <style> (`.card.in-library .like-btn { right: 100px; }`)

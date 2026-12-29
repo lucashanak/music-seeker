@@ -153,7 +153,7 @@ async function onViewport(vp) {
       check(`${tag} the DJ page replaces the search page on screen, with the DJ's name and site`, info.page && !info.search && info.name === 'DJ Alexy' && /Mixcloud/.test(info.meta) && /mixcloud\.com\/alexy/.test(info.siteLink), JSON.stringify({ page: info.page, search: info.search, name: info.name, meta: info.meta }));
       check(`${tag} uploads newest first under the shared filters (quality >= 128 hides Upload 2, length >= 20 min hides Upload 4), page 2 followed`,
         JSON.stringify(info.titles) === JSON.stringify(['Upload 1', 'Upload 3', 'Upload 5', 'Upload 6']) && st.djPages.length === 2 && /page=1/.test(st.djPages[0]) && /page=2/.test(st.djPages[1]), JSON.stringify({ titles: info.titles, pages: st.djPages, status: info.status }));
-      check(`${tag} rows have Play and no Follow button nor DJ link of their own; the header says + Follow DJ`, info.playBtns === 4 && info.rowFollow === 0 && info.djLinksInRows === 0 && info.follow === '+ Follow DJ', JSON.stringify({ play: info.playBtns, rowFollow: info.rowFollow, links: info.djLinksInRows, follow: info.follow }));
+      check(`${tag} rows have Play and no Follow button nor DJ link of their own; the header says Follow DJ`, info.playBtns === 4 && info.rowFollow === 0 && info.djLinksInRows === 0 && info.follow === 'Follow DJ', JSON.stringify({ play: info.playBtns, rowFollow: info.rowFollow, links: info.djLinksInRows, follow: info.follow }));
       check(`${tag} opening the DJ page added exactly one history entry and no side scroll`, info.hist === h0 + 1 && await noSideScroll(), `${h0} -> ${info.hist}`);
     });
     await step('Play on a DJ page row plays that exact upload', async () => {
@@ -208,7 +208,7 @@ async function onViewport(vp) {
       await page.click('.confirm-ok');
       await page.waitForTimeout(700);
       const t1 = (await page.textContent('#mixDjFollow')).trim();
-      check(`${tag} confirming sends DELETE mixcloud/alexy and the header reads + Follow DJ`, st.deletes.includes('mixcloud/alexy') && t1 === '+ Follow DJ', JSON.stringify({ deletes: st.deletes, t1 }));
+      check(`${tag} confirming sends DELETE mixcloud/alexy and the header reads Follow DJ`, st.deletes.includes('mixcloud/alexy') && t1 === 'Follow DJ', JSON.stringify({ deletes: st.deletes, t1 }));
       await page.click('#mixDjFollow');
       await page.waitForTimeout(700);
       check(`${tag} Follow again: Following`, (await page.textContent('#mixDjFollow')).trim() === 'Following' && st.follows.some((f) => f.user_id === 'alexy'), '');

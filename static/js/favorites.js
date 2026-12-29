@@ -5,6 +5,7 @@ import { renderCollRows, collSkeleton } from './collrow.js';
 import { $, $$, esc, showToast } from './utils.js';
 import { apiJson } from './api.js';
 import { openModal } from './downloads.js';
+import { icon, paintFollow } from './icons.js';
 import { attachContextMenu, wasLongPress, makeKebabButton, buildActionsFor, searchForType } from './contextmenu.js';
 
 // ── Load Favorited Artist IDs ──
@@ -22,12 +23,12 @@ export async function toggleFavoriteArtist(item, btnEl) {
     if (isFollowing) {
       await apiJson(`/api/favorites/${item.id}`, { method: 'DELETE' });
       store.favoritedArtistIds.delete(item.id);
-      if (btnEl) { btnEl.classList.remove('following'); btnEl.innerHTML = '&#x2661;'; btnEl.title = 'Follow'; }
+      paintFollow(btnEl, false, { iconOnly: true });
       showToast(`Unfollowed ${item.name}`);
     } else {
       await apiJson('/api/favorites', { method: 'POST', body: { artist_id: item.id, name: item.name, image: item.image || '' } });
       store.favoritedArtistIds.add(item.id);
-      if (btnEl) { btnEl.classList.add('following'); btnEl.innerHTML = '&#x2665;'; btnEl.title = 'Unfollow'; }
+      paintFollow(btnEl, true, { iconOnly: true });
       showToast(`Following ${item.name}`);
     }
   } catch (e) {
@@ -55,7 +56,7 @@ export async function loadFavorites() {
       thumb: (a) => a.image || '',
       title: (a) => a.name,
       meta: (a) => (a.new_release ? a.new_release.name : (a.last_album_name || 'Artist')),
-      badges: (a) => `${a.new_release ? '<div class="fav-new-badge">NEW</div>' : ''}${a.auto_download ? '<div class="fav-auto-dl-badge" title="Auto-download enabled">&#x21E9; Auto</div>' : ''}`,
+      badges: (a) => `${a.new_release ? '<div class="fav-new-badge">NEW</div>' : ''}${a.auto_download ? '<div class="fav-auto-dl-badge" title="Auto-download enabled">Auto</div>' : ''}`,
       // #artistDetail lives inside #pageSearch, which is hidden while the
       // Library page is up — so the page has to come forward first, or the
       // detail renders into something nobody can see.
@@ -79,7 +80,7 @@ function _favoriteMenu(artist) {
   };
   const actions = buildActionsFor(item, 'artist', { isFavorite: true });
   actions.push({
-    label: 'Download options…', icon: '&#11015;',
+    label: 'Download options…', icon: icon('download'),
     onClick: () => openFavoriteModal(artist),
   });
   return { title: artist.name, actions };
@@ -115,7 +116,7 @@ export function init() {
     } catch (e) {
       showToast('Check failed: ' + e.message);
     } finally {
-      btn.textContent = 'Check Now';
+      btn.textContent = 'Check now';
       btn.disabled = false;
     }
   });

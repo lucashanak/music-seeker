@@ -164,7 +164,7 @@ export function mountEnergySort(container, playlistId, onRefresh) {
     const live = bar.querySelector('.es-live');
     if (live) live.textContent = _mode === 'playlist'
       ? 'Shown in playlist order'
-      : `Shown ${LABELS[_mode].toLowerCase()}. Play All plays this order; the list itself keeps playlist order.`;
+      : `Shown ${LABELS[_mode].toLowerCase()}. Play all plays this order; the list itself keeps playlist order.`;
   });
   parent.insertBefore(bar, el);
   _setMode(_mode, el);

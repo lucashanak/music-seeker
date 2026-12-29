@@ -17,6 +17,7 @@ import { store } from './store.js';
 import { linkTarget } from './searchlinks.js';
 import { getPlayerModule, playerModuleNow } from './player_active.js';
 import { isLiked, toggleLike } from './likes.js';
+import { icon } from './icons.js';
 import { cueAvailable, previewFromUi } from './cuemini.js';
 
 const LONG_PRESS_MS = 480;
@@ -230,11 +231,11 @@ export function attachContextMenu(rootEl, opts) {
 
 function _pushRadio(actions, it) {
   actions.push({
-    label: 'More like this', icon: '&#128251;',
+    label: 'More like this', icon: icon('radio'),
     onClick: () => import('./radio.js').then(m => m.startTrackRadio(it)),
   });
   actions.push({
-    label: 'More like this (calm)', icon: '&#127769;',
+    label: 'More like this (calm)', icon: icon('calm'),
     onClick: () => import('./radio.js').then(m => m.startTrackRadio(it, { vibe: 'calm' })),
   });
 }
@@ -252,9 +253,8 @@ export function buildActionsFor(item, type, context = {}) {
   const isTracklike = (type === 'track' || type === 'queue-track' || type === 'recommendation' || type === 'episode' || it.type === 'track');
 
   // Both of these append to the in-memory queue; the playlist is only where that
-  // queue happens to be mirrored. Calling it "Add to playlist" put it next to
-  // "Add to other playlist…", which really does add to a playlist, and the two
-  // read as the same action with different wording.
+  // queue happens to be mirrored. "Add to playlist…" below is the one that asks for
+  // a playlist, and it has its own icon.
   const addLabel = 'Add to queue';
 
   if (type === 'queue-track') {
@@ -265,11 +265,11 @@ export function buildActionsFor(item, type, context = {}) {
     const current = context.remote ? !!context.current : context.queueIndex === store.playerIndex;
     const eng = playerModuleNow();
     if (!current || (eng && eng.playingRec())) actions.push({
-      label: 'Play now', icon: '&#9654;',
+      label: 'Play now', icon: icon('play'),
       onClick: () => (context.remote ? _remoteRow('jump', context.queueIndex, it) : _playQueueIndex(context.queueIndex)),
     });
     if (!current) actions.push({
-      label: 'Play next', icon: '&#8595;',
+      label: 'Play next', icon: icon('playNext'),
       onClick: () => (context.remote ? _remoteRow('move_next', context.queueIndex, it) : _moveQueueAfterCurrent(context.queueIndex)),
     });
     // Not for the target's queue: the radio would start from this device.
@@ -277,58 +277,58 @@ export function buildActionsFor(item, type, context = {}) {
     actions.push({ divider: true });
   } else if (type === 'recommendation') {
     actions.push({
-      label: 'Play', icon: '&#9654;',
+      label: 'Play', icon: icon('play'),
       onClick: () => import('./recommendations.js').then(m => m.playRecIndex && m.playRecIndex(context.recIndex)),
     });
     actions.push({
-      label: addLabel, icon: '+',
+      label: addLabel, icon: icon('queueAdd'),
       onClick: () => _addToQueue([it]),
     });
     actions.push({
-      label: 'Play next', icon: '&#8595;',
+      label: 'Play next', icon: icon('playNext'),
       onClick: () => _playNext(it),
     });
     actions.push({ divider: true });
   } else if (isTracklike) {
     actions.push({
-      label: 'Play', icon: '&#9654;',
+      label: 'Play', icon: icon('play'),
       onClick: () => _playNow(it),
     });
     actions.push({
-      label: 'Play next', icon: '&#8595;',
+      label: 'Play next', icon: icon('playNext'),
       onClick: () => _playNext(it),
     });
     actions.push({
-      label: addLabel, icon: '+',
+      label: addLabel, icon: icon('queueAdd'),
       onClick: () => _addToQueue([it]),
     });
     _pushRadio(actions, it);
     actions.push({ divider: true });
   } else if (type === 'album') {
     actions.push({
-      label: 'Open album', icon: '&#128194;',
+      label: 'Open album', icon: icon('open'),
       onClick: () => openModal(it),
     });
     actions.push({
-      label: 'Play all (replace Up Next)', icon: '&#9654;',
+      label: 'Play all (replace Up Next)', icon: icon('play'),
       onClick: () => _playAlbumReplace(it),
     });
     actions.push({
-      label: 'Add all to queue', icon: '+',
+      label: 'Add all to queue', icon: icon('queueAdd'),
       onClick: () => _addAlbumToQueue(it),
     });
     actions.push({
-      label: 'Add all to playlist…', icon: '&#9776;',
+      label: 'Add all to playlist…', icon: icon('playlistAdd'),
       onClick: () => _addAlbumToNavidromePlaylist(it),
     });
     actions.push({ divider: true });
   } else if (type === 'artist') {
     actions.push({
-      label: 'Open artist', icon: '&#128100;',
+      label: 'Go to artist', icon: icon('artist'),
       onClick: () => _openArtist(it),
     });
     actions.push({
-      label: 'Play radio', icon: '&#128251;',
+      label: 'Play radio', icon: icon('radio'),
       onClick: () => _playArtistRadio(it),
     });
     // Derive follow state from the loaded favorites set so search-result cards
@@ -338,12 +338,12 @@ export function buildActionsFor(item, type, context = {}) {
     actions.push({ divider: true });
     if (following) {
       actions.push({
-        label: 'Unfollow', icon: '&#x2661;', danger: true,
+        label: 'Unfollow', icon: icon('unfollow'), danger: true,
         onClick: () => import('./favorites.js').then(m => m.toggleFavoriteArtist(it).then(() => import('./favorites.js').then(f => f.loadFavorites && f.loadFavorites()))),
       });
     } else {
       actions.push({
-        label: 'Follow', icon: '&#x2665;',
+        label: 'Follow', icon: icon('follow'),
         onClick: () => import('./favorites.js').then(m => m.toggleFavoriteArtist(it)),
       });
     }
@@ -354,25 +354,25 @@ export function buildActionsFor(item, type, context = {}) {
     // passes detailSource: null so closing it stays put.
     const detailSource = context.detailSource !== undefined ? context.detailSource : 'search';
     actions.push({
-      label: 'Open', icon: '&#128194;',
+      label: 'Open', icon: icon('open'),
       onClick: () => _openItem(it, detailSource),
     });
     actions.push({
-      label: 'Play all (replace Up Next)', icon: '&#9654;',
+      label: 'Play all (replace Up Next)', icon: icon('play'),
       onClick: () => _playPlaylistReplace(it),
     });
     actions.push({
-      label: 'Add all to queue', icon: '+',
+      label: 'Add all to queue', icon: icon('queueAdd'),
       onClick: () => _addPlaylistToQueue(it),
     });
     actions.push({
-      label: 'Add all to playlist…', icon: '&#9776;',
+      label: 'Add all to playlist…', icon: icon('playlistAdd'),
       onClick: () => _addPlaylistToNavidromePlaylist(it),
     });
     actions.push({ divider: true });
   } else if (type === 'show') {
     actions.push({
-      label: 'Open', icon: '&#128194;',
+      label: 'Open', icon: icon('open'),
       onClick: () => _openItem(it, context.detailSource !== undefined ? context.detailSource : 'search'),
     });
     actions.push({ divider: true });
@@ -382,7 +382,7 @@ export function buildActionsFor(item, type, context = {}) {
   if (isTracklike) {
     const liked = isLiked(it);
     actions.push({
-      label: liked ? 'Unlike' : 'Like', icon: liked ? '&#9829;' : '&#9825;',
+      label: liked ? 'Unlike' : 'Like', icon: icon(liked ? 'heartFull' : 'heart'),
       onClick: () => toggleLike(it),
     });
   }
@@ -390,7 +390,7 @@ export function buildActionsFor(item, type, context = {}) {
   // ── Add to Navidrome playlist (track-like) ──
   if (isTracklike) {
     actions.push({
-      label: 'Add to other playlist…', icon: '&#9776;',
+      label: 'Add to playlist…', icon: icon('playlistAdd'),
       onClick: () => _addToNavidromePlaylist(it),
     });
   }
@@ -398,7 +398,7 @@ export function buildActionsFor(item, type, context = {}) {
   // ── Preview in headphones (any track; hidden when the cue is unsupported / cast / remote) ──
   if (isTracklike && it.type !== 'episode' && type !== 'episode' && it.name && cueAvailable()) {
     actions.push({
-      label: 'Preview in headphones', icon: '&#127911;',
+      label: 'Preview in headphones', icon: icon('headphones'),
       onClick: () => previewFromUi(it, type === 'queue-track' ? context.queueIndex : undefined),
     });
   }
@@ -414,7 +414,7 @@ export function buildActionsFor(item, type, context = {}) {
     // The element the menu was opened from, read now: by the time the editor closes the
     // menu is gone and focus has fallen back to <body>.
     actions.push({
-      label: notOwned ? 'Cut a clip… (download it first)' : 'Cut a clip…', icon: '&#9986;',
+      label: notOwned ? 'Cut a clip… (download it first)' : 'Cut a clip…', icon: icon('cut'),
       disabled: notOwned,
       onClick: () => {
         const opener = _menuOpener;
@@ -428,22 +428,22 @@ export function buildActionsFor(item, type, context = {}) {
   // middle of every Library row's menu. The modal opens on the download itself.
   if ((isTracklike || type === 'album') && !(context.inLibrary || it.inLibrary)) {
     actions.push({
-      label: 'Download', icon: '&#11015;',
+      label: 'Download', icon: icon('download'),
       onClick: () => openModal(it, { intent: 'download' }),
     });
   }
 
-  // ── Show artist/album from a track ──
+  // ── Go to artist/album from a track ──
   if (isTracklike) {
     if (it.artist) {
       actions.push({
-        label: 'Show artist', icon: '&#128100;',
+        label: 'Go to artist', icon: icon('artist'),
         onClick: () => showArtist({ name: it.artist, id: it.artist_id, provider: it.provider }),
       });
     }
     if (it.album) {
       actions.push({
-        label: 'Show album', icon: '&#128189;',
+        label: 'Go to album', icon: icon('album'),
         onClick: () => showAlbum({
           name: it.album, id: it.album_id, artist: it.artist, artist_id: it.artist_id,
           provider: it.provider, image: it.image,
@@ -460,7 +460,7 @@ export function buildActionsFor(item, type, context = {}) {
     const copyBoth = (isTracklike || type === 'album') && !!it.artist && it.artist !== it.name;
     if (!actions[actions.length - 1]?.divider) actions.push({ divider: true });
     actions.push({
-      label: copyBoth ? 'Copy "Artist - Title"' : 'Copy name', icon: '&#128203;',
+      label: copyBoth ? 'Copy "Artist - Title"' : 'Copy name', icon: icon('copyText'),
       onClick: () => _copyInfo(it, copyBoth),
     });
   }
@@ -469,7 +469,7 @@ export function buildActionsFor(item, type, context = {}) {
   if (type === 'queue-track' && typeof context.queueIndex === 'number') {
     actions.push({ divider: true });
     actions.push({
-      label: 'Remove from queue', icon: '&times;', danger: true,
+      label: 'Remove from queue', icon: icon('close'), danger: true,
       onClick: () => (context.remote ? _remoteRow('remove', context.queueIndex, it) : _removeFromQueue(context.queueIndex)),
     });
     // When the queue is backed by a real (named) Navidrome playlist, also offer
@@ -482,7 +482,7 @@ export function buildActionsFor(item, type, context = {}) {
       const named = store.playlistMode.name !== 'Radio';
       actions.push({
         label: named && store.playlistMode.name ? `Remove from playlist "${store.playlistMode.name}"` : 'Remove from playlist',
-        icon: '&times;', danger: true,
+        icon: icon('close'), danger: true,
         onClick: () => _removeFromQueue(context.queueIndex, true),
       });
     }
@@ -490,7 +490,7 @@ export function buildActionsFor(item, type, context = {}) {
   if (type === 'recommendation' && typeof context.recIndex === 'number') {
     actions.push({ divider: true });
     actions.push({
-      label: 'Dismiss', icon: '&times;', danger: true,
+      label: 'Dismiss', icon: icon('close'), danger: true,
       onClick: () => import('./recommendations.js').then(m => m.dismissRec && m.dismissRec(context.recIndex)),
     });
   }
@@ -775,7 +775,7 @@ function _openArtist(item) {
 }
 
 // ── Public navigation helpers (reused by the now-playing UI) ──
-// Mirror the "Show artist" / "Show album" context-menu actions: navigate by
+// Mirror the "Go to artist" / "Go to album" context-menu actions: navigate by
 // id when available, otherwise fall back to a name search (same as the menu).
 // Jump to Search with the type preselected. Empty states use it to offer a way
 // out instead of only stating that there is nothing here.
@@ -844,7 +844,7 @@ export function makeKebabButton(resolveInfo, opts = {}) {
   btn.title = 'More';
   btn.setAttribute('aria-label', opts.label || 'More actions');
   btn.setAttribute('data-ctx-skip', '');
-  btn.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>';
+  btn.innerHTML = icon('more', 18);
   // Prevent the row/card click (play / open) from firing.
   btn.addEventListener('click', (e) => {
     e.preventDefault();

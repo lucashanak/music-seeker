@@ -118,12 +118,12 @@ function _renderPreloadStatus() {
   const mb = _fmtMB(bytes);
   if (done >= total) {
     el.textContent = `Set ready ✓ · ~${mb} MB`;
-    if (btn) btn.textContent = 'Clear ✕';
+    if (btn) btn.textContent = 'Clear';
     // Done — stop polling but keep the pins (blobs stay in memory for the set).
     _stopPreloadPoll();
   } else {
     el.textContent = `Preloaded ${done}/${total} · ~${mb} MB`;
-    if (btn) btn.textContent = 'Clear ✕';
+    if (btn) btn.textContent = 'Clear';
   }
 }
 
@@ -461,7 +461,7 @@ function _applyPanelMode() {
     }
   }
   const title = $('#fpDjPanelTitle');
-  if (title) title.textContent = isDj ? '🎛 Live DJ Controls' : 'Player';
+  if (title) title.textContent = isDj ? 'Live DJ controls' : 'Player';
   const btn = $('#fpDjPanelBtn');
   if (btn) {
     const label = isDj ? 'DJ controls' : 'Player settings';

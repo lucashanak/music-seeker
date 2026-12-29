@@ -1734,7 +1734,7 @@ function showControllingBanner() {
     banner.id = 'remoteControllingBanner';
     banner.className = 'remote-controlling-banner';
     banner.innerHTML = '<span class="rcb-text"></span><span class="rcb-next"></span>'
-      + '<button type="button" title="Stop controlling" aria-label="Stop controlling">⨯</button>';
+      + '<button type="button" title="Stop controlling" aria-label="Stop controlling">&times;</button>';
     banner.querySelector('button').addEventListener('click', exitRemoteMode);
     const bar = $('#playerBar');
     if (bar && bar.parentNode) bar.parentNode.insertBefore(banner, bar);

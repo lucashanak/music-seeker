@@ -3547,8 +3547,8 @@ export function init() {
         const deckEl = _activeDeckEl();
         const fromDevice = !!(deckEl && deckEl.src && deckEl.src.startsWith('blob:'));
         html += fromDevice
-          ? `<span class="src-badge device" title="Playing from device memory">📥 Device</span>`
-          : `<span class="src-badge live" title="Playing from live stream">☁ MP3</span>`;
+          ? `<span class="src-badge device" title="Playing from device memory">Device</span>`
+          : `<span class="src-badge live" title="Playing from live stream">MP3</span>`;
         // Now dot
         html += `<span class="prefetch-dot ${nowReady ? 'ready' : 'loading'}" title="Now"></span>`;
         // Next dot + progress

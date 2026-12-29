@@ -143,6 +143,9 @@ textarea.dlg-field { resize: vertical; }
 .modal-quick-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: stretch; margin-top: 10px; }
 .modal-quick-row #modalAddQueue { flex: 1; white-space: nowrap; }
 .modal-quick-row .like-btn { align-self: center; }
+/* The drawn icons are wider than the old glyphs: tighter here, or the last chip wraps alone. */
+.modal-quick-row .hero-ico { margin-right: 4px; }
+.modal-quick-row .modal-chip { padding-inline: 9px; }
 /* A phone has no room for all four in one line: queue first, the rest share the second. */
 @media (max-width: 640px) {
   .modal-quick-row #modalAddQueue { flex: 1 0 100%; }

@@ -681,16 +681,16 @@ ask for confirmation first. (The checkbox multi-select is a separate set, is
 still keyed by position, and still goes through `DELETE /tracks` — it removes a
 batch the user has just ticked off on screen, and has no per-row name to send.)
 
-### The Library hero is Play, + Add All, Shuffle and one ⋯
+### The Library hero is Play, Add all to queue, Shuffle and one ⋯
 
 A library playlist used to open on seven stacked buttons — Play All, Add All,
 Edit, Change cover, Duplicate, Merge and a red **Delete** no louder than Edit.
-The hero now carries Play All, **+ Add All** and Shuffle; the remaining five are
+The hero now carries Play all, **Add all to queue** and Shuffle; the remaining five are
 entries in a kebab (`_libPlaylistMenu` in `library.js`) and their handlers are
 the same functions, lifted out of `init()` rather than rewritten.
 
 **The second slot belongs to the additive action, and that is a rule, not a
-layout accident.** "+ Add All" has always sat there, so that is where the reach
+layout accident.** "Add all to queue" (once "+ Add All") has always sat there, so that is where the reach
 goes. Shuffle is not a neighbour of it in kind: it calls `playTracks`, which
 *discards the whole queue* and starts playing. A Shuffle promoted into that slot
 turns a years-old muscle-memory tap into the loss of a queue the user spent the

@@ -175,7 +175,7 @@ async function run(vp) {
       check('SEARCH-2 cancel sends nothing', st.downloads.length === before, `${st.downloads.length - before} POST`);
       await page.click('#downloadArtist'); await wait(400);
       await confirmAnswer(true);
-      await page.waitForFunction((n) => document.querySelector('#downloadArtist').textContent === 'Download All Albums', before); await wait(400);
+      await page.waitForFunction((n) => document.querySelector('#downloadArtist').textContent === 'Download all albums', before); await wait(400);
       const sent = st.downloads.slice(before);
       check('SEARCH-2 OK queues the not-owned releases only, no alert()', sent.length === 5 && !sent.some((d) => /album 0$/.test(d.title)) && st.alerts === 0, `${sent.length} POST, alerts ${st.alerts}`);
       if (await page.evaluate(() => window.__t.store.panelOpen)) { await page.evaluate(() => document.querySelector('#panelClose').click()); await wait(300); }

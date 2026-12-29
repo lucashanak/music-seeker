@@ -5,6 +5,7 @@ import { $, showToast } from './utils.js';
 import { apiJson } from './api.js';
 import { toggleFavoriteArtist } from './favorites.js';
 import { playRadio } from './upnext.js';
+import { iconLabel, paintFollow } from './icons.js';
 
 // ── Start Radio ──
 export async function startRadio(item) {
@@ -85,8 +86,8 @@ export function init() {
 
   // Artist detail: radio + follow buttons
   $('#downloadArtist').insertAdjacentHTML('afterend', `
-    <button class="btn-download btn-hero-secondary" id="radioArtist">&#x1f4fb; Radio</button>
-    <button class="btn-download btn-hero-secondary" id="followArtist">&#x2661; Follow</button>
+    <button class="btn-download btn-hero-secondary" id="radioArtist">${iconLabel('radio', 'Radio')}</button>
+    <button class="btn-download btn-hero-secondary" id="followArtist" title="Follow">${iconLabel('follow', 'Follow')}</button>
   `);
 
   $('#radioArtist').addEventListener('click', () => {
@@ -104,14 +105,12 @@ export function init() {
       if (isFollowing) {
         await apiJson(`/api/favorites/${store.currentArtistId}`, { method: 'DELETE' });
         store.favoritedArtistIds.delete(store.currentArtistId);
-        btn.innerHTML = '&#x2661; Follow';
-        btn.style.color = '';
+        paintFollow(btn, false);
         showToast(`Unfollowed ${name}`);
       } else {
         await apiJson('/api/favorites', { method: 'POST', body: { artist_id: store.currentArtistId, name, image: img } });
         store.favoritedArtistIds.add(store.currentArtistId);
-        btn.innerHTML = '&#x2665; Following';
-        btn.style.color = '#ef4444';
+        paintFollow(btn, true);
         showToast(`Following ${name}`);
       }
     } catch (e) {

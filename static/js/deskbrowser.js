@@ -105,7 +105,7 @@ function rowHtml(item, { qi = -1, ref = null, pos = '', chips = [], info, loaded
       <button class="dd-btn dd-mini dd-ic" type="button" data-act="cue" title="Listen in the headphones" aria-label="Listen in the headphones">${HP_SVG}</button>
       <button class="dd-btn dd-mini" type="button" data-act="next" title="Play this next">Next</button>${add}`;
   const open = !!acts && openKey === `${tab}|${pool.songKey(item)}`;
-  const more = acts ? `<button class="dd-btn dd-mini dd-ic dd-row-more" type="button" data-act="more" aria-expanded="${open}" title="More actions" aria-label="More actions">&#8943;</button>` : '';
+  const more = acts ? `<button class="dd-btn dd-mini dd-ic dd-row-more" type="button" data-act="more" aria-expanded="${open}" title="More actions" aria-label="More actions">&#8942;</button>` : '';
   const id = ref == null ? `data-qi="${qi}"` : `data-ref="${ref}"`;
   return `<div class="dd-row${now ? ' is-now' : ''}${next ? ' is-next' : ''}${deck ? ' is-loaded' : ''}${tags.length ? ' has-tags' : ''}${open ? ' dd-row-open' : ''}" role="listitem" ${id}>
     <span class="dd-row-pos">${pos}</span>

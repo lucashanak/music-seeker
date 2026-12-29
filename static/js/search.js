@@ -18,6 +18,7 @@ import { makeHeartButton } from './likes.js';
 import { setPlayContext } from './playcontext.js';
 import { parseSongLink } from './songlink.js';
 import { subLinkHtml } from './searchlinks.js';
+import { icon } from './icons.js';
 
 // ── Card Helper Functions ──
 // opts.hero: the top-result card. An artist gets a play button only there — it
@@ -43,21 +44,21 @@ export function cardDlBtn(item) {
 export function cardRadioBtn(item) {
   const type = item.type || 'track';
   if (type === 'playlist' || type === 'show' || type === 'episode') return '';
-  // Line icon like every other control on a card; the emoji rendered in the
-  // system font and sat a couple of pixels off the circle's centre.
-  return '<button class="card-radio-btn" title="Play Radio"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M20 7H7.6l4.6-1.9-.6-1.5L4.3 6.6A2 2 0 0 0 3 8.5V19a2 2 0 0 0 2 2h15a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2zm0 12H5V9h15v10zM7.5 11a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zm6 0h5v1.5h-5V11zm0 3h5v1.5h-5V14z"/></svg></button>';
+  return `<button class="card-radio-btn" title="Play radio" aria-label="Play radio">${icon('radio', 18)}</button>`;
 }
 
 export function cardAddPlBtn(item) {
   const type = item.type || 'track';
   if (type !== 'track') return '';
-  return '<button class="card-addpl-btn" title="Add to playlist"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M11 11V5h2v6h6v2h-6v6h-2v-6H5v-2z"/></svg></button>';
+  // Not a plus: a plus is "add to queue" everywhere (SEARCH-7, VISUAL-6). The player
+  // bar's button for the same action carries this icon too.
+  return `<button class="card-addpl-btn" title="Add to playlist" aria-label="Add to playlist">${icon('playlistAdd', 18)}</button>`;
 }
 
 export function cardFavBtn(item) {
   if ((item.type || 'track') !== 'artist') return '';
   const isFav = store.favoritedArtistIds.has(item.id);
-  return `<button class="card-fav-btn${isFav ? ' following' : ''}" title="${isFav ? 'Unfollow' : 'Follow'}">${isFav ? '&#x2665;' : '&#x2661;'}</button>`;
+  return `<button class="card-fav-btn${isFav ? ' following' : ''}" title="${isFav ? 'Unfollow' : 'Follow'}" aria-label="${isFav ? 'Unfollow' : 'Follow'} this artist">${icon(isFav ? 'following' : 'follow', 18)}</button>`;
 }
 
 // Deezer/iTunes both flag explicit lyrics; Spotify marks them with the same
@@ -333,7 +334,7 @@ export function restoreSearch() {
 }
 
 // ── A search opened from a link has a history entry of its own ──
-// "Show artist", "Show album" and the names under a title used to replace the query in
+// "Go to artist", "Go to album" and the names under a title used to replace the query in
 // place: Back then left the search the user came from. The entry being left keeps its
 // query, type and scroll; the new one keeps its own, so Back and Forward both restore.
 // `origin` (spotify.js detailOrigin) describes the detail just closed for this search. One
@@ -438,7 +439,7 @@ function _recentSearchesHtml() {
     // → addRecentSearch → localStorage → here).
     + list.map(q => `<div class="recent-item">
         <button type="button" class="recent-item-q" data-recent-q="${escAttr(q)}">${esc(q)}</button>
-        <button type="button" class="recent-item-del" data-recent-del="${escAttr(q)}" title="Remove" aria-label="Remove ${escAttr(q)}">&#x2715;</button>
+        <button type="button" class="recent-item-del" data-recent-del="${escAttr(q)}" title="Remove" aria-label="Remove ${escAttr(q)}">&times;</button>
       </div>`).join('')
     + '</div>';
 }
@@ -937,7 +938,10 @@ function _renderNoResults(q) {
 
 export function setSearchType(type) {
   store.searchType = type;
-  $$('.type-btn[data-type]').forEach(b => b.classList.toggle('active', b.dataset.type === type));
+  $$('.type-btn[data-type]').forEach(b => {
+    b.classList.toggle('active', b.dataset.type === type);
+    b.setAttribute('aria-pressed', String(b.dataset.type === type));
+  });
 }
 
 // A page that did not arrive used to look like the end of the results.

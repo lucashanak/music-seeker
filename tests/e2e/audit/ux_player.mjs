@@ -448,10 +448,10 @@ async function run(vp, engine) {
     const from = (await flags()).page;
     await openFull();
     if (vp === 'phone') { await page.evaluate(() => document.querySelector('#fpQueueTop').click()); await wait(500); }
-    await page.evaluate((l) => { document.querySelectorAll(`${l} .queue-item .kebab-btn`)[4].click(); [...document.querySelectorAll('.ctx-menu .ctx-menu-item')].find((x) => /Show artist/.test(x.textContent)).click(); }, vp === 'phone' ? '#fpQueuePanelList' : '#fpQueueList');
+    await page.evaluate((l) => { document.querySelectorAll(`${l} .queue-item .kebab-btn`)[4].click(); [...document.querySelectorAll('.ctx-menu .ctx-menu-item')].find((x) => /Go to artist/.test(x.textContent)).click(); }, vp === 'phone' ? '#fpQueuePanelList' : '#fpQueueList');
     await wait(1000);
     const there = await flags();
-    check(`${tag}: "Show artist" on a queue row uncovers the results`, from === 'discover' && there.page === 'search' && !there.full && !there.queue && there.at === 'search', JSON.stringify(there));
+    check(`${tag}: "Go to artist" on a queue row uncovers the results`, from === 'discover' && there.page === 'search' && !there.full && !there.queue && there.at === 'search', JSON.stringify(there));
     await page.goBack(); await wait(600);
     const again = await flags();
     check(`${tag}: … and one Back returns to the page it came from`, again.page === 'discover' && !again.full && !again.queue, JSON.stringify(again));

@@ -16,6 +16,7 @@ import {
   MIX_SOURCES, applyMixFilters, normalizeFilters, qualityClass, fmtMixDuration,
 } from './mixfilter.js';
 import { settleStarted } from './mixjobs.js';
+import { iconLabel } from './icons.js';
 import { mergeDjs, djMeta, djInitials, nextFeedPoll } from './mixdjs.js';
 
 const FILTER_KEY = 'ms_mix_filters';
@@ -85,7 +86,7 @@ function isFollowed(source, uid) {
   return _follows.some((f) => f.source === source && f.user_id === uid);
 }
 
-const dlLabel = (it) => (_started.has(it.url) ? 'Downloading…' : '&#8681; Download');
+const dlLabel = (it) => (_started.has(it.url) ? 'Downloading…' : iconLabel('download', 'Download'));
 
 /** One result row — the same for search results and a DJ's uploads. */
 function resultRow(it, idx, { showFollow = true, djLink = false } = {}) {
@@ -122,7 +123,7 @@ function resultRow(it, idx, { showFollow = true, djLink = false } = {}) {
       <div class="mix-actions">
         <button type="button" class="import-btn import-btn-primary mix-play" data-act="play" aria-label="Play ${escAttr(it.title)}">&#9654; Play</button>
         <button type="button" class="import-btn mix-dl" data-act="download"${it.in_library || _started.has(it.url) ? ' disabled' : ''}>${dlLabel(it)}</button>
-        ${canFollow ? `<button type="button" class="import-btn mix-follow-btn" data-act="follow"${followed ? ' disabled' : ''}>${followed ? 'Following' : '+ Follow DJ'}</button>` : ''}
+        ${canFollow ? `<button type="button" class="import-btn mix-follow-btn" data-act="follow"${followed ? ' disabled' : ''}>${followed ? 'Following' : iconLabel('follow', 'Follow DJ')}</button>` : ''}
       </div>
     </div>`;
 }
@@ -187,7 +188,7 @@ async function downloadMix(it, btn) {
   } catch (e) {
     _started.delete(it.url);
     btn.disabled = false;
-    btn.innerHTML = '&#8681; Download';
+    btn.innerHTML = iconLabel('download', 'Download');
     showToast('Download failed: ' + (e.message || 'error'), true);
   }
 }
@@ -267,7 +268,7 @@ function djCard(d, i) {
         </span>
       </button>
       ${also}
-      <button type="button" class="import-btn mix-follow-btn" data-act="follow"${followed ? ' disabled' : ''}>${followed ? 'Following' : '+ Follow DJ'}</button>
+      <button type="button" class="import-btn mix-follow-btn" data-act="follow"${followed ? ' disabled' : ''}>${followed ? 'Following' : iconLabel('follow', 'Follow DJ')}</button>
     </div>`;
 }
 
@@ -929,7 +930,7 @@ function refreshDjHeader() {
   if (!btn) return;
   const followed = isFollowed(_djOpen.dj.source, _djOpen.dj.user_id);
   btn.disabled = false;
-  btn.textContent = followed ? 'Following' : '+ Follow DJ';
+  btn.innerHTML = followed ? 'Following' : iconLabel('follow', 'Follow DJ');
   btn.title = followed ? 'Click to unfollow' : '';
 }
 
@@ -996,8 +997,8 @@ export async function refreshMixLibrary() {
           </div>
           <div class="mix-actions">
             <button type="button" class="import-btn import-btn-primary" data-act="play" aria-label="Play ${escAttr(m.title)}">&#9654; Play</button>
-            <button type="button" class="import-btn" data-act="cut" data-cut-key="${escAttr(m.dj + '/' + m.file)}" aria-label="Cut a clip from ${escAttr(m.title)}">&#9986; Cut</button>
-            <button type="button" class="btn-delete-ep" data-act="delete" aria-label="Delete ${escAttr(m.title)}">&#128465; Delete</button>
+            <button type="button" class="import-btn" data-act="cut" data-cut-key="${escAttr(m.dj + '/' + m.file)}" aria-label="Cut a clip from ${escAttr(m.title)}">${iconLabel('cut', 'Cut')}</button>
+            <button type="button" class="btn-delete-ep" data-act="delete" aria-label="Delete ${escAttr(m.title)}">${iconLabel('trash', 'Delete')}</button>
           </div>
         </div>`).join('')}
     </div>`).join('');
