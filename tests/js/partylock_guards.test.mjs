@@ -10,7 +10,7 @@ register('data:text/javascript,' + encodeURIComponent(`
     'partylock.js': "import { store } from './store.js'; const L = globalThis.__lock;" +
       "export const isOn = () => L.on; export function setOn(v) { L.on = v; } export function init() {}" +
       "export const shouldAsk = () => L.on && !store.remoteTarget && !store.deskControlling && store.playerQueue.length > 0 && store.playerIndex >= 0;" +
-      "const ask = (kind) => (o = {}) => { L.asked.push({ kind, ...o }); return Promise.resolve().then(() => { if (L.during) L.during(); return L.answer; }); };" +
+      "const ask = (kind) => (o = {}) => { L.asked.push({ kind, ...o }); return Promise.resolve().then(async () => { if (L.during) await L.during(); return L.answer; }); };" +
       "export const askReplace = ask('replace'), askSkip = ask('skip'), askClear = ask('clear');",
     'player_active.js': "export const getPlayerModule = async () => globalThis.__engine; export const playerModuleNow = () => globalThis.__engine; export const getPlayerEngine = () => 'classic';",
     'djdesk.js': "export function init() {} export function openDesk() {} export function closeDesk() {} export function isDeskOpen() { return false; }",
@@ -67,7 +67,7 @@ before(async () => {
     const u = String(url);
     const body = u.includes('/upnext') ? { id: 'U', name: '__upnext_x', tracks: [] }
       : u.includes('/library/radio') ? { id: 'R', name: '__radio_x' }
-      : { tracks: [T('n1'), T('n2')], recommendations: [T('n1'), T('n2')] };
+      : { tracks: (lock.rows || ['n1', 'n2']).map(T) };
     return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => body, text: async () => '' };
   };
   process.on('unhandledRejection', () => {});
@@ -219,6 +219,30 @@ test('the autoplay pick is never asked about; a click on a recommendation is', a
   lock.answer = true;
   await Rec.playRecIndex(1); await settle();
   assert.deepEqual(played, ['rec:n2']);
+});
+
+test('a recommendation still plays when the list was reloaded under the question', async () => {
+  const { reset, state } = Rec._internals;
+  const load = async () => { reset(); await Rec.playNextRec(); await settle(); played.length = 0; };
+  lock.answer = true;
+  for (const left of [['n1', 'n2'], ['other']]) {      // new objects; the pick is gone
+    lock.rows = null;
+    await load();
+    lock.rows = left;
+    lock.during = load;
+    await Rec.playRecIndex(1); await settle();
+    assert.deepEqual(played, ['rec:n2'], left.join());
+    assert.equal(state().cache[state().cursor].name, 'n2', left.join());
+  }
+  lock.rows = null;
+});
+
+test('menu: Play, allowed, replaces the queue and leaves the named playlist alone', async () => {
+  lock.answer = true;
+  await act('Play', 'track', T('n')); await settle();
+  assert.deepEqual(store.playerQueue.map((t) => t.name), ['n']);
+  assert.equal(store.playlistMode?.name, 'Up Next');
+  assert.deepEqual(played, ['n'], 'no append into the playing playlist');
 });
 
 test('Library: Play All and Shuffle ask before the playlist becomes the context', async () => {

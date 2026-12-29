@@ -568,7 +568,8 @@ export function showPlaylistFormModal({ title = 'Playlist', name = '', descripti
 
 // Confirmation modal — replaces window.confirm(). Resolves true (OK) / false
 // (cancel/escape/backdrop). The OK button uses the danger (red) style by default.
-export function showConfirmModal(title, message = '', { okLabel = 'Delete', danger = true } = {}) {
+// settleMs: pointer clicks this soon after opening are ignored (the second tap of a double tap).
+export function showConfirmModal(title, message = '', { okLabel = 'Delete', danger = true, settleMs = 0 } = {}) {
   if (dialogOpen('confirm')) return Promise.resolve(false);
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
@@ -601,9 +602,11 @@ export function showConfirmModal(title, message = '', { okLabel = 'Delete', dang
       else if (e.key === 'Enter') { e.preventDefault(); done(!danger); }
     };
     document.addEventListener('keydown', onKey);
-    modal.querySelector('.confirm-ok').addEventListener('click', () => done(true));
-    modal.querySelector('.confirm-cancel').addEventListener('click', () => done(false));
-    overlay.addEventListener('click', (e) => { if (e.target === overlay) done(false); });
+    const opened = Date.now();
+    const early = (e) => e.detail > 0 && Date.now() - opened < settleMs;
+    modal.querySelector('.confirm-ok').addEventListener('click', (e) => { if (!early(e)) done(true); });
+    modal.querySelector('.confirm-cancel').addEventListener('click', (e) => { if (!early(e)) done(false); });
+    overlay.addEventListener('click', (e) => { if (e.target === overlay && !early(e)) done(false); });
     pushDialog(entry, overlay);
     setTimeout(() => { modal.querySelector(danger ? '.confirm-cancel' : '.confirm-ok').focus(); }, 30);
   });

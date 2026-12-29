@@ -26,6 +26,7 @@ import { createSeekNudger } from './seekkeys.js';
 import { canListen } from './cuesignal.js';
 import { uaLabel, deviceLabel, orderDevices, controllersOf } from './devicelist.js';
 import { ab as _androidBridge } from './androidbridge.js';
+import { shouldAsk, askSkip } from './partylock.js';
 import { devicesTitle, offerSpeakers, speakersSection } from './playelsewhere.js';
 
 // Modules owned by other files are loaded lazily and called through optional
@@ -1489,9 +1490,12 @@ function renderDevicesPanel() {
   _panelHtml = html;
   panel.innerHTML = html;
   $$('[data-remote-action]', panel).forEach(btn => {
-    btn.addEventListener('click', (e) => {
+    btn.addEventListener('click', async (e) => {
       const act = btn.getAttribute('data-remote-action');
       const id = btn.getAttribute('data-remote-id');
+      // Party lock: both end the music on this device.
+      if ((act === 'control' || act === 'transfer') && shouldAsk()
+        && !(await askSkip({ title: _devName(id), okLabel: act === 'control' ? 'Control' : 'Send' }))) return;
       if (act === 'control') enterRemoteMode(id);
       else if (act === 'transfer') transferTo(id);
       else if (act === 'stop') exitRemoteMode();

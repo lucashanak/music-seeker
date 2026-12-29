@@ -1,5 +1,6 @@
 // partylock.js — "Party lock": while it is on, a click on a track, an album or a playlist
 // asks before it replaces the playing queue. It belongs to the device it is switched on at.
+// Playback controls (pause, next/previous and the cover swipe, seek, volume) never ask.
 //
 // Callers keep the unlocked path synchronous (browsers want play() inside the tap):
 //   if (shouldAsk() && !(await askReplace({ tracks, title }))) return;
@@ -55,7 +56,7 @@ export function askReplace({ tracks = null, title = '' } = {}) {
   if (!shouldAsk()) return Promise.resolve(true);
   if (dialogOpen('partylock')) return Promise.resolve(false);
   const known = !!(tracks && tracks.length);
-  const name = title || (known && tracks[0].name) || '';
+  const name = title || (known && tracks.length === 1 && tracks[0].name) || '';
   const n = known && tracks.length > 1 ? _count(tracks.length) : '';
   const what = !name || name === n ? (n ? `Playing ${n}` : 'This') : `“${name}”${n && ` (${n})`}`;
   return new Promise((resolve) => {
@@ -112,16 +113,16 @@ export function askReplace({ tracks = null, title = '' } = {}) {
   });
 }
 
-/** Leaving the playing track for another row, or by removing its own row.
+/** Leaving the playing track for another row or another device, or by removing its own row.
  *  A danger confirm on purpose: the resting focus and Enter are Cancel. */
 export function askSkip({ title = '', okLabel = 'Play now' } = {}) {
   if (!shouldAsk()) return Promise.resolve(true);
-  return showConfirmModal(TITLE, `${title ? `“${title}”: ` : ''}the track playing now would stop at once.`, { okLabel });
+  return showConfirmModal(TITLE, `${title ? `“${title}”: ` : ''}the track playing now would stop at once.`, { okLabel, settleMs: SETTLE_MS });
 }
 
 export function askClear() {
   if (!shouldAsk()) return Promise.resolve(true);
-  return showConfirmModal(TITLE, 'Clearing the queue stops the music.', { okLabel: 'Clear the queue' });
+  return showConfirmModal(TITLE, 'Clearing the queue stops the music.', { okLabel: 'Clear the queue', settleMs: SETTLE_MS });
 }
 
 // ── The padlock in the full player and the mark in the player bar ──

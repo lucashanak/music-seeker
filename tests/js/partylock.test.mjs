@@ -158,10 +158,12 @@ test('Enter is Play next, never Replace; a held Enter is nothing', async () => {
   assert.equal(dialog().querySelector('.plock-add'), null);
   key('Enter');
   assert.equal(await p, false);
-  p = P.askReplace({ tracks: [T('y'), T('z')], title: '2 tracks' });
-  assert.match(dialog().innerHTML, />Playing 2 tracks would/);
-  key('Escape');
-  await p;
+  for (const title of ['2 tracks', '']) {   // a list without a title is not called by its first song
+    p = P.askReplace({ tracks: [T('y'), T('z')], title });
+    assert.match(dialog().innerHTML, />Playing 2 tracks would/);
+    key('Escape');
+    await p;
+  }
 });
 
 test('the second tap of a double tap does not answer; a second question answers false', async () => {
@@ -182,6 +184,21 @@ test('skip and clear are confirms resting on Cancel', async () => {
     assert.equal(await p, false);
     p = ask();
     dialog().querySelector('.confirm-ok').fire('click');
+    assert.equal(await p, true);
+  }
+});
+
+test('the second tap of a double tap does not answer skip and clear either', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'] });
+  for (const ask of [() => P.askSkip({ title: 'z' }), () => P.askClear()]) {
+    const p = ask();
+    const ok = dialog().querySelector('.confirm-ok');
+    ok.fire('click', { detail: 1 });
+    dialog().querySelector('.confirm-cancel').fire('click', { detail: 1 });
+    document.body.children[0].fire('click', { detail: 2 });
+    assert.equal(store.dialogStack.length, 1);
+    t.mock.timers.tick(400);
+    ok.fire('click', { detail: 1 });
     assert.equal(await p, true);
   }
 });

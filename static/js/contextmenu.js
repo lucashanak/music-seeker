@@ -507,7 +507,16 @@ function _addToQueue(items) {
 }
 
 async function _playNow(item) {
-  if (shouldAsk() && !(await askReplace({ tracks: [item], title: item.name || '' }))) return;
+  if (shouldAsk()) {
+    if (!(await askReplace({ tracks: [item], title: item.name || '' }))) return;
+    // The answer was "Replace the queue"; addToQueue below appends, and writes the track
+    // into a named playlist that is playing.
+    const u = await import('./upnext.js');
+    store.playlistMode = null;
+    await u.initUpNext();
+    u.playTracks([item], 0, { allowed: true });
+    return;
+  }
   getPlayerModule().then(m => m.addToQueue([item], true));
 }
 

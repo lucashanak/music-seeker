@@ -367,6 +367,51 @@ test('PLAYER-12: the popover lists speakers under the devices; not in local mode
   } finally { speakers = []; store.deviceOutputMode = 'default'; panel.style.display = 'none'; }
 });
 
+test('Party lock: Control and Send to ask first; a refusal sends nothing and keeps the music', async () => {
+  await startAsTarget();
+  const panel = elFor('#remoteDevicesPanel'), create = document.createElement;
+  const btns = ['control', 'transfer'].map((act) => {
+    const b = new FakeEl('button');
+    b.setAttribute('data-remote-action', act); b.setAttribute('data-remote-id', 'dev-tgt');
+    return b;
+  });
+  const parts = {};
+  document.createElement = (tag) => {
+    const e = create(tag);
+    e.querySelector = (s) => (parts[s] = new FakeEl('button'));
+    return e;
+  };
+  panel.querySelectorAll = () => btns;
+  localStorage.setItem('ms_party_lock', '1');
+  try {
+    panel.style.display = 'none'; panel.innerHTML = '';
+    elFor('#playerDevicesBtn').dispatchEvent(new Event('click'));
+    await tick(30);
+    for (const b of btns) {
+      calls.length = 0;
+      b.dispatchEvent(new Event('click'));
+      await settle();
+      assert.equal(store.dialogStack.at(-1)?.kind, 'confirm', b.attrs['data-remote-action']);
+      store.dialogStack.at(-1).cancel(true);
+      await settle();
+      assert.equal(store.remoteTarget, null);
+      assert.deepEqual(remoteCmds(), []);
+    }
+    btns[0].dispatchEvent(new Event('click'));
+    await settle();
+    parts['.confirm-ok'].dispatchEvent(new Event('click'));
+    await settle();
+    assert.equal(store.remoteTarget, 'dev-tgt');
+  } finally {
+    localStorage.removeItem('ms_party_lock');
+    document.createElement = create;
+    delete panel.querySelectorAll;
+    store.dialogStack.length = 0;
+    panel.style.display = 'none';
+    R.stopRemote();
+  }
+});
+
 // ═════════════════════════════════════════════════════════════════════════════
 // B5 — adding to the queue on a controller
 // ═════════════════════════════════════════════════════════════════════════════

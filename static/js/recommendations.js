@@ -586,8 +586,12 @@ function _queuedByAutoplay() {
 
 // Party lock: resolves to the pick's place by the time it is answered, or -1.
 async function _askRec(track) {
-  const ok = await askReplace({ tracks: [track], title: track.name || '' });
-  return ok ? recsCache.indexOf(track) : -1;
+  if (!(await askReplace({ tracks: [track], title: track.name || '' }))) return -1;
+  // The list may have been reloaded under the question: new objects, or the pick is gone.
+  const k = _key(track);
+  const at = recsCache.findIndex(t => _key(t) === k);
+  if (at < 0) recsCache.unshift(track);
+  return Math.max(at, 0);
 }
 
 export async function playRecIndex(idx) {
