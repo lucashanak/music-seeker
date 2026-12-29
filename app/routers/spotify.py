@@ -1,6 +1,8 @@
 import time
 import secrets
 
+import httpx
+
 from fastapi import APIRouter, HTTPException, Depends, Request
 from fastapi.responses import RedirectResponse
 
@@ -25,45 +27,62 @@ def _build_base_url(request: Request) -> str:
     return base
 
 
+async def _user_data(call):
+    """A user-library call, with Spotify's refusals named instead of a bare 500.
+
+    A per-user refresh token that Spotify revoked answers the token request with
+    400 invalid_grant; services/spotify.py deliberately does not latch that (it is
+    one user's, not the app's), so it reached here as an HTTPStatusError and every
+    visit to the Library's Spotify tab was a 500 with a traceback in the log."""
+    try:
+        return await call
+    except httpx.HTTPStatusError as e:
+        body = (e.response.text or "") if e.response is not None else ""
+        if e.response is not None and e.response.status_code == 400 and "invalid_grant" in body:
+            raise HTTPException(409, "Your Spotify connection was revoked — reconnect Spotify in Settings")
+        status = e.response.status_code if e.response is not None else 0
+        raise HTTPException(502, f"Spotify refused the request (HTTP {status})")
+
+
 @router.get("/playlists")
 async def get_playlists(user: dict = Depends(auth.get_current_user)):
     creds = _user_spotify_creds(user)
-    playlists = await spotify_service.get_user_playlists(creds=creds)
+    playlists = await _user_data(spotify_service.get_user_playlists(creds=creds))
     return {"playlists": playlists}
 
 
 @router.get("/liked")
 async def get_liked_tracks(user: dict = Depends(auth.get_current_user)):
     creds = _user_spotify_creds(user)
-    data = await spotify_service.get_liked_tracks(creds=creds)
+    data = await _user_data(spotify_service.get_liked_tracks(creds=creds))
     return data
 
 
 @router.get("/playlist/{playlist_id}/tracks")
 async def get_playlist_tracks(playlist_id: str, user: dict = Depends(auth.get_current_user)):
     creds = _user_spotify_creds(user)
-    data = await spotify_service.get_playlist_tracks(playlist_id, creds=creds)
+    data = await _user_data(spotify_service.get_playlist_tracks(playlist_id, creds=creds))
     return data
 
 
 @router.get("/albums")
 async def get_saved_albums(user: dict = Depends(auth.get_current_user)):
     creds = _user_spotify_creds(user)
-    albums = await spotify_service.get_saved_albums(creds=creds)
+    albums = await _user_data(spotify_service.get_saved_albums(creds=creds))
     return {"albums": albums}
 
 
 @router.get("/artists")
 async def get_followed_artists(user: dict = Depends(auth.get_current_user)):
     creds = _user_spotify_creds(user)
-    artists = await spotify_service.get_followed_artists(creds=creds)
+    artists = await _user_data(spotify_service.get_followed_artists(creds=creds))
     return {"artists": artists}
 
 
 @router.get("/shows")
 async def get_saved_shows(user: dict = Depends(auth.get_current_user)):
     creds = _user_spotify_creds(user)
-    shows = await spotify_service.get_saved_shows(creds=creds)
+    shows = await _user_data(spotify_service.get_saved_shows(creds=creds))
     return {"shows": shows}
 
 
