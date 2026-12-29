@@ -150,6 +150,7 @@ async function wide(name, vp) {
     check('layout', g.layout === vp.layout && !g.bad.length && g.scroll <= 0, g);
     check('art-square-unclipped', Math.abs(g.art[0] - g.art[1]) <= 1 && g.art[0] >= vp.art && !g.clipped, g.art.join('x'));
     if (three) check('three-columns', g.queue >= 360 && g.finder >= 300 && g.side[0] === (name === 'monitor' ? 900 : 724), [g.player, g.queue, g.finder]);
+    if (vp.layout === 'stack') check('player-at-the-bottom', await page.evaluate(() => document.querySelector('#fpQueueSide').getBoundingClientRect().bottom <= document.querySelector('.fp-player-side').getBoundingClientRect().top + 1));
     if (vp.layout === 'stack') check('panel-height', g.side[1] >= vp.height * 0.42 && g.side[0] === vp.width, g.side.join('x'));
     check('titles-readable', g.title >= 110, g.title);
     check('queue-at-playing', await T_(() => { const l = document.querySelector('#fpQueueList').getBoundingClientRect(), n = document.querySelector('#fpQueueList .now-playing').getBoundingClientRect(); return n.height && n.top >= l.top - 1 && n.bottom <= l.bottom + 1; }));

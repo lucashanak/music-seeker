@@ -30,13 +30,16 @@
   grid-template: "player side" minmax(0, 1fr) / minmax(0, 1fr) clamp(340px, 32vw, 480px);
 }
 .full-player[data-fp-layout="three"] { grid-template-columns: minmax(0, 1fr) calc(var(--fp-queue-w) + var(--fp-finder-w)); }
-.full-player[data-fp-layout="stack"] { grid-template: "player" min(56%, 660px) "side" minmax(0, 1fr) / minmax(0, 1fr); }
+/* Portrait: the lists on top, the player at the bottom, under the thumbs. */
+.full-player[data-fp-layout="stack"] { grid-template: "side" minmax(0, 1fr) "player" min(56%, 660px) / minmax(0, 1fr); }
 
 .full-player:not([data-fp-layout="phone"]) .fp-backdrop { display: block; }
 .full-player:not([data-fp-layout="phone"]) .fp-queue-side {
   grid-area: side; display: flex; position: relative; z-index: 1; min-width: 0; background: rgba(10,10,16,.75);
 }
-.full-player[data-fp-layout="stack"] .fp-queue-side { border-left: none; border-top: 1px solid var(--border); }
+.full-player[data-fp-layout="stack"] .fp-queue-side { border-left: none; border-bottom: 1px solid var(--border); padding-top: env(safe-area-inset-top, 0px); }
+/* The macOS app draws its window buttons over the page; here they would lie on the tabs. */
+.full-player.mac-app[data-fp-layout="stack"] .fp-queue-side { padding-top: 24px; }
 /* The cover shines through behind the texts, and it may be white: one brighter grey for all of
    them keeps 4.5:1 on it (the scrim is in player.css). */
 .full-player:not([data-fp-layout="phone"]) .fp-player-side {
