@@ -10,6 +10,7 @@ import { renderQueue, shuffleNext, shufflePrev, peekShuffleNext, adoptShuffleInd
 import { syncFullPlayer, syncMuteUI, syncSourceLabel } from './fullplayer.js';
 import { getCachedUrl, waitForCache, prefetchUpcoming, cleanup as prefetchCleanup, pausePrefetch, resumePrefetch, streamQuality } from './prefetch.js';
 import * as cast from './cast.js';
+import { removePlayingFromPlaylist } from './plremove.js';
 import { ab as _ab, abPlay, abPause, abStop } from './androidbridge.js';
 import { createSeekNudger, arrowIntent, remoteKeyCommand, paintPosition, spaceForFocused } from './seekkeys.js';
 
@@ -1484,32 +1485,14 @@ export function init() {
     if (!item || !store.playlistMode) return;
     const at = playlistIndex(idx);
     if (at == null) { showToast('Not in this playlist'); return; }
-    try {
-      const cleanName = _decodeEntities(item.name || '');
-      const cleanArtist = _decodeEntities(item.artist || '');
-      await apiJson(`/api/library/playlist/${store.playlistMode.id}/remove-by-name`, {
-        method: 'POST', body: { name: cleanName, artist: cleanArtist, index: at },
-      });
-      showToast(`Removed from ${store.playlistMode.name}`);
-      // Mirror the backend removal in the local queue / now-playing UI.
-      if (idx >= 0 && idx < store.playerQueue.length) {
-        const wasCurrent = (idx === store.playerIndex);
-        store.playerQueue.splice(idx, 1);
-        if (idx < store.playerIndex) store.playerIndex--;
-        else if (wasCurrent) {
-          if (store.playerIndex >= store.playerQueue.length) store.playerIndex = store.playerQueue.length - 1;
-          if (store.playerIndex >= 0) {
-            try { if (audio) audio.pause(); } catch (e) {}
-            loadAndPlay();
-          } else {
-            // Queue emptied: stop the track that was just removed.
-            try { if (audio) audio.pause(); } catch (e) {}
-          }
-        }
-        renderQueue();
-        saveQueueDebounced();
-      }
-    } catch (e) { showToast('Failed: ' + (e.message || '')); }
+    // By (index, song id), with Undo. The row stays in the queue (marked as not in the
+    // playlist), so the track playing now is not cut off — it used to be spliced out
+    // and the next song started at once.
+    await removePlayingFromPlaylist({
+      api: apiJson, toast: showToast, pl: store.playlistMode, item, at,
+      cleanName: _decodeEntities(item.name || ''), cleanArtist: _decodeEntities(item.artist || ''),
+      onChange: () => { renderQueue(); saveQueueDebounced(); },
+    });
   }
   $('#playerRemoveFromPlaylist').addEventListener('click', _removeFromPlaylist);
   if ($('#fpRemoveFromPlaylist')) $('#fpRemoveFromPlaylist').addEventListener('click', _removeFromPlaylist);

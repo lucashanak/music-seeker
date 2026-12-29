@@ -12,6 +12,7 @@ import { syncFullPlayer, syncSourceLabel } from './fullplayer.js';
 import { getCachedUrl, waitForCache, getStatus as getPrefetchStatus, prefetchTrack, cleanup as prefetchCleanup, pausePrefetch, abortStale, keyFor as prefetchKey, resumePrefetch, streamQuality, setUpcomingProvider } from './prefetch.js';
 import { fetchDjData, scheduleDjTransitionV3, resetDeckAfterTransitionV3, scheduleDjTransition, resetDeckAfterTransition, findCrossfadeStartBeat, findCrossfadeStartDownbeat, pickSmartNext, markPlayed, resetSmartQueuePlayed, rankSmartCandidates, CrossfadeBeatSyncV3, IS_WEBKIT, webkitCrossfadeDuration, resolveTransitionStyle, dropCutLead, clearPendingSeek, fadeBeatsFor } from './djmix.js';
 import * as deskpool from './deskpool.js';
+import { removePlayingFromPlaylist } from './plremove.js';
 import * as deskdata from './deskdata.js';
 import { getDjData } from './bpm.js';
 import * as cast from './cast.js';
@@ -3753,18 +3754,17 @@ export function init() {
       showToast(`Remove it on ${(dev && dev.name) || 'the playing device'}`);
       return;
     }
-    const item = store.playerIndex >= 0 ? store.playerQueue[store.playerIndex] : null;
+    const idx = store.playerIndex;
+    const item = idx >= 0 ? store.playerQueue[idx] : null;
     if (!item || !store.playlistMode) return;
     if (item.desk) { showToast('Not in this playlist'); return; }
-    try {
-      const cleanName = _decodeEntities(item.name || '');
-      const cleanArtist = _decodeEntities(item.artist || '');
-      await apiJson(`/api/library/playlist/${store.playlistMode.id}/remove-by-name`, {
-        method: 'POST',
-        body: { name: cleanName, artist: cleanArtist },
-      });
-      showToast(`Removed from ${store.playlistMode.name}`);
-    } catch (e) { showToast('Failed: ' + (e.message || '')); }
+    // By (index, song id), with Undo; the playing track plays on (plremove.js).
+    await removePlayingFromPlaylist({
+      api: apiJson, toast: showToast, pl: store.playlistMode, item,
+      at: deskpool.mirrorIndex(store.playerQueue, idx),
+      cleanName: _decodeEntities(item.name || ''), cleanArtist: _decodeEntities(item.artist || ''),
+      onChange: () => { renderQueue(); saveQueueDebounced(); },
+    });
   }
   $('#playerRemoveFromPlaylist').addEventListener('click', _removeFromPlaylist);
   if ($('#fpRemoveFromPlaylist')) $('#fpRemoveFromPlaylist').addEventListener('click', _removeFromPlaylist);
