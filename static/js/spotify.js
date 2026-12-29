@@ -394,10 +394,19 @@ export function closePlaylistDetail(fromPopstate) {
 // `paint` fills the page; `stale` marks one whose elements have since shown something else.
 let _detail = null;   // { layer, source, paint, stale }
 const _covered = [];
+let _resultsY = 0;    // where the results stood when the first of them opened
+
+// For a search that is about to close them all (contextmenu.js _searchFor): the page the
+// lowest one was opened from (null = these very results) and the results' scroll position.
+export function detailOrigin() {
+  if (!_detail || $(`#${_detail.layer}`).offsetParent === null) return null;
+  const { source } = _covered[0] || _detail;
+  return { source: source === 'search' ? null : source, y: _resultsY };
+}
 
 function _openDetail(layer, source, paint) {
   if (_detail && $(`#${_detail.layer}`).offsetParent !== null) _covered.push(_detail);
-  else _covered.length = 0;
+  else { _covered.length = 0; _resultsY = Math.round(window.scrollY); }
   _covered.forEach(d => { if (d.layer === layer) d.stale = true; });
   if (_covered.length) $(`#${_detail.layer}`).style.display = 'none';
   _detail = { layer, source: source || null, paint, stale: false };
@@ -824,6 +833,8 @@ async function _loadAlbumTracks(album) {
       image: t.image || album.image || '',
     }));
     store.currentAlbumTracks = tracks;
+    const cover = !album.image && (data.image || tracks.find(t => t.image)?.image);
+    if (cover) setArt($('#albumDetailImg'), cover);
     $('#albumDetailCount').textContent = _albumMetaLine(album, tracks);
     // Album detail: numbered track list (position + duration) instead of a card
     // grid that repeats the album cover on every row. Drop the per-track artist

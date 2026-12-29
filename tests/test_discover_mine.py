@@ -121,13 +121,46 @@ def test_picks_hold_for_a_day_and_change_the_next(monkeypatch):
 
 
 def test_new_releases_newest_first_with_the_provider():
-    out = discover_mine.new_releases([
+    out = discover_mine.new_releases(provider="deezer", artists=[
         {"name": "A", "provider": "deezer", "image": "a.jpg", "new_release": {"id": 1, "name": "Old", "release_date": "2026-01-01"}},
         {"name": "B", "provider": "deezer", "new_release": {"id": "2", "name": "New", "release_date": "2026-12-01"}},
         {"name": "C", "new_release": None},
     ])
     assert [(r["id"], r["name"], r["artist"]) for r in out] == [("2", "New", "B"), ("1", "Old", "A")]
     assert out[1]["type"] == "album" and out[1]["provider"] == "deezer"
+    assert out[1]["image"] == "", "the artist's photo is not the album's cover"
+
+
+def test_new_release_carries_the_provider_that_issued_its_id():
+    out = discover_mine.new_releases([
+        {"name": "A", "provider": "deezer", "new_release": {"id": "1", "name": "R", "provider": "itunes", "image": "c.jpg"}},
+        {"name": "B", "provider": "deezer", "new_release": {"id": "2", "name": "S"}},
+    ], provider="itunes")
+    assert [(r["provider"], r["image"]) for r in out] == [("itunes", "c.jpg"), ("itunes", "")]
+
+
+def test_the_check_stores_provider_and_cover(monkeypatch):
+    from app.services import favorites, search_providers, settings as app_settings
+    data = {"artists": [{"name": "A", "provider": "deezer", "last_album_id": "old"}]}
+    monkeypatch.setitem(app_settings._settings, "search_provider", "itunes")
+    monkeypatch.setattr(favorites, "get_all_usernames", lambda: ["alice"])
+    monkeypatch.setattr(favorites, "load_favorites", lambda u: data)
+    monkeypatch.setattr(favorites, "save_favorites", lambda *a: None)
+
+    async def found(name, provider):
+        return {"id": "9", "name": name}
+
+    async def latest(aid, provider):
+        return {"id": "7", "name": "R", "release_date": "2026-12-01", "image": "c.jpg"}
+
+    async def no_sleep(_):
+        return None
+    monkeypatch.setattr(search_providers, "find_artist_by_name", found)
+    monkeypatch.setattr(search_providers, "artist_latest_album", latest)
+    monkeypatch.setattr(asyncio, "sleep", no_sleep)
+    asyncio.run(favorites.check_new_releases())
+    assert data["artists"][0]["new_release"] == {
+        "id": "7", "name": "R", "release_date": "2026-12-01", "provider": "itunes", "image": "c.jpg"}
 
 
 def test_foryou_parts_fail_alone(cache, monkeypatch):

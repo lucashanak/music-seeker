@@ -203,7 +203,10 @@ export async function loadTagResults(tag, type, append) {
     // Hide the inert toggles for the other result types.
     const novEl = $('#tagNovelty'); if (novEl) novEl.style.display = (store.discoverTagType === 'artist') ? 'none' : '';
     const depEl = $('#tagDepth'); if (depEl) depEl.style.display = (store.discoverTagType === 'track') ? '' : 'none';
-    $('#tagResults').innerHTML = Array(8).fill('<div class="skeleton skeleton-card"></div>').join('');
+    const asRows = store.discoverTagType === 'track';
+    $('#tagResults').classList.toggle('grid', !asRows);
+    $('#tagResults').classList.toggle('tag-rows', asRows);
+    $('#tagResults').innerHTML = Array(8).fill(`<div class="skeleton skeleton-${asRows ? 'row' : 'card'}"></div>`).join('');
     _syncFiltersBtn();
   }
   const gen = ++_tagGen;

@@ -120,6 +120,15 @@ async function run(vp) {
       check('SEARCH-15 a new release opens its album', x.album && x.albumName === 'Fresh', JSON.stringify(x));
       await back(); x = await state();
       check('SEARCH-15 Back returns to Discover', x.cloud && !x.search, JSON.stringify(x));
+      // A name search from inside that album: the album was opened from Discover, not from results.
+      await page.evaluate(() => { document.querySelector('#importBanner').innerHTML = 'old import'; document.querySelector('#importBanner').style.display = ''; });
+      await page.click('#discoverForYou .coll-info'); await wait(1000);
+      check('SEARCH-4 no import banner above an opened album', await page.evaluate(() => document.querySelector('#importBanner').offsetParent === null));
+      await page.evaluate(() => import(document.querySelector('script[src*="/js/app.js"]').src.replace('app.js', 'contextmenu.js')).then((m) => { m.openArtistByName('Elsewhere'); }));
+      await wait(1200); x = await state();
+      check('SEARCH-4 a name search from that album shows the results without the old banner', x.results && !x.album && x.q === 'Elsewhere' && await page.evaluate(() => document.querySelector('#importBanner').offsetParent === null), JSON.stringify(x));
+      await back(); x = await state();
+      check('SEARCH-4 one Back from it returns to Discover', x.cloud && !x.search, JSON.stringify(x));
     });
 
     await step('SEARCH-8', async () => {

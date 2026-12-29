@@ -5,7 +5,7 @@ import { $, $$, ownPopstate } from './utils.js';
 import { closeModal, closePanel, openPanel } from './downloads.js';
 import { closeFullPlayer } from './fullplayer.js';
 import { closeQueuePanel, closeFpQueuePanel } from './queue.js';
-import { doSearch, hideRecognizeResult, restoreSearchEntry } from './search.js';
+import { doSearch, hideRecognizeResult, reopenGenre, restoreSearchEntry } from './search.js';
 import { closeParty } from './party.js';
 import { closeDesk } from './djdesk.js';
 
@@ -124,10 +124,10 @@ export function captureUnder() {
 // The same for a search opened from such a detail: Back lands on the detail's own entry.
 const _returns = new Map();
 let _returnSeq = 0;
-export function markReturn() {
-  const back = captureUnder();
+// `back`: a captured detail whose entry we stand on again, its page already hidden.
+export function markReturn(back = captureUnder(), page = store.currentPage) {
   if (!back) return;
-  _returns.set(++_returnSeq, { page: store.currentPage, back });
+  _returns.set(++_returnSeq, { page, back });
   history.replaceState({ ...(history.state || {}), ret: _returnSeq }, '');
 }
 
@@ -294,6 +294,7 @@ function handlePopstate(e) {
   if (state.layer && !state.page) {
     const r = state.ret && _returns.get(state.ret);
     if (r && r.page !== store.currentPage && r.back()) return;
+    if (state.genre && store.currentPage === 'search') { reopenGenre(state.genre); return; }
     if (hops < MAX_LAYER_HOPS) { layerHops = hops + 1; history.back(); return; }
     history.replaceState({ page: store.currentPage }, '');
     switchPage(store.currentPage, true);

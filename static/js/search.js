@@ -336,14 +336,21 @@ export function restoreSearch() {
 // "Show artist", "Show album" and the names under a title used to replace the query in
 // place: Back then left the search the user came from. The entry being left keeps its
 // query, type and scroll; the new one keeps its own, so Back and Forward both restore.
-// Only from the plain result list (an entry the router stamped {page:'search'}): a
-// detail, the genre chart or another page each own their history already.
-export function pushSearchEntry(q, type) {
+// `origin` (spotify.js detailOrigin) describes the detail just closed for this search. One
+// opened from another page leaves us on THAT page's entry, and an open genre chart has its
+// own: both stay as they are and the search goes on top. Painted onto them instead, the next
+// Back found Search already on screen and did nothing. A layer's spent entry (its layer was
+// typed over long ago) becomes the entry of the results.
+export function pushSearchEntry(q, type, origin) {
   const st = history.state;
-  if (store.currentPage !== 'search' || store.genreOpen || !st || st.page !== 'search') return false;
-  const cur = $('#searchInput').value;
-  if (cur === q && store.searchType === type) return false;
-  history.replaceState({ ...st, search: { q: cur, type: store.searchType, y: Math.round(window.scrollY) } }, '');
+  if (store.currentPage !== 'search') return false;
+  const foreign = !!(origin && origin.source);
+  if (st && (st.page === 'search' || (st.layer && !foreign && !store.genreOpen))) {
+    const cur = $('#searchInput').value;
+    if (cur === q && store.searchType === type) return false;
+    const y = origin ? origin.y : Math.round(window.scrollY);
+    history.replaceState({ page: 'search', search: { q: cur, type: store.searchType, y } }, '');
+  }
   history.pushState({ page: 'search', search: { q, type, y: 0 } }, '');
   window.scrollTo(0, 0);   // after pushState: the entry left behind keeps its place
   return true;
@@ -362,6 +369,10 @@ export async function restoreSearchEntry(s) {
   hideRecognizeResult();
   setSearchType(type);
   saveSearchState();
+  // The import banner belongs to a pasted link: gone for a plain query, back for the link.
+  const { refreshBanner } = await import('./playlistimport.js');
+  if (input.value !== s.q) return;
+  if (refreshBanner()) return;
   if (!s.q.trim()) { _cancelSearch(); renderBrowse(); return; }
   // A mix search is slow and rate-limited: Back never runs one.
   if (type === 'mix') { _revealActiveType(); _showMixIdle(s.q); return; }
@@ -546,9 +557,19 @@ export function closeGenre(fromPopstate) {
 function openGenre(id, name) {
   // Without an entry of its own, Back was swallowed here for good: the router's
   // anti-exit guard pushes the popped item straight back.
-  history.pushState({ layer: 'genre' }, '');
+  history.pushState({ layer: 'genre', genre: { id, name } }, '');
   window.scrollTo(0, 0);   // after pushState: the entry left behind keeps its own position
   return _loadGenre(id, name);
+}
+
+// Back from a search opened over the chart: the router landed on the chart's own entry.
+export function reopenGenre(g) {
+  clearTimeout(store.searchTimeout);
+  $('#searchInput').value = '';
+  $('#searchClear').style.display = 'none';
+  hideRecognizeResult();
+  import('./playlistimport.js').then(m => m.hideBanner());
+  return _loadGenre(g.id, g.name);
 }
 
 async function _loadGenre(id, name) {

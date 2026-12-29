@@ -706,17 +706,24 @@ async function _searchFor(searchType, q) {
   const input = $('#searchInput');
   if (!input) return;
   await _clearCovers();
-  const [router, search] = await Promise.all([import('./router.js'), import('./search.js')]);
+  const [router, search, spotify, imports] = await Promise.all([
+    import('./router.js'), import('./search.js'), import('./spotify.js'), import('./playlistimport.js')]);
   if (store.currentPage === 'search') {
+    const origin = spotify.detailOrigin();
     search.closeOpenDetail();   // it steps back over the detail's own entry
     await historySettled();
+    // Opened from a genre page or a playlist: that entry has to find its way back to it.
+    if (origin && typeof origin.source === 'function' && history.state && history.state.layer) {
+      router.markReturn(origin.source, origin.source.page);
+    }
     // The search being left keeps an entry: Back returns to its query, type and place.
-    search.pushSearchEntry(q, searchType);
+    search.pushSearchEntry(q, searchType, origin);
   } else {
     router.markReturn();
     router.switchPage('search');
     history.replaceState({ page: 'search', search: { q, type: searchType, y: 0 } }, '');
   }
+  imports.hideBanner();   // no `input` event below: the banner of an old link would stay up
   input.value = q;
   const clear = $('#searchClear');
   if (clear) clear.style.display = q ? 'block' : 'none';

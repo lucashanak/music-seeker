@@ -101,8 +101,12 @@ async def picks(username: str, liked: list[dict], tags: list[str], limit: int = 
     return out
 
 
-def new_releases(artists: list[dict], limit: int = 6) -> list[dict]:
-    """Albums the periodic check (favorites.py) already found for followed artists."""
+def new_releases(artists: list[dict], limit: int = 6, provider: str = "") -> list[dict]:
+    """Albums the periodic check (favorites.py) already found for followed artists.
+
+    `provider`: whose ids the entries stored before they named one carry (the configured
+    search provider — the check never used the artist's own). The artist's photo is not
+    the album's cover, so an entry without one has none."""
     rows = []
     for a in artists or []:
         rel = a.get("new_release")
@@ -110,8 +114,8 @@ def new_releases(artists: list[dict], limit: int = 6) -> list[dict]:
             continue
         rows.append({
             "type": "album", "id": str(rel["id"]), "name": rel.get("name") or "",
-            "artist": a.get("name") or "", "image": a.get("image") or "",
-            "release_date": rel.get("release_date") or "", "provider": a.get("provider") or "",
+            "artist": a.get("name") or "", "image": rel.get("image") or "",
+            "release_date": rel.get("release_date") or "", "provider": rel.get("provider") or provider,
         })
     rows.sort(key=lambda r: r["release_date"], reverse=True)
     return rows[:limit]

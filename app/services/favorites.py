@@ -186,6 +186,9 @@ async def check_new_releases() -> int:
                         "id": latest["id"],
                         "name": latest["name"],
                         "release_date": latest.get("release_date", ""),
+                        # The id is this provider's, not necessarily the followed artist's.
+                        "provider": provider,
+                        "image": latest.get("image", ""),
                     }
                     changed = True
                     logger.info(f"New release for {artist['name']}: {latest['name']} (user: {username})")

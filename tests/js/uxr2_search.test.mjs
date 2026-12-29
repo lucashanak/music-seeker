@@ -54,7 +54,7 @@ test('the menu and the names share one decision and the search gets its own entr
   const cm = js('contextmenu.js');
   assert.match(cm, /onClick: \(\) => showArtist\(\{ name: it\.artist, id: it\.artist_id/);
   assert.match(cm, /onClick: \(\) => showAlbum\(\{/);
-  assert.match(cm, /search\.pushSearchEntry\(q, searchType\)/);
+  assert.match(cm, /search\.pushSearchEntry\(q, searchType, origin\)/);
   const r = js('router.js');
   assert.match(r, /addEventListener\('keydown', handleClickableKey, true\)/);
   assert.match(r, /state\.page === 'search' && state\.search && store\.currentPage === 'search'/);

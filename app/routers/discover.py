@@ -69,7 +69,8 @@ async def discover_foryou(user: dict = Depends(auth.get_current_user)):
     except Exception as e:
         logger.warning("Discover picks failed: %s", type(e).__name__)
     try:
-        out["releases"] = discover_mine_svc.new_releases(favorites.get_favorites(name))
+        out["releases"] = discover_mine_svc.new_releases(
+            favorites.get_favorites(name), provider=app_settings._settings.get("search_provider", "deezer"))
     except Exception as e:
         logger.warning("Discover releases failed: %s", type(e).__name__)
     return out
