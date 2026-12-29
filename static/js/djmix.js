@@ -823,7 +823,11 @@ export function rankSmartCandidates(queue, currentIndex, currentDjData, mode = '
 
   // ---- Live Tempo preference: restrict candidates to a BPM band ----
   // `ms_dj_tempo_pref`: auto (no constraint) | slow (<90) | mid (90–110) | fast (>110).
-  // Bands match bpm.js presets exactly (Slow <90, Mid 90-110, Fast 110+). The filter is a
+  // These bands NO LONGER match the tempo filter's presets: since 2026-12-29 (UX review
+  // LIBRARY-3) bpm.js offers Slow <75 / Mid 75–95 / Fast 95+ on the felt tempo
+  // (displayBpm), while this preference still cuts the stored, folded bpm at 90/110.
+  // Left as it is on purpose (party-critical); aligning the two is a separate change
+  // that must re-check Smart Queue on real sets. The filter is a
   // PURE, DETERMINISTIC function of the band + each candidate's cached bpm — no state writes,
   // no randomness — so predict==commit is preserved. We test against getDjData().bpm, the
   // SAME value the scoring below uses for tempo distance (Math.abs(data.bpm - target)), so the
