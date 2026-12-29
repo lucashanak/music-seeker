@@ -1844,8 +1844,13 @@ function _toggleHelp(on) {
   const h = $('#ddHelp');
   if (!h) return;
   const show = on == null ? h.hidden : !!on;
+  const was = !h.hidden;
   h.hidden = !show;
   $('#ddHelpBtn')?.setAttribute('aria-expanded', show ? 'true' : 'false');
+  // The sheet is read by touch as much as by keyboard: it opens at its top with focus
+  // on its close button, and closing it gives focus back to the help button.
+  if (show && !was) { h.scrollTop = 0; setTimeout(() => $('#ddHelpClose')?.focus(), 0); }
+  else if (!show && was && h.contains(document.activeElement)) $('#ddHelpBtn')?.focus();
 }
 
 const KEYMAP = {
@@ -1984,6 +1989,11 @@ export function init() {
   $('#ddClose')?.addEventListener('click', () => closeDesk());
   $('#ddHelpBtn')?.addEventListener('click', () => _toggleHelp());
   $('#ddHelpClose')?.addEventListener('click', () => _toggleHelp(false));
+  // A tap anywhere else on the desk puts the sheet away (a phone has no Esc).
+  $('#djDesk')?.addEventListener('pointerdown', (e) => {
+    const h = $('#ddHelp');
+    if (h && !h.hidden && !e.target.closest?.('#ddHelp, #ddHelpBtn')) _toggleHelp(false);
+  });
   $('#ddCueSetupBtn')?.addEventListener('click', () => _openCueSetup());
   $('#ddCueOffSetup')?.addEventListener('click', () => _openCueSetup());
   $('#ddMixNow')?.addEventListener('click', () => _cmd('mixNow'));
