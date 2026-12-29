@@ -150,9 +150,32 @@
     </div>
   </div>
 
-  <div class="fp-queue-side" id="fpQueueSide">
-    <div class="panel-header">Queue <span class="playlist-mode-badge" id="fpPlaylistBadge" style="display:none;"></span><div style="display:flex;gap:8px;align-items:center;"><button class="btn-logout" id="fpSaveQueue" style="font-size:11px;display:none;">Save</button><button class="btn-logout" id="fpClearQueue" style="font-size:11px;">Clear</button></div></div>
-    <div class="queue-list" id="fpQueueList"></div>
+  <!-- Side panel (fppanel.js). One DOM for every layout: #fullPlayer[data-fp-layout] decides
+       whether the queue is a tab or a column of its own (fppanel.css). -->
+  <div class="fp-queue-side" id="fpQueueSide" data-tab="queue">
+    <div class="fpp-tabs" id="fppTabs" role="tablist" aria-label="Side panel">
+      <button type="button" class="fpp-tab" role="tab" id="fppTabQueue" data-tab="queue" aria-controls="fppQueue" aria-selected="true">Queue</button>
+      <button type="button" class="fpp-tab" role="tab" id="fppTabSearch" data-tab="search" aria-controls="fppSearch" aria-selected="false" tabindex="-1">Search</button>
+      <button type="button" class="fpp-tab" role="tab" id="fppTabLibrary" data-tab="library" aria-controls="fppLibrary" aria-selected="false" tabindex="-1">Library</button>
+    </div>
+    <div class="fpp-queue" id="fppQueue" role="tabpanel" aria-labelledby="fppTabQueue">
+      <div class="panel-header">Queue <span class="playlist-mode-badge" id="fpPlaylistBadge" style="display:none;"></span><div style="display:flex;gap:8px;align-items:center;"><button class="btn-logout" id="fpSaveQueue" style="font-size:11px;display:none;">Save</button><button class="btn-logout" id="fpClearQueue" style="font-size:11px;">Clear</button></div></div>
+      <div class="queue-list" id="fpQueueList"></div>
+    </div>
+    <div class="fpp-finder" id="fppSearch" role="tabpanel" aria-labelledby="fppTabSearch" hidden>
+      <input type="search" class="fpp-input" id="fppInput" placeholder="Search tracks" aria-label="Search tracks to add" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+      <div class="fpp-chips" id="fppChips" role="group" aria-label="Search in">
+        <button type="button" class="fpp-chip" data-src="library" aria-pressed="true">My library</button>
+        <button type="button" class="fpp-chip" data-src="online" aria-pressed="false">Online</button>
+        <button type="button" class="fpp-chip" data-src="playlists" aria-pressed="false">Playlists</button>
+      </div>
+      <div class="fpp-sub" id="fppSearchSub" hidden></div>
+      <div class="fpp-list" id="fppSearchList"></div>
+    </div>
+    <div class="fpp-finder" id="fppLibrary" role="tabpanel" aria-labelledby="fppTabLibrary" hidden>
+      <div class="fpp-sub" id="fppLibrarySub" hidden></div>
+      <div class="fpp-list" id="fppLibraryList"></div>
+    </div>
   </div>
 </div>
 

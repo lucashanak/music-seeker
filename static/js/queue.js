@@ -911,6 +911,7 @@ export function playNextItems(items) {
   if (!items || !items.length) return false;
   const playing = store.playerIndex >= 0;
   const idx = (playing ? store.playerIndex : -1) + 1;
+  _markOutsidePlaylist(items);
   store.playerQueue.splice(idx, 0, ...items);
   if (!playing) store.playerIndex = idx;
   else shufflePlayNext(items);
@@ -919,6 +920,43 @@ export function playNextItems(items) {
   saveQueueDebounced();
   _mirrorOrderToTemp();
   return playing;
+}
+
+// A named playlist is not written for these rows, so they carry the desk's mark: without
+// it their ✕ would remove the playlist's own copy of the track, or a neighbour of it.
+function _markOutsidePlaylist(items) {
+  if (store.playlistMode && !_activeTempId()) for (const it of items) it.desk = true;
+}
+
+/** The queue as drawn, for dropping rows into it: how many rows there are and the place
+ *  (data-qp) of the playing one, on this device or on the one being controlled. */
+export function dropModel() {
+  const m = store.remoteTarget ? _remoteDrag : _localDrag;
+  return { len: m.len(), cur: m.curPos() };
+}
+
+/** Insert new rows at place `pos` of the DRAWN order (data-qp), never above the playing
+ *  row. Local queue only. Returns the place used, or -1. */
+export function insertAt(items, pos) {
+  if (store.remoteTarget || !items || !items.length || !Number.isInteger(pos)) return -1;
+  const q = store.playerQueue;
+  const at = Math.max(_currentPos() + 1, Math.min(pos, q.length));
+  _markOutsidePlaylist(items);
+  if (store.shuffleEnabled && store.playerIndex >= 0) {
+    // The place is one in the permutation; where the rows sit in the queue itself does
+    // not matter, so they go to its end and no index moves.
+    _syncShuffleOrder();
+    const before = q[playOrder()[at]];
+    q.push(...items);
+    const t = before ? _shufTail.indexOf(before) : -1;
+    _shufTail.splice(t >= 0 ? t : _shufTail.length, 0, ...items);
+  } else {
+    q.splice(at, 0, ...items);
+  }
+  renderQueue();
+  saveQueueDebounced();
+  _mirrorOrderToTemp();
+  return at;
 }
 
 /** Queue row "Play next": move row `idx` right after the current track. */
@@ -1246,6 +1284,7 @@ function _attachDragHandlers(el, model = _localDrag) {
       _dragContainer = null;
     });
     qi.addEventListener('dragover', (e) => {
+      if (_dragContainer !== el) return;   // a row of the finder: fppanel.js places it
       e.preventDefault();
       e.dataTransfer.dropEffect = 'move';
       const target = qi;
@@ -1258,6 +1297,7 @@ function _attachDragHandlers(el, model = _localDrag) {
       qi.classList.remove('qi-drag-over');
     });
     qi.addEventListener('drop', (e) => {
+      if (_dragContainer !== el) return;
       e.preventDefault();
       qi.classList.remove('qi-drag-over');
       const toIdx = parseInt(qi.dataset.qp);

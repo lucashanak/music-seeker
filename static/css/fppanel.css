@@ -1,0 +1,107 @@
+/* Side panel of the full player (fppanel.js). The container and its width belong to
+   player.css; this file only divides the inside, by #fullPlayer[data-fp-layout]. */
+.fp-queue-side [hidden] { display: none !important; }
+.fpp-queue, .fpp-finder { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.fpp-queue { container-type: inline-size; container-name: fpqueue; }
+.fpp-finder { container-type: inline-size; container-name: fpfinder; padding: 0 14px; }
+
+#fullPlayer[data-fp-layout="three"] .fp-queue-side {
+  display: grid; grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: clamp(360px, 25vw, 480px) minmax(0, 1fr);
+}
+#fullPlayer[data-fp-layout="three"] .fpp-queue { grid-area: 1 / 1 / 3 / 2; border-right: 1px solid var(--border); }
+#fullPlayer[data-fp-layout="three"] .fpp-tabs { grid-area: 1 / 2 / 2 / 3; }
+#fullPlayer[data-fp-layout="three"] .fpp-finder { grid-area: 2 / 2 / 3 / 3; }
+
+.fpp-tabs { display: flex; gap: 6px; padding: 14px 14px 10px; flex-shrink: 0; }
+.fpp-tab {
+  flex: 1; min-width: 0; min-height: 40px; border: none; border-radius: var(--radius-sm); cursor: pointer;
+  background: rgba(255,255,255,.05); color: var(--text-muted); font: inherit; font-size: 14px; font-weight: 600;
+}
+.fpp-tab:hover { color: var(--text); }
+.fpp-tab[aria-selected="true"] { background: var(--accent); color: #0a0a0f; }
+
+.fpp-input {
+  width: 100%; min-height: 44px; padding: 0 14px; flex-shrink: 0; font: inherit; font-size: 16px; color: var(--text);
+  background: rgba(10,10,16,.55); border: 1px solid var(--border-hover); border-radius: var(--radius-sm); outline: none;
+}
+.fpp-input:focus { border-color: var(--accent); }
+.fpp-input::placeholder { color: var(--text-muted); }
+.fpp-chips { display: flex; gap: 6px; padding: 10px 0; flex-shrink: 0; }
+.fpp-chip {
+  min-height: 32px; padding: 0 12px; border-radius: 16px; border: 1px solid var(--border-hover); cursor: pointer;
+  background: none; color: var(--text-muted); font: inherit; font-size: 12.5px; white-space: nowrap;
+}
+.fpp-chip[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+
+.fpp-sub { display: flex; align-items: center; gap: 8px; padding: 0 0 8px; flex-shrink: 0; }
+.fpp-sub-name { flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fpp-back { width: 40px; height: 40px; border: none; border-radius: 50%; background: none; color: var(--text); font-size: 20px; cursor: pointer; }
+.fpp-back:hover { background: rgba(255,255,255,.08); }
+
+.fpp-list { flex: 1; min-height: 0; overflow-y: auto; margin: 0 -8px; padding-bottom: 12px; }
+.fpp-empty { padding: 28px 16px; text-align: center; color: var(--text-muted); font-size: 13.5px; }
+.fpp-row { display: flex; align-items: center; gap: 8px; min-height: 56px; padding: 6px 8px; border-radius: var(--radius-sm); cursor: pointer; }
+.fpp-row:hover { background: rgba(255,255,255,.05); }
+.fpp-art { width: 42px; height: 42px; flex-shrink: 0; border-radius: var(--radius-xs); object-fit: cover; background: var(--bg-elevated); }
+.fpp-icon { display: flex; align-items: center; justify-content: center; color: var(--accent); font-size: 18px; }
+.fpp-info { flex: 1; min-width: 0; }
+.fpp-title { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fpp-line { display: flex; align-items: center; gap: 8px; margin-top: 2px; }
+.fpp-artist { flex: 1; min-width: 0; font-size: 12px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fpp-length { flex-shrink: 0; color: var(--text-dim); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.fpp-length:empty { display: none; }
+.fpp-row .bpm-badge, .fpp-row .energy-badge { position: static; flex-shrink: 0; margin: 0; }
+.fpp-row .kebab-btn { flex-shrink: 0; min-width: 30px; width: 30px; margin: 0 -6px 0 -4px; background: none; }
+.fpp-input::-webkit-search-cancel-button { filter: grayscale(1) brightness(1.7); cursor: pointer; }
+.fpp-btn {
+  flex-shrink: 0; min-width: 36px; height: 36px; padding: 0 11px; border-radius: 18px; cursor: pointer;
+  background: rgba(10,10,16,.35); border: 1px solid var(--border-hover); color: var(--text); font: inherit; font-size: 12.5px;
+}
+.fpp-btn:hover { border-color: var(--accent); }
+.fpp-btn.fpp-done { border-color: var(--accent); color: var(--accent); }
+.fpp-add { padding: 0; font-size: 17px; }
+
+/* Dragging into the queue exists only where both are on screen. A mouse takes the whole row,
+   a finger needs the handle (the row itself scrolls the list). */
+.fpp-grip { display: none; flex-shrink: 0; width: 20px; margin: 0 -2px 0 -4px; line-height: 44px; text-align: center; color: var(--text-dim); touch-action: none; cursor: grab; }
+@media (any-pointer: coarse) {
+  #fullPlayer[data-fp-layout="three"] .fpp-grip { display: block; }
+  .fpp-btn, .fpp-chip { min-width: 40px; min-height: 40px; }
+  .fpp-btn { height: 40px; border-radius: 20px; }
+}
+.fpp-ghost {
+  position: fixed; left: 0; top: 0; z-index: 300; max-width: 240px; padding: 9px 14px; border-radius: var(--radius-sm); pointer-events: none;
+  background: var(--accent); color: #0a0a0f; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.queue-item.fpp-drop { box-shadow: 0 -2px 0 var(--accent); }
+.queue-item.fpp-drop-after { box-shadow: 0 2px 0 var(--accent); }
+
+/* A row gives way by the width of its column, not of the window: ✕, heart, then the tempo
+   number. All of them are in the ⋯ menu or shown elsewhere; the title has to stay readable. */
+@container fpqueue (max-width: 520px) {
+  .queue-item { gap: 8px; padding: 10px 8px; }
+  .queue-item .qi-remove { display: none; }
+  .panel-header { padding: 14px 16px; gap: 8px; }
+}
+@container fpqueue (max-width: 460px) {
+  .queue-item .like-btn { display: none; }
+}
+@container fpqueue (max-width: 400px) {
+  .queue-item .qi-bpm { display: none; }
+}
+@container fpfinder (max-width: 420px) {
+  .fpp-row .bpm-badge { display: none; }
+}
+@container fpfinder (max-width: 350px) {
+  .fpp-row { gap: 6px; }
+  .fpp-btn { padding: 0 9px; }
+  .fpp-row .fpp-art { width: 38px; height: 38px; }
+}
+
+@media (max-height: 480px) {
+  .fpp-tabs { padding: 8px 14px 6px; }
+  .fpp-tab, .fpp-input { min-height: 34px; }
+  .fpp-chips { padding: 6px 0; }
+  .fpp-row { min-height: 48px; padding: 3px 8px; }
+}
