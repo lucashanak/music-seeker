@@ -349,7 +349,7 @@ async function run(vp, engine) {
     await page.evaluate(() => document.querySelector('#fpCastBtn').click());
     await until(async () => !(await st()).cast, 8000);
     const after = await page.evaluate(() => ({ label: document.querySelector('.fp-source').textContent, title: document.querySelector('#fpCastBtn').title }));
-    check(`${tag}: … and stops saying so`, !/Playing on/.test(after.label) && after.title === 'Cast to speaker', JSON.stringify(after));
+    check(`${tag}: … and stops saying so`, !/Playing on/.test(after.label) && /^Speakers: cast to /.test(after.title), JSON.stringify(after));
 
     // ── Clear, and back ──
     await play(3); await until(async () => (await st()).t > 1);

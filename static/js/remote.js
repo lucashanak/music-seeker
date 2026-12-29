@@ -26,6 +26,7 @@ import { createSeekNudger } from './seekkeys.js';
 import { canListen } from './cuesignal.js';
 import { uaLabel, deviceLabel, orderDevices, controllersOf } from './devicelist.js';
 import { ab as _androidBridge } from './androidbridge.js';
+import { devicesTitle, offerSpeakers, speakersRow } from './playelsewhere.js';
 
 // Modules owned by other files are loaded lazily and called through optional
 // chaining, so an export that is missing (or renamed) degrades instead of throwing,
@@ -1341,7 +1342,7 @@ function _syncControlledBy() {
     const b = $(sel);
     if (!b) continue;
     b.style.color = names.length ? 'var(--accent)' : '';
-    b.title = names.length ? `Controlled from ${names.join(', ')}` : 'Remote devices';
+    b.title = devicesTitle(names);
     b.setAttribute?.('aria-label', b.title);
   }
 }
@@ -1400,6 +1401,13 @@ function renderDevicesPanel() {
     html += `<button class="rdr-btn rdr-offline-toggle" data-remote-action="offline" aria-expanded="${_offlineOpen}">`
       + `${_offlineOpen ? 'Hide offline' : `Offline (${ord.offline.length})`}</button>`;
   }
+  // Speakers are the other way to play elsewhere, behind the Cast button (PLAYER-12).
+  if (offerSpeakers(store.deviceOutputMode, store.remoteTarget)) {
+    const sp = speakersRow(store.castDevice ? (store.castDevice.name || '') : null);
+    html += `<div class="rdp-speakers remote-device-row" style="flex-wrap:wrap;gap:6px 8px;border-top:1px solid var(--border);">`
+      + `<span class="rdr-hint" style="white-space:normal;flex:1 1 160px;">${esc(sp.hint)}</span>`
+      + `<button class="rdr-btn" data-remote-action="speakers">${esc(sp.button)}</button></div>`;
+  }
   // Every devices event (a state report from any device, every few seconds) lands
   // here; rebuilding unchanged rows swapped the buttons out from under a tap.
   if (html === _panelHtml) return;
@@ -1414,6 +1422,11 @@ function renderDevicesPanel() {
       else if (act === 'stop') exitRemoteMode();
       else if (act === 'desk') { toggleDevicesPanel(false); import('./djdesk.js').then(m => m.openRemoteDesk(id)).catch(() => {}); }
       else if (act === 'offline') { _offlineOpen = !_offlineOpen; _panelHtml = ''; renderDevicesPanel(); }
+      else if (act === 'speakers') {
+        toggleDevicesPanel(false);
+        const cb = store.fullPlayerOpen ? $('#fpCastBtn') : $('#playerCastBtn');
+        if (cb) cb.click();
+      }
       else if (act === 'forget') _forgetDevice(id);
       else if (act === 'rename') {
         toggleDevicesPanel(false);
@@ -1973,6 +1986,7 @@ function wireUI() {
   if (btn) btn.addEventListener('click', () => toggleDevicesPanel());
   const fpBtn = $('#fpDevicesBtn');
   if (fpBtn) fpBtn.addEventListener('click', () => toggleDevicesPanel());
+  for (const b of [btn, fpBtn]) if (b && !store.remoteTarget) { b.title = devicesTitle(); b.setAttribute?.('aria-label', b.title); }
   installInterceptors();
   installPlaybackBridge();
   bindOutsideClick();

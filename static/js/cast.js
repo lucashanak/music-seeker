@@ -38,7 +38,8 @@
 //   primeLocal(idx, pos)   after a cast ends: load queue[idx] paused, so Play continues at pos
 
 import { store } from './store.js';
-import { $, esc, fmtTime, showToast, pushDialog, popDialog, isTopDialog } from './utils.js';
+import { $, esc, fmtTime, showToast, pushDialog, popDialog, isTopDialog, historySettled } from './utils.js';
+import { castTitle, SPEAKERS_TO_DEVICES, SPEAKERS_TO_DEVICES_BTN } from './playelsewhere.js';
 import { apiJson } from './api.js';
 import { abPlay, abPause, abProgress } from './androidbridge.js';
 
@@ -885,8 +886,7 @@ export function syncCastButtons(color) {
     if (!btn) return;
     btn.style.color = color;
     // One press on the lit button ends the cast; say so, and where the music is.
-    btn.title = color && store.castDevice ? `Stop casting to ${store.castDevice.name || 'the speaker'}`
-      : (_lastSpeaker ? `Cast to ${_lastSpeaker}` : 'Cast to speaker');
+    btn.title = castTitle({ castingTo: color && store.castDevice ? (store.castDevice.name || '') : null, lastSpeaker: _lastSpeaker });
     btn.setAttribute?.('aria-label', btn.title);
   });
   _call(_ctx.onCastUi);
@@ -927,6 +927,7 @@ function _pickSpeaker(devices, missing) {
       <div style="font-size:15px;font-weight:600;margin-bottom:6px;">Cast to which speaker?</div>
       ${missing ? '<div style="font-size:13px;color:var(--text-muted);line-height:1.5;">The speaker chosen in Settings is not on the network.</div>' : ''}
       <div class="cast-pick-list" style="overflow-y:auto;flex:1;">${devices.map((d, i) => `<button class="cast-pick" data-i="${i}" style="${btn}">${esc(d.name || 'Speaker')}${d.ip ? ` <span style="color:var(--text-muted);font-size:12px;">${esc(d.ip)}</span>` : ''}</button>`).join('')}</div>
+      <div class="cast-pick-other" style="margin-top:12px;font-size:12px;color:var(--text-muted);line-height:1.5;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">${esc(SPEAKERS_TO_DEVICES)} <button class="cast-pick-devices" style="padding:8px 10px;min-height:40px;border:1px solid var(--border);background:none;color:var(--text);border-radius:10px;cursor:pointer;font-size:12px;">${esc(SPEAKERS_TO_DEVICES_BTN)}</button></div>
       <button class="cast-pick-cancel" style="margin-top:12px;padding:10px;border:1px solid var(--border);background:none;color:var(--text-muted);border-radius:10px;cursor:pointer;font-size:13px;">Cancel</button>`;
     overlay.appendChild(modal);
     document.body.appendChild(overlay);
@@ -944,6 +945,14 @@ function _pickSpeaker(devices, missing) {
     document.addEventListener('keydown', onKey);
     modal.querySelectorAll('.cast-pick').forEach((b) => b.addEventListener('click', () => done(devices[Number(b.dataset.i)] || null)));
     modal.querySelector('.cast-pick-cancel').addEventListener('click', () => done(null));
+    // The other way to play elsewhere (PLAYER-12): close this dialog, let its history
+    // entry go, then open the Devices popover from the button the user can see.
+    modal.querySelector('.cast-pick-devices').addEventListener('click', async () => {
+      done(null);
+      await historySettled();
+      const b = store.fullPlayerOpen ? $('#fpDevicesBtn') : $('#playerDevicesBtn');
+      if (b) b.click();
+    });
     overlay.addEventListener('click', (e) => { if (e.target === overlay) done(null); });
     pushDialog(entry, overlay);
     setTimeout(() => { const f = modal.querySelector('.cast-pick'); if (f) f.focus(); }, 30);
@@ -1279,6 +1288,8 @@ let _wired = false;
 export function wireControls() {
   const castBtn = $('#playerCastBtn');
   if (castBtn) castBtn.addEventListener('click', handleCastClick);
+  // The markup's titles predate PLAYER-12; one set of words for both buttons.
+  for (const b of [castBtn, $('#fpCastBtn')]) if (b && !store.castDevice) { b.title = castTitle(); b.setAttribute?.('aria-label', b.title); }
   if ($('#fpCastBtn')) $('#fpCastBtn').addEventListener('click', handleCastClick);
 
   const castVolSlider = $('#fpCastVolume');

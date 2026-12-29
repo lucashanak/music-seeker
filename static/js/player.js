@@ -966,7 +966,8 @@ export function updatePlayPauseIcon(playing) {
   const label = playing ? 'Pause' : 'Play';
   for (const sel of ['#playerPlayPause', '#fpPlayPause']) {
     const b = $(sel);
-    if (b) { b.title = label; b.setAttribute?.('aria-label', label); }
+    // The tooltip also names the key (PLAYER-11); the accessible name stays the action.
+    if (b) { b.title = `${label} (Space)`; b.setAttribute?.('aria-label', label); b.setAttribute?.('aria-keyshortcuts', 'Space'); }
   }
 }
 
