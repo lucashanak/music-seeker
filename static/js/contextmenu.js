@@ -405,10 +405,15 @@ export function buildActionsFor(item, type, context = {}) {
   // ── Cut a clip (a library track; the server answers whether this one is stored for the user) ──
   // Not recommendations (never downloaded) and not podcast episodes (type 'episode' either way).
   if ((type === 'track' || type === 'queue-track') && it.type !== 'episode' && it.name) {
+    // A track the library check answered "not owned" for (search.js checkLibrary writes
+    // `inLibrary: false`) cannot be cut: say so instead of a red 404 toast. Unknown
+    // ownership keeps the item — the server stays the judge (own folder, not Navidrome).
+    const notOwned = it.inLibrary === false && !context.inLibrary;
     // The element the menu was opened from, read now: by the time the editor closes the
     // menu is gone and focus has fallen back to <body>.
     actions.push({
-      label: 'Cut a clip…', icon: '&#9986;',
+      label: notOwned ? 'Cut a clip… (download it first)' : 'Cut a clip…', icon: '&#9986;',
+      disabled: notOwned,
       onClick: () => {
         const opener = _menuOpener;
         openClipCutter(it, opener);
@@ -417,16 +422,13 @@ export function buildActionsFor(item, type, context = {}) {
   }
 
   // ── Download (track / album / episode) ──
-  if (isTracklike || type === 'album') {
-    const dl = {
+  // Nothing to offer for an owned item: a greyed "Already in library" sat in the
+  // middle of every Library row's menu. The modal opens on the download itself.
+  if ((isTracklike || type === 'album') && !(context.inLibrary || it.inLibrary)) {
+    actions.push({
       label: 'Download', icon: '&#11015;',
-      onClick: () => openModal(it),
-    };
-    if (context.inLibrary || it.inLibrary) {
-      dl.label = 'Already in library';
-      dl.disabled = true;
-    }
-    actions.push(dl);
+      onClick: () => openModal(it, { intent: 'download' }),
+    });
   }
 
   // ── Show artist/album from a track ──
