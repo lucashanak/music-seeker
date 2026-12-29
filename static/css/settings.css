@@ -213,6 +213,16 @@
   .disk-usage-name { flex-basis: 100%; }
 }
 
+/* ── DJ drawer (#fpDjPanel) — its markup and player.css are owned elsewhere ──
+   Smart Queue off: the controls that only steer its pick read as off (PLAYER-13).
+   On touch the drawer's two text buttons get a 40 px target like the energy row. */
+#fpDjPanel .fp-dj-needs-smart .setting-label { opacity: .6; }
+#fpDjPanel .setting-range:disabled { opacity: .45; cursor: not-allowed; }
+#fpDjPanel .dj-energy-dir button:disabled { opacity: .45; cursor: not-allowed; }
+@media (pointer: coarse) {
+  #fpDjPanel .fp-dj-preload-btn { min-height: 40px; }
+}
+
 /* ── Range slider with live value badge ── */
 .setting-range-row {
   display: flex; align-items: center; gap: 12px;

@@ -18,6 +18,7 @@ import { getPlayerModule, getPlayerEngine } from './player_active.js';
 import { switchPage } from './router.js';
 import { closeFullPlayer } from './fullplayer.js';
 import { preloadSet, clearPreload, preloadStatus, cleanup as prefetchCleanup } from './prefetch.js';
+import { SMART_DEPENDENT, smartQueueState } from './djpaneldeps.js';
 
 // Curated controls. `key` is the EXACT localStorage suffix after `ms_dj_`
 // (i.e. the literal _djSetting() argument the engine reads).
@@ -218,6 +219,43 @@ export function syncDjPanel() {
   if (engEl) engEl.value = getPlayerEngine();
   syncEnergyDir();
   _applyPanelMode();
+  _applySmartDeps($('#fpDjSmartQueue')?.value);
+}
+
+// Tempo, Energy and Energy Intensity only steer Smart Queue's pick: in playlist order
+// they are disabled and the hint under Smart Queue says why (PLAYER-13). Under remote
+// control everything stays disabled anyway (read-only mirror) — except the energy
+// direction, a live command, which follows the TARGET's Smart Queue.
+function _applySmartDeps(mode) {
+  const remote = !!store.remoteTarget;
+  const st = smartQueueState(mode, remote ? (_remoteDev()?.name || 'that device') : '');
+  for (const sel of SMART_DEPENDENT) {
+    const el = $(sel);
+    if (!el) continue;
+    const off = st.dependentsOff || (remote && sel !== '#fpDjEnergyDir');
+    if (sel === '#fpDjEnergyDir') {
+      el.querySelectorAll('button[data-v]').forEach((b) => { b.disabled = st.dependentsOff; });
+      el.setAttribute('aria-disabled', String(st.dependentsOff));
+    } else {
+      el.disabled = off;
+    }
+    el.closest('.setting-group')?.classList.toggle('fp-dj-needs-smart', st.dependentsOff);
+  }
+  const hint = $('#fpDjSmartQueue')?.closest('.setting-group')?.querySelector('p');
+  if (hint) {
+    hint.id = hint.id || 'fpDjSmartHint';
+    hint.textContent = st.hint;
+    $('#fpDjSmartQueue')?.setAttribute('aria-describedby', hint.id);
+  }
+}
+
+// The drawer's markup labels the Preload group "Preload Set" above a button that says
+// "Preload set". The group heading says what it is for instead (PLAYER-13).
+function _labelPreloadGroup() {
+  const label = document.querySelector('#fpDjPanel .fp-dj-preload-group .setting-label');
+  if (label) label.textContent = 'Offline';
+  const btn = $('#fpDjPreloadBtn');
+  if (btn && !btn.title) btn.title = 'Download the rest of the queue into this device\'s memory, so the set plays on without the network';
 }
 
 // Switch the player engine (classic ↔ dj) straight from the live DJ panel.
@@ -433,6 +471,7 @@ export function init() {
   if (!btn) return; // markup absent — nothing to wire
 
   refreshDjPanelVisibility();
+  _labelPreloadGroup();
 
   btn.addEventListener('click', (e) => { e.stopPropagation(); toggleDjPanel(); });
   $('#fpDjPanelClose')?.addEventListener('click', closeDjPanel);
@@ -508,6 +547,7 @@ export function init() {
     el.addEventListener(ev, () => {
       if (store.remoteTarget) return; // disabled under remote control; belt and braces
       if (cfg.badge) { const b = $(cfg.badge); if (b) b.textContent = el.value; }
+      if (key === 'smart_queue') _applySmartDeps(el.value);
       _writeKey(key, el.value);
     });
   }

@@ -25,6 +25,7 @@ import { init as initLibTabs } from './libtabs.js';
 import { init as initRecommendations } from './recommendations.js';
 import { init as initFeedback } from './feedback.js';
 import { init as initPlaylistImport } from './playlistimport.js';
+import { init as initShortcutsHelp } from './shortcutshelp.js';
 import { initVirtualKeyboard } from './utils.js';
 import { init as initDesk } from './djdesk.js';
 import { init as initCueMini } from './cuemini.js';
@@ -80,6 +81,7 @@ initLibrary();
 initLibTabs();
 initRecommendations();
 initFeedback();
+initShortcutsHelp();
 // After initSearch(): both attach an #searchInput 'input' listener and this one
 // must see the value search.js already reacted to (order is cosmetic — neither
 // cancels the other).
