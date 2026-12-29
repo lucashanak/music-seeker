@@ -135,7 +135,9 @@ let lostCommands = 0;     // the next N commands get no answer at all (network e
 let failCommands = 0;     // the next N POST /api/remote/command answer 404 "Device offline"
 let commandStatus = 404;  // …or with this status while failCommands > 0
 let queueCommands = false; // POST /api/remote/command answers 202 {queued: true} (target reconnecting)
+let speakers = [];               // what /api/dlna/devices answers
 function route(url, method) {
+  if (url.startsWith('/api/dlna/devices')) return { devices: speakers };
   if (url.startsWith('/api/player/mix-stream-status')) return mixCached ? { cached: true, duration: 3600 } : {};
   if (url.startsWith('/api/player/stream-token')) return { token: 'st' };
   if (url.startsWith('/api/remote/token')) return { token: 'rt', expires_in: 3600 };
@@ -331,6 +333,35 @@ test('M3: the event stream connects with the device-bound remote token, never th
   assert.match(url, /[?&]token=rt(&|$)/, `remote token in the URL: ${url}`);
   assert.doesNotMatch(url, /[?&]token=st(&|$)/, 'stream token must not be used when the remote token is available');
   assert.match(url, /[?&]tab_id=/, 'tab id on the URL');
+});
+
+// PLAYER-12 — "Play on…": devices and speakers in one popover
+test('PLAYER-12: the popover lists speakers under the devices; not in local mode, not on a controller', async () => {
+  await startAsTarget();
+  const panel = elFor('#remoteDevicesPanel');
+  const open = async () => {
+    panel.style.display = 'none'; panel.innerHTML = '';
+    elFor('#playerDevicesBtn').dispatchEvent(new Event('click'));
+    await tick(30);
+    return panel.innerHTML;
+  };
+  speakers = [{ id: 'u1', name: 'Onkyo' }];   // (the fake DOM's esc() gives no text: rows are told by their buttons)
+  try {
+    let html = await open();
+    assert.ok(html.indexOf('data-remote-action="control"') > 0 && html.indexOf('data-remote-action="control"') < html.indexOf('data-remote-action="cast" data-speaker="0"'), html);
+    assert.ok(!calls.some(c => /dlna\/(scan|cast)/.test(c.url)), 'opening it neither scans nor casts');
+    store.castDevice = { name: 'Onkyo' };
+    html = await open();
+    assert.ok(html.includes('data-remote-action="speakers"') && !html.includes('data-remote-action="cast"'), html);
+    store.castDevice = null;
+    store.deviceOutputMode = 'local';
+    html = await open();
+    assert.ok(!html.includes('data-speaker') && !html.includes('Speakers'), html);
+    store.deviceOutputMode = 'default';
+    await startControlling();
+    html = await open();
+    assert.ok(html.includes('data-remote-action="stop"') && !html.includes('Speakers'), html);
+  } finally { speakers = []; store.deviceOutputMode = 'default'; panel.style.display = 'none'; }
 });
 
 // ═════════════════════════════════════════════════════════════════════════════
