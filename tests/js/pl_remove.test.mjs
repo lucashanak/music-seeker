@@ -40,6 +40,29 @@ function fakeServer(ids) {
 const toasts = [];
 const toast = (msg, err, opts) => toasts.push({ msg, err, opts });
 
+test('a row that still has the provider\'s id is found by exact name and artist, Undo uses the server\'s id', async () => {
+  let rows = [{ id: 'nav1', name: 'B (Remix)', artist: 'Y' }, { id: 'nav2', name: ' b', artist: 'Y' }, { id: 'nav3', name: 'C', artist: 'Y' }];
+  const calls = [];
+  const api = async (url, o = {}) => {
+    calls.push({ url, body: o.body });
+    if (url.endsWith('/playlist-remove')) {
+      assert.equal(rows[o.body.index].id, o.body.song_id);
+      rows = rows.filter((_, i) => i !== o.body.index);
+    } else if (url.endsWith('/tracks')) { rows.push({ id: o.body.song_ids[0], name: 'B', artist: 'Y' }); return { added: 1 }; }
+    else if (url.endsWith('/reorder')) rows = o.body.song_ids.map((id) => rows.find((r) => r.id === id));
+    return { tracks: rows };
+  };
+  const arg = (item) => ({ api, toast, pl: { id: 'p1', name: 'Mine' }, at: 0, item, cleanName: item.name, cleanArtist: item.artist });
+  toasts.length = 0;
+  assert.equal(await removePlayingFromPlaylist(arg({ id: 'deezer9', name: 'B', artist: 'Y' })), true);
+  assert.deepEqual(rows.map((r) => r.id), ['nav1', 'nav3'], 'not the remix');
+  await toasts.at(-1).opts.onAction();
+  assert.deepEqual(rows.map((r) => r.id), ['nav1', 'nav2', 'nav3']);
+  assert.equal(await removePlayingFromPlaylist(arg({ id: 'deezer8', name: 'Z', artist: 'Y' })), false);
+  assert.match(toasts.at(-1).msg, /"Z" is not in Mine/);
+  assert.equal(rows.length, 3);
+});
+
 test('removes the row by (index, song id), never by name, and keeps the queue row', async () => {
   const srv = fakeServer(['a', 'b', 'c', 'b']);
   const queue = [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }, { id: 'c', name: 'C' }, { id: 'b', name: 'B' }];

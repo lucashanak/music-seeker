@@ -97,6 +97,36 @@ test('PLAYER-1: after a queue-only ✕ the playlist row is still found by its so
   assert.equal(names(), 'ace');
 });
 
+test('PLAYER-1: Undo after another queue was started restores the saved playlist only', async () => {
+  await Q.removeRowFromPlaylist(3);
+  await settle();
+  store.playerQueue = ['v', 'w', 'x'].map(T);
+  store.playlistMode = { id: 'Q', name: 'Other' };
+  undoButton().on_click();
+  await settle();
+  assert.deepEqual(server, ['a', 'b', 'c', 'd', 'e']);
+  assert.equal(names(), 'vwx');
+});
+
+for (const [what, id, steps] of [['upcoming', 'c', 0], ['upcoming, a song later', 'c', 1], ['already played', 'a', 0]]) {
+  test(`PLAYER-1: under shuffle Undo gives an ${what} row its old place in the order`, async () => {
+    store.shuffleEnabled = true;
+    store.playerIndex = 1;
+    Q.restoreShuffleOrder({ played: [0], tail: [4, 2, 3] });
+    const order = () => Q.playOrder().map((i) => store.playerQueue[i].id).join('');
+    assert.equal(order(), 'abecd');
+    await Q.removeRowFromPlaylist(store.playerQueue.findIndex((t) => t.id === id));
+    await settle();
+    order();                                              // the queue is drawn and saved without it
+    for (let i = 0; i < steps; i++) store.playerIndex = Q.shuffleNext();
+    undoButton().on_click();
+    await settle();
+    assert.equal(names(), 'abcde');
+    assert.equal(order(), 'abecd');
+    assert.equal(Q.serializeShuffleOrder().played.includes(0), true, 'a played song is not dealt again');
+  });
+}
+
 test('PLAYER-1: the playing row stays in the queue, marked as not a playlist row', async () => {
   store.playerIndex = 2;
   await Q.removeRowFromPlaylist(2);

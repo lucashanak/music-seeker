@@ -232,6 +232,25 @@ function _syncShuffleOrder() {
   if (fresh.length) _shufTail = _shufTail.concat(_shuffleInPlace(fresh));
 }
 
+/** Where `item` stands in the shuffle order, for an Undo that puts it back there. The
+ *  tail is consumed from its head while the toast is up, so there the rows after the
+ *  item say where it was; the played stack only grows at its end. */
+function _shufflePlace(item) {
+  if (!store.shuffleEnabled) return null;
+  _syncShuffleOrder();
+  const played = _shufPlayed.indexOf(item);
+  if (played >= 0) return { played };
+  const t = _shufTail.indexOf(item);
+  return t < 0 ? null : { after: _shufTail.slice(t + 1) };
+}
+function _restoreShufflePlace(item, place) {
+  if (!store.shuffleEnabled || !place) return;   // _syncShuffleOrder deals it in
+  if (place.played != null) { _shufPlayed.splice(place.played, 0, item); return; }
+  const next = place.after.find((it) => _shufTail.includes(it));
+  // None of them left to play: it was last, or everything after it has been played.
+  _shufTail.splice(next ? _shufTail.indexOf(next) : _shufTail.length, 0, item);
+}
+
 /** A jump that did not go through shuffleNext() (the DJ desk binding or mixing in a
  *  track by hand): the track left behind joins the played stack and the one jumped to
  *  leaves the tail — otherwise the left track is dealt in again as unplayed and comes
@@ -897,6 +916,8 @@ export async function removeRowFromPlaylist(idx) {
   if (item.desk) { showToast(`Not in ${pl.name}`); return false; }
   const playing = idx === store.playerIndex;
   let out = -1;          // where the row was taken out of the queue, for Undo
+  let from = null;       // the queue it was taken from
+  let place = null;      // and its place in the shuffle order
   const { apiJson } = await import('./api.js');
   const { removePlayingFromPlaylist } = await import('./plremove.js');
   return removePlayingFromPlaylist({
@@ -906,14 +927,18 @@ export async function removeRowFromPlaylist(idx) {
       const q = store.playerQueue;
       if (item.desk && !playing && out < 0) {
         const i = q.indexOf(item);
-        if (i >= 0 && i !== store.playerIndex && removeQueueIndex(i)) { out = i; return; }
+        const was = _shufflePlace(item);
+        if (i >= 0 && i !== store.playerIndex && removeQueueIndex(i)) { out = i; from = q; place = was; return; }
       } else if (!item.desk && out >= 0) {
         const at = Math.min(out, q.length);
         out = -1;
+        // Another queue or playlist was started since: only the saved playlist gets it back.
+        if (q !== from || !store.playlistMode || store.playlistMode.id !== pl.id) return;
         if (!q.includes(item)) {
           _out.rows = _out.rows.filter((r) => r !== item);
           q.splice(at, 0, item);
           if (at <= store.playerIndex) store.playerIndex++;
+          _restoreShufflePlace(item, place);
         }
       }
       renderQueue();
