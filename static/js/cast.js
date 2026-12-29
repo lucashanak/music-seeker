@@ -982,6 +982,22 @@ async function handleCastClick() {
   }
 }
 
+/** The speakers the server knows, for the "Play on…" popover (remote.js). A read only:
+ *  opening a popover must not scan the network. */
+export async function knownSpeakers() {
+  return (await apiJson('/api/dlna/devices')).devices || [];
+}
+
+/** A speaker chosen in the "Play on…" popover: as if it was picked after a tap on Cast. */
+export function castToSpeaker(device) {
+  if (!device || store.deviceOutputMode === 'local' || store.remoteTarget || store.castDevice) return;
+  if (!store.playerQueue[store.playerIndex]) { showToast('Play something first'); return; }
+  _sessionPick = device.location || device.id || '';
+  // The next tap on Cast goes to the speaker saved in Settings, when there is one.
+  if (!_savedRendererPref()) _lastSpeaker = device.name || '';
+  return castToDevice(device);
+}
+
 // ── The status poll ──
 // A setTimeout chain, re-armed only after the previous request has finished: with a
 // setInterval and a slow server (three SOAP calls, 3 s timeout each) a woken page sent

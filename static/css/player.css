@@ -364,12 +364,13 @@ body.player-active .player-bar { display: flex; }
 /* ── Remote Devices popover ── */
 .remote-devices-panel { position: fixed; right: 12px; bottom: 80px; z-index: 202; width: 300px; max-width: calc(100vw - 24px); max-height: 60vh; overflow-y: auto; background: var(--bg-card, var(--bg-elevated)); border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 8px 40px rgba(0,0,0,.5); padding: 8px; }
 .remote-devices-panel .rdp-title { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted); padding: 6px 8px; }
+.remote-devices-panel .rdp-title-speakers { margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--border); }
 .remote-device-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 8px; border-radius: 10px; }
 .remote-device-row + .remote-device-row { margin-top: 2px; }
 /* The name keeps room to be read (three buttons shrank it to "D…"); buttons that no longer
    fit beside it go under it, clear of the dot. */
 .remote-device-row .rdr-info { flex: 1 1 140px; min-width: 0; }
-.remote-device-row .rdr-name { font-size: 13px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.remote-device-row .rdr-name, .remote-device-row .rds-name { font-size: 13px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .remote-device-row .rdr-track { font-size: 11px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .remote-device-row .rdr-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-muted); flex-shrink: 0; }
 .remote-device-row .rdr-dot.online { background: var(--success); }

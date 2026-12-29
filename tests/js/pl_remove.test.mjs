@@ -59,8 +59,15 @@ test('a row that still has the provider\'s id is found by exact name and artist,
   await toasts.at(-1).opts.onAction();
   assert.deepEqual(rows.map((r) => r.id), ['nav1', 'nav2', 'nav3']);
   assert.equal(await removePlayingFromPlaylist(arg({ id: 'deezer8', name: 'Z', artist: 'Y' })), false);
-  assert.match(toasts.at(-1).msg, /"Z" is not in Mine/);
+  assert.match(toasts.at(-1).msg, /Nothing removed: Mine has no track named exactly "Z"/);
   assert.equal(rows.length, 3);
+});
+
+test('a playlist that cannot be read is said to be unreadable, not "changed meanwhile"', async () => {
+  const api = async (url) => { const e = new Error('x'); e.status = url.endsWith('/playlist-remove') ? 409 : 502; throw e; };
+  toasts.length = 0;
+  assert.equal(await removePlayingFromPlaylist({ api, toast, pl: { id: 'p1', name: 'Mine' }, at: 0, item: { id: 'deezer9', name: 'B' } }), false);
+  assert.match(toasts.at(-1).msg, /^Could not read Mine/);
 });
 
 test('removes the row by (index, song id), never by name, and keeps the queue row', async () => {

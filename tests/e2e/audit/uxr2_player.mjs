@@ -1,6 +1,6 @@
 // UX review 2026-12-29, wave 2, player: one check per fixed finding.
 //   PLAYER-11  keyboard shortcuts: "?" and Settings › Playback open the list; tooltips name keys
-//   PLAYER-12  Devices vs Cast: titles say the kind of target, each popover points at the other
+//   PLAYER-12  Play on… lists devices and speakers; the speaker picker points back at it
 //   PLAYER-13  DJ drawer: Smart Queue off disables Tempo / Energy / Intensity; 40 px on touch
 //
 //   node tests/e2e/audit/uxr2_player.mjs [phone|tablet|desktop]          # against production
@@ -141,23 +141,23 @@ async function run(vp) {
 
     // ── PLAYER-12: Devices vs Cast ──
     check(`${tag}: both "play elsewhere" buttons say which kind of target they reach`,
-      [titles.dev, titles.fpDev].every((x) => /^Devices: /.test(x.title)) && [titles.cast, titles.fpCast].every((x) => /^Speakers: /.test(x.title)), JSON.stringify([titles.dev, titles.cast]));
+      [titles.dev, titles.fpDev].every((x) => /^Play on… /.test(x.title)) && [titles.cast, titles.fpCast].every((x) => /^Speakers: /.test(x.title)), JSON.stringify([titles.dev, titles.cast]));
     await page.evaluate(() => document.querySelector('#playerDevicesBtn').click()); await wait(500);
     const pop = await page.evaluate(() => {
       const p = document.querySelector('#remoteDevicesPanel'); const sp = p.querySelector('.rdp-speakers');
-      return { open: p.style.display !== 'none', hint: sp ? sp.textContent : '', btn: !!(sp && sp.querySelector('[data-remote-action="speakers"]')) };
+      return { open: p.style.display !== 'none', names: [...p.querySelectorAll('.rdp-speaker .rds-name')].map((e) => e.textContent), btn: !!p.querySelector('[data-remote-action="cast"]'), hint: sp ? sp.textContent : '' };
     });
-    check(`${tag}: the Devices popover says speakers are under Cast, with a button`, pop.open && pop.btn && /under Cast/.test(pop.hint), JSON.stringify(pop));
+    check(`${tag}: the Play on… popover lists the speaker, with a button`, pop.open && pop.btn && pop.names.join() === 'Test speaker', JSON.stringify(pop));
     const n0 = calls.length;
-    await page.evaluate(() => document.querySelector('#remoteDevicesPanel [data-remote-action="speakers"]').click());
+    await page.evaluate(() => { document.querySelector('#remoteDevicesPanel').style.display = 'none'; document.querySelector('#playerCastBtn').click(); });
     const picker = await until(() => page.evaluate(() => !!document.querySelector('.cast-pick-devices')), 8000);
     const pk = await page.evaluate(() => ({ popover: document.querySelector('#remoteDevicesPanel').style.display !== 'none', dialogs: window.__t.store.dialogStack.length,
       text: document.querySelector('.cast-pick-other')?.textContent || '' }));
-    check(`${tag}: … which opens the speaker picker (nothing cast), and the picker points back at Devices`,
-      picker && !pk.popover && pk.dialogs === 1 && /under Devices/.test(pk.text) && !calls.slice(n0).some((c) => /dlna\/cast/.test(c)), JSON.stringify({ ...pk, calls: calls.slice(n0) }));
+    check(`${tag}: a tap on Cast asks which speaker (nothing cast), and the picker points back at Play on…`,
+      picker && !pk.popover && pk.dialogs === 1 && /under “Play on…”/.test(pk.text) && !calls.slice(n0).some((c) => /dlna\/cast/.test(c)), JSON.stringify({ ...pk, calls: calls.slice(n0) }));
     await page.evaluate(() => document.querySelector('.cast-pick-devices').click()); await wait(900);
     const back = await page.evaluate(() => ({ picker: !!document.querySelector('.cast-pick-devices'), dialogs: window.__t.store.dialogStack.length, popover: document.querySelector('#remoteDevicesPanel').style.display !== 'none' }));
-    check(`${tag}: … and "Devices…" closes the picker and opens the Devices popover`, !back.picker && back.dialogs === 0 && back.popover, JSON.stringify(back));
+    check(`${tag}: … and "Play on…" there closes the picker and opens the popover`, !back.picker && back.dialogs === 0 && back.popover, JSON.stringify(back));
     await page.evaluate(() => { document.querySelector('#remoteDevicesPanel').style.display = 'none'; });
 
     // ── PLAYER-13: the DJ drawer ──

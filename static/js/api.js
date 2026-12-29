@@ -15,7 +15,8 @@ export function authHeaders() {
 // a context menu, the manager — so this is the one place that sees them all.
 // `librarychange` fires after the write answered OK; `libraryWritesInFlight`
 // lets a listener tell that another one is still on its way.
-const _LIBRARY_WRITE = /^\/api\/library\/(playlist|track\/delete|album\/delete)/;
+// Saving or deleting a clip counts too: it makes, or removes, a library track.
+const _LIBRARY_WRITE = /^\/api\/(library\/(playlist|track\/delete|album\/delete)|clips(?:$|\?))/;
 let _libraryWrites = 0;
 export function libraryWritesInFlight() { return _libraryWrites; }
 

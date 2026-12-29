@@ -19,14 +19,14 @@
 //     `remote:queue-saved`) and never import it.
 
 import { store, newTabId } from './store.js';
-import { $, $$, esc, fmtTime, showToast, setArt, historySettled } from './utils.js';
+import { $, $$, esc, escAttr, fmtTime, showToast, setArt, historySettled } from './utils.js';
 import { apiJson, refreshStreamToken } from './api.js';
 import { getPlayerModule, getPlayerEngine } from './player_active.js';
 import { createSeekNudger } from './seekkeys.js';
 import { canListen } from './cuesignal.js';
 import { uaLabel, deviceLabel, orderDevices, controllersOf } from './devicelist.js';
 import { ab as _androidBridge } from './androidbridge.js';
-import { devicesTitle, offerSpeakers, speakersRow } from './playelsewhere.js';
+import { devicesTitle, offerSpeakers, speakersSection } from './playelsewhere.js';
 
 // Modules owned by other files are loaded lazily and called through optional
 // chaining, so an export that is missing (or renamed) degrades instead of throwing,
@@ -1304,6 +1304,7 @@ function toggleDevicesPanel(forceState) {
     panel.style.display = '';
     _panelHtml = '';   // a freshly opened popover is always drawn
     renderDevicesPanel();
+    _loadSpeakers();
   } else {
     panel.style.display = 'none';
   }
@@ -1311,6 +1312,16 @@ function toggleDevicesPanel(forceState) {
 
 let _panelHtml = '';
 let _offlineOpen = false;
+
+// The DLNA speakers for the popover's second section (PLAYER-12); null = not asked yet.
+// The last list stays on screen while a newer one is on its way. Asked for during a cast
+// too: the cast may end with the popover open, and nothing would ask then.
+let _speakers = null;
+function _loadSpeakers() {
+  if (!offerSpeakers(store.deviceOutputMode, store.remoteTarget)) return;
+  import('./cast.js').then(m => m.knownSpeakers()).then(list => { _speakers = list; }, () => { _speakers = _speakers || []; })
+    .then(renderDevicesPanel);
+}
 
 async function _forgetDevice(id) {
   try {
@@ -1410,7 +1421,7 @@ function renderDevicesPanel() {
   // "Send to" needs something to send: this device's queue, or — while controlling —
   // the target's queue once it has been fetched.
   const canSend = !!_sendToPayload();
-  let html = '<div class="rdp-title">Devices</div>';
+  let html = '<div class="rdp-title">Play on… phones and computers</div>';
   if (!ids.length) {
     html += '<div class="remote-device-row"><div class="rdr-info"><div class="rdr-track">No devices found</div></div></div>';
   }
@@ -1459,12 +1470,18 @@ function renderDevicesPanel() {
     html += `<button class="rdr-btn rdr-offline-toggle" data-remote-action="offline" aria-expanded="${_offlineOpen}">`
       + `${_offlineOpen ? 'Hide offline' : `Offline (${ord.offline.length})`}</button>`;
   }
-  // Speakers are the other way to play elsewhere, behind the Cast button (PLAYER-12).
+  // The speakers this device can cast to, in the same list (PLAYER-12). Not where the
+  // Cast button is hidden: output "This device only", or controlling another device.
+  const speakers = _speakers || [];
   if (offerSpeakers(store.deviceOutputMode, store.remoteTarget)) {
-    const sp = speakersRow(store.castDevice ? (store.castDevice.name || '') : null);
-    html += `<div class="rdp-speakers remote-device-row" style="flex-wrap:wrap;gap:6px 8px;border-top:1px solid var(--border);">`
-      + `<span class="rdr-hint" style="white-space:normal;flex:1 1 160px;">${esc(sp.hint)}</span>`
-      + `<button class="rdr-btn" data-remote-action="speakers">${esc(sp.button)}</button></div>`;
+    const sp = speakersSection(store.castDevice ? (store.castDevice.name || '') : null, _speakers);
+    html += '<div class="rdp-title rdp-title-speakers">Speakers</div>';
+    html += sp.list.map((d, i) => `<div class="remote-device-row rdp-speaker"><div class="rdr-info"><div class="rds-name">${esc(d.name || 'Speaker')}</div></div>`
+      + `<div class="rdr-actions"><button class="rdr-btn" data-remote-action="cast" data-speaker="${i}" aria-label="Play on ${escAttr(d.name || 'this speaker')}">Play here</button></div></div>`).join('');
+    if (sp.hint) {
+      html += `<div class="rdp-speakers remote-device-row"><span class="rdr-hint" style="white-space:normal;flex:1 1 160px;">${esc(sp.hint)}</span>`
+        + (sp.button ? `<button class="rdr-btn" data-remote-action="speakers">${esc(sp.button)}</button>` : '') + '</div>';
+    }
   }
   // Every devices event (a state report from any device, every few seconds) lands
   // here; rebuilding unchanged rows swapped the buttons out from under a tap.
@@ -1492,6 +1509,11 @@ function renderDevicesPanel() {
           m.switchPage('settings');
           setTimeout(() => { const el = $('#settingDeviceName'); if (el) { el.scrollIntoView({ block: 'center' }); el.focus(); } }, 300);
         }).catch(() => {});
+      }
+      else if (act === 'cast') {
+        const speaker = speakers[Number(btn.getAttribute('data-speaker'))];
+        toggleDevicesPanel(false);
+        import('./cast.js').then(m => m.castToSpeaker(speaker)).catch(() => {});
       }
       else if (act === 'speakers') {
         toggleDevicesPanel(false);

@@ -64,10 +64,15 @@ export async function findRow(api, plId, item, guess) {
 export async function removePlayingFromPlaylist({ api, toast, pl, at, item, cleanName, cleanArtist, onChange }) {
   if (!pl || !item || at == null || at < 0) { toast('Not in this playlist'); return false; }
   let id = item.id != null && item.id !== '' ? String(item.id) : '';
+  let unread = false;
   if (id) {
     let found = { index: at, id };
-    try { found = await findRow(api, pl.id, item, at); } catch { /* unread: the row as given */ }
-    if (!found) { toast(`"${_title(item)}" is not in ${pl.name}`, true); return false; }
+    try { found = await findRow(api, pl.id, item, at); } catch { unread = true; /* the row as given */ }
+    // Not "is not in": a row spelled differently there ("(feat. …)") is not matched.
+    if (!found) {
+      toast(`Nothing removed: ${pl.name} has no track named exactly "${_title(item)}". If it is spelled differently there, remove it in Library`, true);
+      return false;
+    }
     at = found.index;
     id = found.id;   // the playlist's own id, for the remove and for Undo
   }
@@ -91,7 +96,8 @@ export async function removePlayingFromPlaylist({ api, toast, pl, at, item, clea
       });
     }
   } catch (e) {
-    if (e && e.status === 409) toast(`${pl.name} changed meanwhile — nothing removed`, true);
+    if (unread) toast(`Could not read ${pl.name} — nothing removed`, true);
+    else if (e && e.status === 409) toast(`${pl.name} changed meanwhile — nothing removed`, true);
     else toast('Failed: ' + ((e && e.message) || ''), true);
     return false;
   }

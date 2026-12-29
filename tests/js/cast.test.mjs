@@ -732,6 +732,47 @@ test('castToDevice silences the local decks before the POST and brings them back
   assert.equal(store.castDevice, null);
 });
 
+test('a speaker picked in the "Play on…" popover is cast to; never in local mode, under remote control or over a running cast', async (t) => {
+  setup(t);
+  const dev = { id: 'uuid:sonos', name: 'Sonos', location: 'http://192.0.2.9/d.xml' };
+  const posts = () => calls('POST', '/api/dlna/cast');
+  await cast.castToSpeaker(dev);                       // the setup is casting to the Onkyo
+  store.castDevice = null;
+  store.deviceOutputMode = 'local';
+  await cast.castToSpeaker(dev);
+  store.deviceOutputMode = 'default';
+  store.remoteTarget = 'dev-b';
+  await cast.castToSpeaker(dev);
+  store.remoteTarget = null;
+  store.playerIndex = -1;
+  await cast.castToSpeaker(dev);
+  assert.equal(posts().length, 0);
+  store.playerIndex = 0;
+  await cast.castToSpeaker(dev);
+  assert.equal(posts().length, 1);
+  assert.equal(store.castDevice, dev);
+  // The Cast button names the speaker its NEXT tap goes to: the saved one, when there is one.
+  const cast2 = async (name, saved) => {
+    store.castDevice = null;
+    store.appSettings = saved ? { dlna_renderer_url: saved } : null;
+    await cast.castToSpeaker({ ...dev, name });
+    store.castDevice = null;
+    cast.syncCastButtons('');
+    return document.querySelector('#playerCastBtn').title;
+  };
+  const settings = store.appSettings;
+  t.after(() => { store.appSettings = settings; });
+  assert.equal(await cast2('Kitchen', ''), 'Speakers: cast to Kitchen');
+  assert.equal(await cast2('Bathroom', 'http://192.0.2.7/onkyo.xml'), 'Speakers: cast to Kitchen');
+});
+
+test('listing the speakers for the popover never scans the network', async (t) => {
+  setup(t);
+  assert.deepEqual(await cast.knownSpeakers(), []);
+  assert.equal(calls('GET', '/api/dlna/devices').length, 1);
+  assert.equal(calls('POST', '/api/dlna/scan').length, 0);
+});
+
 test('restoreCast on a local-only device stops the leftover session', async (t) => {
   setup(t);
   store.castDevice = null;

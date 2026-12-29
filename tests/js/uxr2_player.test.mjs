@@ -61,9 +61,19 @@ test('play/pause, prev/next, seek and volume tooltips name their keys', () => {
   }
 });
 
+test('the full player names the same keys as the bar', () => {
+  const tag = (html, id) => new RegExp(`<[^>]*id="${id}"[^>]*>`).exec(html)[0];
+  const keys = (t) => [/ title="([^"]*)"/.exec(t)[1], /aria-keyshortcuts="([^"]*)"/.exec(t)[1]];
+  const bar = src('frontend/partials/80-player-bar.html'), fp = src('frontend/partials/90-full-player.html');
+  for (const [b, f] of [['playerPrev', 'fpPrev'], ['playerNext', 'fpNext'], ['playerProgressBar', 'fpProgressBar'], ['playerVolume', 'fpVolume']]) {
+    assert.deepEqual(keys(tag(fp, f)), keys(tag(bar, b)));
+  }
+  assert.ok(tag(fp, 'fpDevicesBtn').includes(`title="${pe.DEVICES_TITLE}"`) && tag(fp, 'fpCastBtn').includes(`title="${pe.castTitle()}"`));
+});
+
 // ── PLAYER-12: one "play elsewhere" story ──
 test('both buttons say which kind of target they reach', () => {
-  assert.match(pe.devicesTitle(), /^Devices: /);
+  assert.match(pe.devicesTitle(), /^Play on… .*speaker/);
   assert.equal(pe.devicesTitle(['Kitchen']), 'Controlled from Kitchen');
   assert.match(pe.castTitle(), /^Speakers: cast to /);
   assert.equal(pe.castTitle({ lastSpeaker: 'Onkyo' }), 'Speakers: cast to Onkyo');
@@ -71,7 +81,7 @@ test('both buttons say which kind of target they reach', () => {
   assert.equal(pe.castTitle({ castingTo: '' }), 'Stop casting to the speaker');
 });
 
-test('the Devices popover points at speakers only where Cast can be used', () => {
+test('the Play on… popover offers speakers only where Cast can be used', () => {
   assert.equal(pe.offerSpeakers('default', null), true);
   assert.equal(pe.offerSpeakers('dlna_only', null), true);
   assert.equal(pe.offerSpeakers('local', null), false);
@@ -82,7 +92,7 @@ test('while casting, the speakers row says so and offers to stop, never to start
   assert.equal(pe.speakersRow().button, 'Cast to a speaker…');
   assert.deepEqual(pe.speakersRow('Onkyo'), { hint: 'This device is casting to Onkyo.', button: 'Stop casting' });
   assert.match(pe.speakersRow('').hint, /casting to a speaker/);
-  assert.ok(src('static/js/remote.js').includes('speakersRow(store.castDevice ?'));
+  assert.ok(src('static/js/remote.js').includes('speakersSection(store.castDevice ?'));
 });
 
 test('each popover links to the other one, and the markup titles match', () => {

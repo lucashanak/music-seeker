@@ -297,12 +297,23 @@ async function queueClip(c) {
   showToast(`Added to queue – ${c.title}`);
 }
 
+// api.js tells the open Library about the write itself. A playlist shows the change only
+// once Navidrome has scanned the file (its row, for a clip still being filed), so it is
+// told once more then.
+function _libraryAgain() {
+  const t = setTimeout(() => {
+    try { window.dispatchEvent(new CustomEvent('librarychange', { detail: { url: '', method: 'clip' } })); } catch { /* no window in tests */ }
+  }, 20000);
+  t.unref?.();
+}
+
 async function deleteClip(c) {
   const ok = await showConfirmModal(`Delete “${c.title}”?`, 'The clip is removed from your library.', { okLabel: 'Delete' });
   if (!ok) return false;
   try {
     await apiJson('/api/clips', { method: 'DELETE', body: { dir: c.dir, file: c.file } });
     showToast(`Deleted “${c.title}”`);
+    _libraryAgain();
     return true;
   } catch (e) {
     showToast('Delete failed: ' + (e.message || 'error'), true);
@@ -958,6 +969,7 @@ export async function openCutter(source, opener) {
                 playlist_id: R.playlist.value || '' },
       });
       showToast(saveMessage(r, title), !!(r && r.playlist && r.playlist.state === 'failed'));
+      _libraryAgain();
       savedSel = cut;
       titleTouched = false;           // the next passage gets a fresh default title
       await loadClips();
