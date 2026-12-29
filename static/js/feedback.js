@@ -195,6 +195,7 @@ function _openModal({ captureFailed = false } = {}) {
       </label>
     </div>` : `
     <div style="margin-top:10px;font-size:12px;color:var(--text-muted);">${captureFailed ? 'Screenshot could not be captured — sending without one.' : 'No screenshot attached.'}</div>`}
+    <div class="fb-where" style="margin-top:10px;font-size:11px;color:var(--text-muted);line-height:1.45;">Sent to the admin of this server; it may become an issue on GitHub. ${hasThumb ? 'The screenshot shows this screen (your queue and library included) — untick it to leave it out.' : ''}</div>
     <div style="display:flex;gap:8px;margin-top:14px;">
       <button class="fb-submit" style="flex:1;padding:10px;border:none;background:var(--accent);color:#000;border-radius:10px;cursor:pointer;font-size:13px;font-weight:600;">Send</button>
       <button class="fb-cancel" style="flex:1;padding:10px;border:1px solid var(--border);background:none;color:var(--text-muted);border-radius:10px;cursor:pointer;font-size:13px;">Cancel</button>
@@ -303,6 +304,16 @@ function _openModal({ captureFailed = false } = {}) {
     if (e.target === overlay && !titleEl.value.trim() && !descEl.value.trim()) done();
   });
   setTimeout(() => autoFocus(titleEl), 30);
+}
+
+// Settings › Account "Report a problem": the way in on phones and tablets, where the
+// floating button is hidden because it covered the ⋯ of whatever row passed under it
+// (SEARCH-5, LIBRARY-15, VISUAL-17, SHELL-19). A shot of Settings would show nothing
+// of the problem, so this one goes without a screenshot.
+export function openReport() {
+  if (_busy || dialogOpen('feedback')) return;
+  _lastScreenshot = '';
+  _openModal({ captureFailed: false });
 }
 
 export function init() {
