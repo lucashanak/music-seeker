@@ -200,7 +200,10 @@ async function run(vp) {
     check('SHELL-18 Back never leaves a native shell', n2.lib && n2.state?.page === 'library' && n2.hash === '#/library/favorites', J(n2));
     await n.close();
 
-    check('no page errors', !s.errors.length, s.errors.slice(0, 3).join(' | '));
+    // The harness's init script sets localStorage, which about:blank refuses (this script's
+    // own two visits to it); not the app's error.
+    const errs = s.errors.filter((e) => !/'localStorage' property from 'Window': Access is denied/.test(e));
+    check('no page errors', !errs.length, errs.slice(0, 3).join(' | '));
   } finally {
     await s.browser.close();
   }
