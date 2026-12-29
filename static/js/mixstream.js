@@ -63,6 +63,17 @@ export function withStreamToken(src, token) {
  *  URL, a title search would fetch something else. */
 export const downloadFields = (item) => (item && item.mix_url
   ? { url: item.mix_url, type: 'mix', method: 'yt-dlp' } : {});
+/** The source badge of a streamed mix, from its own URL's host. A mix is never resolved by
+ *  title (that spent a YouTube lookup and labelled a Mixcloud set 'YT'). */
+export function mixSourceLabel(mixUrl) {
+  let host = '';
+  try { host = new URL(String(mixUrl || '')).hostname.toLowerCase(); } catch { return 'MIX'; }
+  if (/(^|\.)mixcloud\.com$/.test(host)) return 'MIXCLOUD';
+  if (/(^|\.)soundcloud\.com$/.test(host) || host === 'snd.sc') return 'SOUNDCLOUD';
+  if (/(^|\.)hearthis\.at$/.test(host)) return 'HEARTHIS';
+  if (/(^|\.)(youtube\.com|youtu\.be)$/.test(host)) return 'YT';
+  return 'MIX';
+}
 export const isHlsSrc = (src) => /[?&]hls=1(&|$)/.test(String(src || ''));
 const isProgressive = (src) => String(src || '').includes('progressive=1') || isHlsSrc(src);
 

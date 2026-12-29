@@ -486,6 +486,8 @@ def sanitize_state(raw: dict) -> dict:
         "cue_listen": _bool(raw.get("cue_listen")),
         # This tab can run the DJ desk for another device (DJ engine, not casting).
         "desk_host": _bool(raw.get("desk_host")),
+        # What the device calls itself until it is named in Settings ("Chrome on Android").
+        "label": _str(raw.get("label")),
         "ack": _ack(raw.get("ack")),
         "seek_refused": _ack(raw.get("seek_refused")),
     }
@@ -679,6 +681,12 @@ def snapshot(username: str) -> dict:
     result: dict = {}
     for device_id in device_ids:
         state = device_state(username, device_id) or {}
+        # A device nobody named that is offline and has not reported within the state
+        # TTL is only a row nobody can tell apart or act on: e2e runs and reinstalled
+        # browsers left 20 of them. A named one stays (and can be forgotten by hand).
+        if (not state and not registered.get(device_id, {}).get("name")
+                and not is_online(username, device_id)):
+            continue
         entry = {k: state.get(k, defaults[k]) for k in STATE_FIELDS}
         entry.update({
             "name": registered.get(device_id, {}).get("name", ""),

@@ -5,13 +5,14 @@ import { store, remoteTrack, playsElsewhere } from './store.js';
 import { $, $$, fmtTime, showToast, setArt} from './utils.js';
 import { apiJson, refreshStreamToken, streamToken, freshStreamToken, mixPlayUrl, MIX_TOKEN_MAX_AGE_MS, freshStreamTokenWithin } from './api.js';
 import { mixLog, watchMixSrc, watchMixEvents } from './mixlog.js';
-import { isMixStreamSrc, isPrematureMixEnd, mixKnownDuration, mixStatus, awaitFinished, keepMixAlive, planMixSeek, toastSeekBeyondBuilt, explainMixFailure, resumeWhenBuilt, streamTokenExpired, streamTokenExp, tokenExpired, withStreamToken, finishedMixSrc, isHlsSrc, downloadFields } from './mixstream.js';
+import { isMixStreamSrc, isPrematureMixEnd, mixKnownDuration, mixStatus, awaitFinished, keepMixAlive, planMixSeek, toastSeekBeyondBuilt, explainMixFailure, resumeWhenBuilt, streamTokenExpired, streamTokenExp, tokenExpired, withStreamToken, finishedMixSrc, isHlsSrc, downloadFields, mixSourceLabel } from './mixstream.js';
 import { openModal } from './downloads.js';
 import { renderQueue, shuffleNext, shufflePrev, peekShuffleNext, playOrder, resetShuffleOrder, serializeShuffleOrder, restoreShuffleOrder, autoplayStart, markAutoplayStart, appendAutoplayRows, capAutoplayTail, adoptShuffleIndex, moveInPlayOrder, noteShuffleJump, undoShuffleJump, snapshotPlayingPlaylist, mirrorQueueToTemp, tempMirrorBusy } from './queue.js';
 import { syncFullPlayer, syncSourceLabel } from './fullplayer.js';
 import { getCachedUrl, waitForCache, getStatus as getPrefetchStatus, prefetchTrack, cleanup as prefetchCleanup, pausePrefetch, abortStale, keyFor as prefetchKey, resumePrefetch, streamQuality, setUpcomingProvider } from './prefetch.js';
 import { fetchDjData, scheduleDjTransitionV3, resetDeckAfterTransitionV3, scheduleDjTransition, resetDeckAfterTransition, findCrossfadeStartBeat, findCrossfadeStartDownbeat, pickSmartNext, markPlayed, resetSmartQueuePlayed, rankSmartCandidates, CrossfadeBeatSyncV3, IS_WEBKIT, webkitCrossfadeDuration, resolveTransitionStyle, dropCutLead, clearPendingSeek, fadeBeatsFor } from './djmix.js';
 import * as deskpool from './deskpool.js';
+import { removePlayingFromPlaylist } from './plremove.js';
 import * as deskdata from './deskdata.js';
 import { getDjData } from './bpm.js';
 import * as cast from './cast.js';
@@ -2335,6 +2336,12 @@ function resolveSource(item) {
   const fpBadge = $('#fpSourceBadge');
   if (badge) { badge.textContent = ''; badge.className = 'source-badge'; }
   if (fpBadge) { fpBadge.textContent = ''; fpBadge.className = 'source-badge'; }
+  // A streamed mix plays its own URL: no title lookup (it would spend a YouTube search).
+  if (item && item.mix_url) {
+    const label = mixSourceLabel(item.mix_url);
+    for (const b of [badge, fpBadge]) if (b) { b.textContent = label; b.className = 'source-badge source-mix source-navidrome'; }
+    return;
+  }
   const params = new URLSearchParams({ name: _decodeEntities(item.name || ''), artist: _decodeEntities(item.artist || '') });
   apiJson(`/api/player/resolve-source?${params}`).then(data => {
     const src = data.source || 'youtube';
@@ -2952,6 +2959,12 @@ export function updatePlayPauseIcon(playing) {
   $('#playPauseIcon').innerHTML = playing ? pausePath : playPath;
   const fpIcon = $('#fpPlayPauseIcon');
   if (fpIcon) fpIcon.innerHTML = playing ? pausePath : playPath;
+  // The button's name follows what a press does (it said "Play" while playing).
+  const label = playing ? 'Pause' : 'Play';
+  for (const sel of ['#playerPlayPause', '#fpPlayPause']) {
+    const b = $(sel);
+    if (b) { b.title = label; b.setAttribute?.('aria-label', label); }
+  }
 }
 
 export function pauseLocal() {
@@ -3753,18 +3766,17 @@ export function init() {
       showToast(`Remove it on ${(dev && dev.name) || 'the playing device'}`);
       return;
     }
-    const item = store.playerIndex >= 0 ? store.playerQueue[store.playerIndex] : null;
+    const idx = store.playerIndex;
+    const item = idx >= 0 ? store.playerQueue[idx] : null;
     if (!item || !store.playlistMode) return;
     if (item.desk) { showToast('Not in this playlist'); return; }
-    try {
-      const cleanName = _decodeEntities(item.name || '');
-      const cleanArtist = _decodeEntities(item.artist || '');
-      await apiJson(`/api/library/playlist/${store.playlistMode.id}/remove-by-name`, {
-        method: 'POST',
-        body: { name: cleanName, artist: cleanArtist },
-      });
-      showToast(`Removed from ${store.playlistMode.name}`);
-    } catch (e) { showToast('Failed: ' + (e.message || '')); }
+    // By (index, song id), with Undo; the playing track plays on (plremove.js).
+    await removePlayingFromPlaylist({
+      api: apiJson, toast: showToast, pl: store.playlistMode, item,
+      at: deskpool.mirrorIndex(store.playerQueue, idx),
+      cleanName: _decodeEntities(item.name || ''), cleanArtist: _decodeEntities(item.artist || ''),
+      onChange: () => { renderQueue(); saveQueueDebounced(); },
+    });
   }
   $('#playerRemoveFromPlaylist').addEventListener('click', _removeFromPlaylist);
   if ($('#fpRemoveFromPlaylist')) $('#fpRemoveFromPlaylist').addEventListener('click', _removeFromPlaylist);

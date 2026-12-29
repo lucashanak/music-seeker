@@ -1885,3 +1885,21 @@ test('radio: only when the server could not refill is the end handed to the engi
   assert.equal(eng.next, 1);
   assert.deepEqual(eng.nextOpts[0], { reason: 'ended' });
 });
+
+test('PLAYER-3: a tap never casts to whichever renderer answered first', () => {
+  const onkyo = { id: 'uuid:onkyo', name: 'Onkyo', location: 'http://192.168.1.45:8080/desc.xml' };
+  const proj = { id: 'uuid:proj', name: 'Projector', location: 'http://192.168.1.50:1400/desc.xml' };
+  // A saved renderer that resolves: one tap, no picker.
+  assert.deepEqual(cast.chooseRenderer([proj, onkyo], onkyo.location), { device: onkyo });
+  // No preference: a picker over every renderer, nothing chosen for the user.
+  const none = cast.chooseRenderer([proj, onkyo], '');
+  assert.equal(none.device, undefined);
+  assert.deepEqual(none.pick, [proj, onkyo]);
+  assert.equal(none.missing, false);
+  // The saved one is gone: a picker that says so (it used to be a dead-end toast).
+  const gone = cast.chooseRenderer([proj], onkyo.location);
+  assert.equal(gone.device, undefined);
+  assert.equal(gone.missing, true);
+  // A speaker picked earlier on this page is used again without asking.
+  assert.deepEqual(cast.chooseRenderer([proj, onkyo], '', onkyo.location), { device: onkyo });
+});

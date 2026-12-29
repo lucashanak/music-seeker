@@ -24,6 +24,8 @@ import { apiJson, refreshStreamToken } from './api.js';
 import { getPlayerModule, getPlayerEngine } from './player_active.js';
 import { createSeekNudger } from './seekkeys.js';
 import { canListen } from './cuesignal.js';
+import { uaLabel, deviceLabel, orderDevices, controllersOf } from './devicelist.js';
+import { ab as _androidBridge } from './androidbridge.js';
 
 // Modules owned by other files are loaded lazily and called through optional
 // chaining, so an export that is missing (or renamed) degrades instead of throwing,
@@ -418,6 +420,7 @@ function _onCommand(c) {
   // (its engine turns a load into `remote:play`) — and two devices controlling each
   // other would ping-pong forever. Being controlled ends controlling.
   if (store.remoteTarget) exitRemoteMode();
+  if (typeof c.from === 'string') _announceController(c.from);
   // The same for a device showing another one's DJ desk: the desk closes (at once), or
   // its silence guard would refuse the very command it was sent.
   document.dispatchEvent(new Event('remote:inbound'));
@@ -580,11 +583,23 @@ async function reportState() {
     controlling: store.remoteTarget || null,
     radio: !!store.radioMode,
     cue_listen: canListen(),
+    label: _ownLabel(),
     desk_host: getPlayerEngine() === 'dj' && !store.castDevice && !store.remoteTarget && !store.deskControlling,
     ack: _lastAck || 0,
     seek_refused: _seekRefused || 0,
   };
   apiJson('/api/remote/state', { method: 'POST', body }).catch(() => {});
+}
+
+// What this device is called until it is named in Settings ("Chrome on Android").
+let _ownLabelMemo = null;
+function _ownLabel() {
+  if (_ownLabelMemo === null) {
+    let app = false;
+    try { app = !!_androidBridge() || !!(window.__TAURI__ && window.__TAURI__.core); } catch {}
+    _ownLabelMemo = uaLabel((typeof navigator !== 'undefined' && navigator.userAgent) || '', { app });
+  }
+  return _ownLabelMemo;
 }
 
 /** Report soon, coalescing a burst of changes into one POST. */
@@ -1288,6 +1303,48 @@ function toggleDevicesPanel(forceState) {
 }
 
 let _panelHtml = '';
+let _offlineOpen = false;
+
+async function _forgetDevice(id) {
+  try {
+    await apiJson(`/api/user/devices/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    const devs = { ...(store.remoteDevices || {}) };
+    delete devs[id];
+    store.remoteDevices = devs;
+    renderDevicesPanel();
+  } catch (e) {
+    showToast('Could not forget it: ' + ((e && e.message) || ''), true);
+  }
+}
+
+// ── Being controlled (PLAYER-5) ──
+// A device another one controls changed track or paused "by itself". It now says so: a
+// toast when a controller appears (or its first command arrives first), and the
+// Devices button is lit with the controller's name while it stays.
+const _announced = new Set();
+let _listedCtl = [];
+function _announceController(id) {
+  if (!id || id === store.deviceId || _announced.has(id)) return;
+  _announced.add(id);
+  const name = deviceLabel((store.remoteDevices || {})[id], id);
+  showToast(`${name} is controlling this device`, false, { duration: 5000 });
+}
+function _syncControlledBy() {
+  const ctl = store.remoteTarget ? [] : controllersOf(store.remoteDevices, store.deviceId);
+  // Forget only a controller that was listed and left: one announced by its first
+  // command may not be listed yet (its own report lags), and must not toast twice.
+  for (const id of _listedCtl) if (!ctl.includes(id)) _announced.delete(id);
+  _listedCtl = ctl;
+  for (const id of ctl) _announceController(id);
+  const names = ctl.map((id) => deviceLabel(store.remoteDevices[id], id));
+  for (const sel of ['#playerDevicesBtn', '#fpDevicesBtn']) {
+    const b = $(sel);
+    if (!b) continue;
+    b.style.color = names.length ? 'var(--accent)' : '';
+    b.title = names.length ? `Controlled from ${names.join(', ')}` : 'Remote devices';
+    b.setAttribute?.('aria-label', b.title);
+  }
+}
 
 function renderDevicesPanel() {
   const panel = $('#remoteDevicesPanel');
@@ -1301,18 +1358,23 @@ function renderDevicesPanel() {
   if (!ids.length) {
     html += '<div class="remote-device-row"><div class="rdr-info"><div class="rdr-track">No devices found</div></div></div>';
   }
-  for (const id of ids) {
+  // This device first, then the ones online (latest report first); the offline ones
+  // are folded under "Offline (n)" and can be forgotten.
+  const ord = orderDevices(devices, store.deviceId);
+  const rowIds = [...(ord.self ? [ord.self] : []), ...ord.online, ...(_offlineOpen ? ord.offline : [])];
+  for (const id of rowIds) {
     const dev = devices[id] || {};
     const isThis = id === store.deviceId;
     const isTarget = store.remoteTarget === id;
     const online = !!dev.online;
     const stale = !isThis && _isStale(dev);
-    const rawName = dev.name || `Device ${id.slice(0, 6)}`;
+    const rawName = isThis && !dev.name ? (_ownLabel() || deviceLabel(dev, id)) : deviceLabel(dev, id);
     const name = esc(rawName) + (isThis ? ' (this device)' : '');
     const tr = dev.track;
     let line = '';
     if (stale) line = `<div class="rdr-track">${esc(rawName)} isn't responding</div>`;
-    else if (tr) line = `<div class="rdr-track">${dev.playing ? '▶' : '❚❚'} ${esc(tr.name || '')} — ${esc(tr.artist || '')}</div>`;
+    else if (tr && (online || isThis)) line = `<div class="rdr-track">${dev.playing ? '▶' : '❚❚'} ${esc(tr.name || '')} — ${esc(tr.artist || '')}</div>`;
+    if (isThis && !dev.name) line += `<button class="rdr-btn rdr-rename" data-remote-action="rename" title="Give this device a name in Settings">Rename this device</button>`;
     let actions = '';
     if (!isThis && online && !isTarget && dev.controlling) {
       // Neither Control nor Send to would be accepted (409); say why instead.
@@ -1325,6 +1387,8 @@ function renderDevicesPanel() {
           + (canSend ? `<button class="rdr-btn" data-remote-action="transfer" data-remote-id="${esc(id)}">Send to</button>` : '');
       }
       if (dev.desk_host) actions += `<button class="rdr-btn" data-remote-action="desk" data-remote-id="${esc(id)}">DJ desk</button>`;
+    } else if (!isThis && !online && dev.name) {
+      actions = `<button class="rdr-btn" data-remote-action="forget" data-remote-id="${esc(id)}" title="Remove this device from the list">Forget</button>`;
     }
     html += `<div class="remote-device-row${isTarget ? ' controlling' : ''}${stale ? ' stale' : ''}">`
       + `<span class="rdr-dot${online && !stale ? ' online' : ''}"></span>`
@@ -1332,19 +1396,34 @@ function renderDevicesPanel() {
       + `<div class="rdr-actions">${actions}</div>`
       + `</div>`;
   }
+  if (ord.offline.length) {
+    html += `<button class="rdr-btn rdr-offline-toggle" data-remote-action="offline" aria-expanded="${_offlineOpen}">`
+      + `${_offlineOpen ? 'Hide offline' : `Offline (${ord.offline.length})`}</button>`;
+  }
   // Every devices event (a state report from any device, every few seconds) lands
   // here; rebuilding unchanged rows swapped the buttons out from under a tap.
   if (html === _panelHtml) return;
   _panelHtml = html;
   panel.innerHTML = html;
   $$('[data-remote-action]', panel).forEach(btn => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', (e) => {
       const act = btn.getAttribute('data-remote-action');
       const id = btn.getAttribute('data-remote-id');
       if (act === 'control') enterRemoteMode(id);
       else if (act === 'transfer') transferTo(id);
       else if (act === 'stop') exitRemoteMode();
       else if (act === 'desk') { toggleDevicesPanel(false); import('./djdesk.js').then(m => m.openRemoteDesk(id)).catch(() => {}); }
+      // These two redraw the popover in place: the clicked button is gone from the DOM by
+      // the time the click reaches the document, whose outside-click rule would close it.
+      else if (act === 'offline') { e.stopPropagation(); _offlineOpen = !_offlineOpen; _panelHtml = ''; renderDevicesPanel(); }
+      else if (act === 'forget') { e.stopPropagation(); _forgetDevice(id); }
+      else if (act === 'rename') {
+        toggleDevicesPanel(false);
+        import('./router.js').then(m => {
+          m.switchPage('settings');
+          setTimeout(() => { const el = $('#settingDeviceName'); if (el) { el.scrollIntoView({ block: 'center' }); el.focus(); } }, 300);
+        }).catch(() => {});
+      }
     });
   });
 }
@@ -1669,6 +1748,7 @@ function renderRemoteNowPlaying() {
 }
 
 function _onDevices() {
+  _syncControlledBy();
   if (_skipLock && _skipReleased(_targetDev())) { _skipLock = null; _paintSkipLock(); }
   _checkPending(_targetDev());
   _checkSeekRefused(_targetDev());
