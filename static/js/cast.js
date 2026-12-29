@@ -995,7 +995,8 @@ export function castToSpeaker(device) {
   if (!device || store.deviceOutputMode === 'local' || store.remoteTarget || store.castDevice) return;
   if (!store.playerQueue[store.playerIndex]) { showToast('Play something first'); return; }
   _sessionPick = device.location || device.id || '';
-  _lastSpeaker = device.name || '';
+  // The next tap on Cast goes to the speaker saved in Settings, when there is one.
+  if (!_savedRendererPref()) _lastSpeaker = device.name || '';
   return castToDevice(device);
 }
 

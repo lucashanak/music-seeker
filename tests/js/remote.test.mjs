@@ -345,13 +345,16 @@ test('PLAYER-12: the popover lists speakers under the devices; not in local mode
     await tick(30);
     return panel.innerHTML;
   };
-  speakers = [{ id: 'u1', name: 'Onkyo' }];   // (the fake DOM's esc() gives no text: rows are told by their buttons)
+  speakers = [{ id: 'u1', name: 'On"kyo' }];   // (the fake DOM's esc() gives no text: rows are told by their buttons)
   try {
     let html = await open();
     assert.ok(html.indexOf('data-remote-action="control"') > 0 && html.indexOf('data-remote-action="control"') < html.indexOf('data-remote-action="cast" data-speaker="0"'), html);
+    assert.ok(html.includes('aria-label="Play on On&quot;kyo"'), 'a name from the network cannot end the attribute');
     assert.ok(!calls.some(c => /dlna\/(scan|cast)/.test(c.url)), 'opening it neither scans nor casts');
     store.castDevice = { name: 'Onkyo' };
+    calls.length = 0;
     html = await open();
+    assert.ok(calls.some(c => c.url.startsWith('/api/dlna/devices')), 'read during a cast too: it may end with the popover open');
     assert.ok(html.includes('data-remote-action="speakers"') && !html.includes('data-remote-action="cast"'), html);
     store.castDevice = null;
     store.deviceOutputMode = 'local';

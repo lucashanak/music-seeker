@@ -19,7 +19,7 @@
 //     `remote:queue-saved`) and never import it.
 
 import { store, newTabId } from './store.js';
-import { $, $$, esc, fmtTime, showToast, setArt, historySettled } from './utils.js';
+import { $, $$, esc, escAttr, fmtTime, showToast, setArt, historySettled } from './utils.js';
 import { apiJson, refreshStreamToken } from './api.js';
 import { getPlayerModule, getPlayerEngine } from './player_active.js';
 import { createSeekNudger } from './seekkeys.js';
@@ -1314,10 +1314,11 @@ let _panelHtml = '';
 let _offlineOpen = false;
 
 // The DLNA speakers for the popover's second section (PLAYER-12); null = not asked yet.
-// The last list stays on screen while a newer one is on its way.
+// The last list stays on screen while a newer one is on its way. Asked for during a cast
+// too: the cast may end with the popover open, and nothing would ask then.
 let _speakers = null;
 function _loadSpeakers() {
-  if (!offerSpeakers(store.deviceOutputMode, store.remoteTarget) || store.castDevice) return;
+  if (!offerSpeakers(store.deviceOutputMode, store.remoteTarget)) return;
   import('./cast.js').then(m => m.knownSpeakers()).then(list => { _speakers = list; }, () => { _speakers = _speakers || []; })
     .then(renderDevicesPanel);
 }
@@ -1476,7 +1477,7 @@ function renderDevicesPanel() {
     const sp = speakersSection(store.castDevice ? (store.castDevice.name || '') : null, _speakers);
     html += '<div class="rdp-title rdp-title-speakers">Speakers</div>';
     html += sp.list.map((d, i) => `<div class="remote-device-row rdp-speaker"><div class="rdr-info"><div class="rds-name">${esc(d.name || 'Speaker')}</div></div>`
-      + `<div class="rdr-actions"><button class="rdr-btn" data-remote-action="cast" data-speaker="${i}" aria-label="Play on ${esc(d.name || 'this speaker')}">Play here</button></div></div>`).join('');
+      + `<div class="rdr-actions"><button class="rdr-btn" data-remote-action="cast" data-speaker="${i}" aria-label="Play on ${escAttr(d.name || 'this speaker')}">Play here</button></div></div>`).join('');
     if (sp.hint) {
       html += `<div class="rdp-speakers remote-device-row"><span class="rdr-hint" style="white-space:normal;flex:1 1 160px;">${esc(sp.hint)}</span>`
         + (sp.button ? `<button class="rdr-btn" data-remote-action="speakers">${esc(sp.button)}</button>` : '') + '</div>';

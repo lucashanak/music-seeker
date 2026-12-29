@@ -751,6 +751,19 @@ test('a speaker picked in the "Play on…" popover is cast to; never in local mo
   await cast.castToSpeaker(dev);
   assert.equal(posts().length, 1);
   assert.equal(store.castDevice, dev);
+  // The Cast button names the speaker its NEXT tap goes to: the saved one, when there is one.
+  const cast2 = async (name, saved) => {
+    store.castDevice = null;
+    store.appSettings = saved ? { dlna_renderer_url: saved } : null;
+    await cast.castToSpeaker({ ...dev, name });
+    store.castDevice = null;
+    cast.syncCastButtons('');
+    return document.querySelector('#playerCastBtn').title;
+  };
+  const settings = store.appSettings;
+  t.after(() => { store.appSettings = settings; });
+  assert.equal(await cast2('Kitchen', ''), 'Speakers: cast to Kitchen');
+  assert.equal(await cast2('Bathroom', 'http://192.0.2.7/onkyo.xml'), 'Speakers: cast to Kitchen');
 });
 
 test('listing the speakers for the popover never scans the network', async (t) => {
