@@ -7,13 +7,17 @@ import { apiJson } from './api.js';
 import { getPlayerModule } from './player_active.js';
 import { forgetBpmUnavailable } from './bpm.js';
 import { errorSentence } from './errorstate.js';
+import { methodsFor, methodHint } from './dlmethods.js';
 
 // ── Download Modal ──
 // Shown when the item has no artwork (or it fails to load): an <img> without src is drawn
 // by Chromium as an empty white frame.
 const NO_COVER = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><rect width="96" height="96" fill="#151520"/><g fill="none" stroke="#84849e" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M40 60V34l22-4v26"/><circle cx="34" cy="60" r="6"/><circle cx="56" cy="56" r="6"/></g></svg>');
 
-export function openModal(item) {
+// opts.intent: 'download' when the user asked to download (the ⋯ menu's Download, a
+// card's download button) — the download is then the focused, filled action. The
+// default ('open') leads with Play, as a card click always did.
+export function openModal(item, opts = {}) {
   history.pushState({ layer: 'modal' }, '');
   store.modalItem = item;
   setArt($('#modalImg'), item.image || NO_COVER);
@@ -31,7 +35,7 @@ export function openModal(item) {
   } else {
     artistEl.textContent = artist;
   }
-  const allowedMethods = store.currentUser?.allowed_methods || ['yt-dlp', 'slskd', 'lidarr'];
+  const allowedMethods = methodsFor(type, store.currentUser?.allowed_methods);
   const allowedFormats = store.currentUser?.allowed_formats || ['mp3', 'flac'];
   const defMethod = store.appSettings.default_method || 'yt-dlp';
   const defFormat = store.appSettings.default_format || 'flac';
@@ -54,8 +58,11 @@ export function openModal(item) {
   $('#downloadModal .modal-divider').style.display = item.inLibrary ? 'none' : '';
   $('#downloadModal .modal-download-panel').style.display = item.inLibrary ? 'none' : '';
   const dlBtn = $('#modalDownload');
-  dlBtn.disabled = !!item.inLibrary;
+  // An account whose only method is Lidarr has nothing that can fetch one track.
+  const noMethod = !isPodcast && !allowedMethods.length;
+  dlBtn.disabled = !!item.inLibrary || noMethod;
   dlBtn.textContent = item.inLibrary ? 'Already in library' : 'Download';
+  $('#downloadModal').classList.toggle('modal-intent-download', opts.intent === 'download' && !item.inLibrary);
   // Show delete button for tracks/albums already in library
   const delBtn = $('#modalDeleteTrack');
   if (delBtn) {
@@ -65,8 +72,11 @@ export function openModal(item) {
     delBtn.textContent = type === 'album' ? 'Delete Album from Library' : 'Delete from Library';
   }
   rememberFocus($('#downloadModal'));
+  // Focus left inside by the previous open (its opener was a menu item, gone by the
+  // close, so returnFocus had nowhere to go) would read as "already placed" below.
+  if ($('#downloadModal').contains(document.activeElement)) document.activeElement.blur();
   $('#downloadModal').classList.add('open');
-  _focusPlay(item);
+  _focusPlay(item, opts.intent === 'download' && !item.inLibrary);
 
   _syncModalTrackActions(item, type);
 
@@ -119,7 +129,7 @@ export function openModal(item) {
       store.modalItem.url = resolved.url;
       store.modalItem.id = resolved.id;
       if (resolved.image) $('#modalImg').src = resolved.image;
-      if (item.inLibrary) return;
+      if (item.inLibrary || noMethod) return;
       dlBtn.disabled = false;
       dlBtn.textContent = 'Download';
     }).catch(() => {
@@ -131,12 +141,17 @@ export function openModal(item) {
 
 // The dialog cannot take focus while it is still visibility:hidden, and how long that lasts
 // depends on the next painted frames. So: until it holds the focus, or somebody moved it in.
-function _focusPlay(item, tries = 20) {
+// For a download the Download button takes it (or, while it is still resolving and
+// disabled, the selected method) — focus also scrolls it into view on a phone.
+function _focusPlay(item, forDownload = false, tries = 20) {
   setTimeout(() => {
     if (store.modalItem !== item || store.dialogStack.length) return;
     if ($('#downloadModal').contains(document.activeElement)) return;
-    $('#modalPlay').focus();
-    if (tries) _focusPlay(item, tries - 1);
+    const dl = $('#modalDownload');
+    const target = !forDownload ? $('#modalPlay')
+      : (!dl.disabled ? dl : ($('#methodGroup .option-btn.selected') || $('#modalPlay')));
+    target.focus();
+    if (tries) _focusPlay(item, forDownload, tries - 1);
   }, 50);
 }
 
@@ -190,14 +205,8 @@ function _syncModalTrackActions(item, type) {
   });
 }
 
-const METHOD_HINTS = {
-  'yt-dlp': 'Downloads from YouTube. Choose audio quality below.',
-  slskd: 'Searches the Soulseek network. Prefers the format you pick; if no peer has it, takes the best other copy available.',
-  lidarr: 'Hands off to Lidarr, which finds and downloads this in the background. Check the Downloads panel for progress.',
-};
-
 function updateOptionGroups() {
-  const allowedMethods = store.currentUser?.allowed_methods || ['yt-dlp', 'slskd', 'lidarr'];
+  const allowedMethods = methodsFor(store.modalItem?.type || 'track', store.currentUser?.allowed_methods);
   const allowedFormats = store.currentUser?.allowed_formats || ['mp3', 'flac'];
   $$('#methodGroup .option-btn').forEach(b => {
     b.classList.toggle('selected', b.dataset.value === store.selectedMethod);
@@ -209,7 +218,10 @@ function updateOptionGroups() {
   });
   $('#formatSection').style.display = (store.selectedMethod === 'yt-dlp' || store.selectedMethod === 'slskd') ? '' : 'none';
   const hintEl = $('#modalMethodHint');
-  if (hintEl) hintEl.textContent = METHOD_HINTS[store.selectedMethod] || '';
+  if (hintEl) {
+    hintEl.textContent = allowedMethods.length ? methodHint(store.selectedMethod, store.modalItem)
+      : 'Your account can only download with Lidarr, which takes whole artists — not a single track.';
+  }
 }
 
 // ── Downloads Panel ──
@@ -483,6 +495,13 @@ export function init() {
   $('#modalDownload').addEventListener('click', async () => {
     if (!store.modalItem) return;
     const btn = $('#modalDownload');
+    if (store.selectedMethod === 'lidarr' && store.modalItem.type === 'album') {
+      const it = store.modalItem;
+      const ok = await showConfirmModal('Add the whole artist to Lidarr?',
+        `Lidarr can't fetch one album. It adds ${it.artist || 'the artist'}, keeps the artist monitored and downloads every missing album — not only "${it.name}".`,
+        { okLabel: 'Add artist to Lidarr', danger: false });
+      if (!ok || store.modalItem !== it) return;
+    }
     btn.disabled = true; btn.textContent = 'Starting...';
     try {
       const dlBody = { url: store.modalItem.url, title: `${store.modalItem.artist} - ${store.modalItem.name}`, method: store.selectedMethod, format: store.selectedFormat, type: store.modalItem.type || 'track' };

@@ -53,6 +53,9 @@ async def start_download(req: DownloadRequest, user: dict = Depends(auth.get_cur
         _require_mix_perms(user)
     else:
         auth.require_download_perms(user, req.method, req.format)
+        if req.method == "lidarr" and (req.type or "track") not in downloader.LIDARR_TYPES:
+            raise HTTPException(400, "Lidarr downloads whole artists, not a single track — "
+                                     "choose yt-dlp or Soulseek")
     # Quota check
     quota_gb = user.get("quota_gb", 0)
     if quota_gb > 0:

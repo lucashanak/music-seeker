@@ -277,6 +277,23 @@ def _last_error(stderr: str) -> str:
     return msg.replace("ERROR: ", "", 1)[:300]
 
 
+# yt-dlp's wording for a link that points at nothing (removed, private, mistyped).
+_GONE_MARKERS = ("not found", "http error 404", "404:", "does not exist", "private",
+                 "unavailable", "has been removed", "no longer available")
+
+
+def info_error_text(source: str, msg: str) -> str:
+    """The banner text for a mix link yt-dlp could not read. A link that points
+    at nothing gets one plain sentence; anything else keeps yt-dlp's reason, without
+    its "[extractor]" tag (the site is already named in front)."""
+    label = SOURCE_LABEL.get(source, "the site")
+    low = (msg or "").lower()
+    if any(m in low for m in _GONE_MARKERS):
+        return f"This mix wasn't found on {label} — it may be private or removed."
+    clean = re.sub(r"^\[[^\]]*\]\s*", "", (msg or "").strip()) or "unknown error"
+    return f"{label}: {clean}"
+
+
 def _pick_thumbnail(d: dict) -> str:
     """A cover of sensible size. SoundCloud's `thumbnail` is the ORIGINAL artwork
     (a multi-MB PNG measured); its 500x500 JPEG rendition is listed beside it."""
@@ -473,7 +490,7 @@ async def fetch_info(url: str) -> dict:
     if source == "youtube":
         _note_youtube_stderr(f"mix info {curl[-11:]}", err)
     if rc != 0 or not out.strip():
-        raise ValueError(f"{SOURCE_LABEL[source]}: {_last_error(err)}")
+        raise ValueError(info_error_text(source, _last_error(err)))
     try:
         d = json.loads(out)
     except ValueError:

@@ -127,6 +127,32 @@ async function startMixDownload(info, btn) {
   }
 }
 
+/** Words of a mix link's slug ("four-tet-16th-january-2017" → "four tet 16th january
+ * 2017"), to search Mixes for it when the site cannot read the link. '' if none. */
+export function mixSearchQuery(url) {
+  const m = String(url || '').match(/^https?:\/\/[^/]+\/[^/?#]+\/([^/?#]+)/);
+  if (!m) return '';
+  let slug = m[1];
+  try { slug = decodeURIComponent(slug); } catch {}
+  return slug.replace(/[-_+]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+/** The next step under a "this link could not be read" hint: search Mixes for it. */
+export function addMixSearchAction(el, url) {
+  const q = mixSearchQuery(url);
+  if (!el || !q) return;
+  const wrap = document.createElement('div');
+  wrap.className = 'import-banner-actions';
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'import-btn';
+  btn.dataset.mixAct = 'search';
+  btn.textContent = 'Search Mixes for it';
+  btn.addEventListener('click', () => import('./router.js').then(m => m.searchFor(q, 'mix')));
+  wrap.appendChild(btn);
+  el.appendChild(wrap);
+}
+
 export async function fetchMixInfo(url) {
   return apiJson('/api/mix/info', { method: 'POST', body: { url } });
 }

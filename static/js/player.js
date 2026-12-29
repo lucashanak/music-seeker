@@ -1573,8 +1573,7 @@ export function init() {
     // Artist detail album cards use data-album-idx
     if (card.dataset.albumIdx !== undefined) return; // handled locally
     const item = JSON.parse(card.dataset.item);
-    openModal(item);
-    if (!item.inLibrary) setTimeout(() => $('#modalDownload').click(), 100);
+    openModal(item, { intent: 'download' });   // the user picks method/format, then Download
   });
 
   // Keyboard controls (when not in input)

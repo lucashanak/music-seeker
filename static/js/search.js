@@ -233,6 +233,14 @@ export async function checkLibrary(items, containerEl, cards) {
     });
     if (!cards) cards = $$('.card', containerEl);
     data.results.forEach((inLib, i) => {
+      // A checked "not owned" is written down too: the ⋯ menu's "Cut a clip…" tells
+      // known-not-owned from never-asked by `inLibrary === false`. Never over a true.
+      if (!inLib && cards[i] && cards[i].dataset.item) {
+        try {
+          const item = JSON.parse(cards[i].dataset.item);
+          if (item.inLibrary !== true) { item.inLibrary = false; cards[i].dataset.item = JSON.stringify(item); }
+        } catch {}
+      }
       // Two checks of one card can overlap (a search and the recheck after a
       // download): the second must not add a second badge.
       if (inLib && cards[i] && !cards[i].classList.contains('in-library')) {

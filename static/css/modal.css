@@ -78,6 +78,10 @@
 .modal-btn-outline:hover { border-color: var(--border-hover); background: var(--bg-input); }
 .modal-btn-outline:disabled { opacity: .4; cursor: not-allowed; }
 .modal-btn-download-cta { width: 100%; margin-top: 16px; }
+/* Opened AS a download (the ⋯ menu's Download, a card's download button): the
+   download is the one filled action and Play steps down to the outline look. */
+#downloadModal.modal-intent-download #modalDownload:not(:disabled) { background: var(--accent); color: #000; border-color: var(--accent); }
+#downloadModal.modal-intent-download #modalPlay { padding: 13px 16px; background: transparent; color: var(--text); border: 2px solid var(--border); font-size: 14px; font-weight: 600; }
 .modal-btn-danger { width: 100%; margin-top: 16px; color: var(--red); border-color: var(--red); }
 .modal-btn-danger:hover { border-color: var(--red); background: rgba(239,68,68,.1); }
 

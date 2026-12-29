@@ -115,6 +115,9 @@
 .playlist-hero-info { flex: 1; min-width: 0; }
 .playlist-hero-info h2 { font-size: 22px; font-weight: 700; letter-spacing: -0.3px; }
 .playlist-hero-info p { color: var(--text-muted); font-size: 14px; margin-top: 4px; }
+/* The album page's artist: a way from an album to its artist (a real button). */
+.album-artist-link { background: none; border: none; padding: 2px 0; font: inherit; color: var(--text); cursor: pointer; text-decoration: underline; text-decoration-color: var(--border-hover); text-underline-offset: 3px; }
+.album-artist-link:hover, .album-artist-link:focus-visible { color: var(--accent); text-decoration-color: currentColor; }
 .playlist-hero-desc { white-space: pre-line; line-height: 1.4; }
 .playlist-hero-actions {
   display: flex; flex-direction: row; align-items: center; flex-wrap: wrap;

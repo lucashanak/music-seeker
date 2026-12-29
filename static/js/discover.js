@@ -88,6 +88,7 @@ export async function loadTagResults(tag, type, append) {
     }
     $('#tagDetailName').textContent = tag;
     $('#tagFilter').value = '';
+    _renderFilterEmpty('', 0, 0);
     $$('[data-tagtype]').forEach(b => b.classList.toggle('active', b.dataset.tagtype === store.discoverTagType));
     $$('[data-novelty]').forEach(b => b.classList.toggle('active', b.dataset.novelty === (store.tagNovelty || '')));
     $$('[data-depth]').forEach(b => b.classList.toggle('active', b.dataset.depth === (store.tagDepth || '')));
@@ -129,6 +130,7 @@ export async function loadTagResults(tag, type, append) {
   store.tagLoading = false;
   $('#tagLoadMore').style.display = 'none';
   _renderTagEnd(tag, novelty, error);
+  if ($('#tagFilter').value.trim()) applyTagFilter();   // its "Load more" waits for the load to end
 }
 
 // Rows of one page: the first ones take the skeletons' place, later ones go below.
@@ -194,13 +196,42 @@ function _renderTagEnd(tag, novelty, error) {
 }
 
 function applyTagFilter() {
-  const filter = $('#tagFilter').value.toLowerCase().trim();
-  $$('#tagResults .card').forEach(card => {
+  const raw = $('#tagFilter').value.trim();
+  const filter = raw.toLowerCase();
+  const cards = $$('#tagResults .card');
+  let shown = 0;
+  cards.forEach(card => {
     if (!filter) { card.style.display = ''; return; }
     const item = JSON.parse(card.dataset.item);
     const text = `${item.name} ${item.artist}`.toLowerCase();
-    card.style.display = text.includes(filter) ? '' : 'none';
+    const hit = text.includes(filter);
+    card.style.display = hit ? '' : 'none';
+    if (hit) shown++;
   });
+  _renderFilterEmpty(raw, shown, cards.length);
+}
+
+// The filter only sees the rows loaded so far, and a grid it empties no longer
+// scrolls, so infinite scroll cannot fetch the next page: a blank page with no word.
+// Say what was checked and offer the next page and a way out.
+function _renderFilterEmpty(raw, shown, checked) {
+  const box = $('#tagFilterEmpty');
+  if (!box) return;
+  if (!raw || shown || !checked) { box.style.display = 'none'; box.innerHTML = ''; return; }
+  const more = store.tagHasMore && !store.tagLoading;
+  box.innerHTML = `<p>No loaded results match “${esc(raw)}” (${checked} checked).</p>
+    <div class="tag-more-btns">${more ? '<button type="button" class="btn-check-new" data-filter-act="more">Load more</button>' : ''}<button type="button" class="btn-check-new" data-filter-act="clear">Clear filter</button></div>`;
+  box.style.display = '';
+  $$('[data-filter-act]', box).forEach(b => b.addEventListener('click', () => {
+    if (b.dataset.filterAct === 'clear') {
+      $('#tagFilter').value = '';
+      applyTagFilter();
+      $('#tagFilter').focus();
+      return;
+    }
+    b.disabled = true;
+    loadTagResults(store.currentTag, store.discoverTagType, true);
+  }));
 }
 
 // The detail is gone: whatever is still on its way must not paint into it.
