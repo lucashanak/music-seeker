@@ -331,6 +331,9 @@ async function fresh() {
   relay.ctl.clear(); relay.down.clear(); relay.hostGone = false;
   if (D.isDeskOpen()) D.closeDesk();
   for (const d of [deckA, deckB]) if (d.src && d.readyState === 0) ready(d, 200);
+  // The previous test's decks stop first: left playing with a frozen clock, the 9 s below
+  // fired the stall watchdog, whose skip then landed in THIS test's loads.
+  deckA.pause(); deckB.pause();
   await flush(); mock.timers.tick(9000); await flush();
   P.deskRelease(); P.deskSetManual(false); P.deskSetNext(null);
   Object.assign(store, { castDevice: null, remoteTarget: null, shuffleEnabled: false, repeatMode: 'off', radioMode: false, deviceId: HOST, tabId: 'tab-h' });
@@ -562,6 +565,69 @@ test('transport, seek and pitch from the controller act on the host deck', async
   assert.equal((await done).ok, true);
   assert.ok(Math.abs(el(k).playbackRate - 1.04) < 1e-9);
   assert.equal(errors.length, 0, errors.map((e) => e?.stack || String(e)).join('\n'));
+});
+
+/** The host plays queue row `i` (a real row load, settled). A row load the previous test
+ *  left in flight (its advance lands late) is let through first, readied like any other. */
+async function playRow(i) {
+  for (let n = 0; n < 3; n++) {
+    for (const d of [deckA, deckB]) if (d.src && d.readyState === 0) ready(d, 200);
+    await run(1000);
+  }
+  deckA.pause(); deckB.pause();
+  store.playerIndex = i;
+  const done = P.loadAndPlay();
+  await flush();
+  for (let n = 0; n < 4; n++) {
+    for (const d of [deckA, deckB]) if (d.src && d.readyState === 0) ready(d, 200);
+    await run(1000);
+  }
+  await done;
+  assert.equal(P.deskInfo().index, i, 'the host plays row ' + i);
+  assert.equal(P.deskInfo().deskNext, null);
+}
+
+test('Load binds a row still to come as next; the deck given back unused restores the old next', async () => {
+  await fresh();
+  await playRow(0);
+  const c = await connect();
+  await load(c, 3);
+  assert.equal(P.deskInfo().deskNext, 3, 'the loaded row plays next');
+  P.deskRelease(); await flush(); await run(200);
+  assert.equal(P.deskInfo().deskNext, null, 'released unused: the next it replaced (none) is back');
+});
+
+test('Load of an already-played row (History tab) never binds it: the player is not sent back', async () => {
+  await fresh();
+  await playRow(3);
+  const c = await connect();
+  await load(c, 1);
+  assert.equal(P.deskInfo().deskNext, null, 'a played row is not what plays next');
+  assert.equal(P.deskInfo().next, 4, 'Auto still goes on to the row after the playing one');
+});
+
+test('Load of a played song that also sits later in the queue binds the later copy', async () => {
+  await fresh();
+  store.playerQueue.push({ ...store.playerQueue[1] });   // row 5 = the same song as row 1
+  await playRow(3);
+  const c = await connect();
+  await load(c, 1);
+  assert.equal(P.deskInfo().deskNext, 5, 'the copy still to come is bound, not the played row');
+});
+
+test('under shuffle Load leaves the permutation and the next alone', async () => {
+  await fresh();
+  await playRow(0);
+  store.shuffleEnabled = true;
+  Q.resetShuffleOrder();
+  await run(300);
+  const c = await connect();
+  const order = JSON.stringify(Q.playOrder());
+  const next = P.deskInfo().next;
+  await load(c, 3);
+  assert.equal(P.deskInfo().deskNext, null);
+  assert.equal(JSON.stringify(Q.playOrder()), order, 'the saved shuffle order is untouched');
+  assert.equal(P.deskInfo().next, next);
 });
 
 // ── This page as the CONTROLLER (a fake host answers) ──
