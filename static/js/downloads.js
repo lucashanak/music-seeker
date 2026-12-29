@@ -71,6 +71,9 @@ export function openModal(item, opts = {}) {
     delBtn.textContent = type === 'album' ? 'Delete Album from Library' : 'Delete from Library';
   }
   rememberFocus($('#downloadModal'));
+  // Focus left inside by the previous open (its opener was a menu item, gone by the
+  // close, so returnFocus had nowhere to go) would read as "already placed" below.
+  if ($('#downloadModal').contains(document.activeElement)) document.activeElement.blur();
   $('#downloadModal').classList.add('open');
   _focusPlay(item, opts.intent === 'download' && !item.inLibrary);
 
