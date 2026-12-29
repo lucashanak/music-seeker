@@ -4,6 +4,7 @@ from fastapi import APIRouter, HTTPException, Query, Depends
 
 from app.models import ResolveRequest
 from app.services import auth, library, musicmeta, search_providers, settings as app_settings, radio
+from app.services import discover_mine as discover_mine_svc
 from app.dependencies import bind_navidrome_creds
 
 logger = logging.getLogger("musicseeker")
@@ -28,6 +29,50 @@ async def discover_tags(
         logger.warning("Discover tag cloud failed: %s", type(e).__name__)
         tags = []
     return {"tags": tags}
+
+
+@router.get("/discover/mine")
+async def discover_mine(
+    limit: int = Query(10, ge=1, le=30),
+    user: dict = Depends(auth.get_current_user),
+):
+    """Discover's own chips: the genres of the user's liked songs, from caches only
+    (no provider is asked on a visit). Empty when nothing liked is tagged yet — the
+    page then keeps its fixed picks."""
+    from app.routers.library import _load_likes  # read-only; the file is that router's
+    try:
+        liked = list((_load_likes().get(user["username"]) or {}).values())
+        return discover_mine_svc.liked_tags(liked, limit)
+    except Exception as e:
+        logger.warning("Discover own tags failed: %s", type(e).__name__)
+        return {"tags": [], "liked": 0, "tagged": 0}
+
+
+@router.get("/discover/foryou")
+async def discover_foryou(user: dict = Depends(auth.get_current_user)):
+    """Discover's personal rows, from what the server already holds: picks from the user's
+    own genres, new releases of followed artists, the last liked song. Each part fails
+    alone; an empty part is not shown."""
+    from app.routers.library import _load_likes
+    from app.services import favorites
+    out: dict = {"tracks": [], "based_on": [], "releases": [], "last_liked": None}
+    name = user["username"]
+    try:
+        liked = [t for t in (_load_likes().get(name) or {}).values()
+                 if isinstance(t, dict) and t.get("name")]
+        if liked:
+            last = max(liked, key=lambda t: t.get("ts") or 0)
+            out["last_liked"] = {k: last.get(k) or "" for k in ("name", "artist", "album", "id", "image")}
+        tags = [t["name"] for t in discover_mine_svc.liked_tags(liked, 3)["tags"]]
+        out["tracks"] = await discover_mine_svc.picks(name, liked, tags)
+        out["based_on"] = tags if out["tracks"] else []
+    except Exception as e:
+        logger.warning("Discover picks failed: %s", type(e).__name__)
+    try:
+        out["releases"] = discover_mine_svc.new_releases(favorites.get_favorites(name))
+    except Exception as e:
+        logger.warning("Discover releases failed: %s", type(e).__name__)
+    return out
 
 
 @router.get("/discover/tag/{tag_name}")
