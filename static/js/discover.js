@@ -55,7 +55,7 @@ let _forYouUser = '';
 function _sectionHead(title, note, btn) {
   const head = document.createElement('div');
   head.className = 'search-section-header';
-  head.innerHTML = `<h3>${esc(title)}${note ? `<span class="foryou-note">${esc(note)}</span>` : ''}</h3>`;
+  head.innerHTML = `<h3>${esc(title)}${note ? ` <span class="foryou-note">${esc(note)}</span>` : ''}</h3>`;
   if (btn) head.appendChild(btn);
   return head;
 }

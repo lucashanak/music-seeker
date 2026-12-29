@@ -66,3 +66,8 @@ test('Discover tracks are song rows, albums and artists stay cards', () => {
   assert.match(d, /if \(store\.discoverTagType === 'track'\) \{ _showTrackRows\(rows, first\); return; \}/);
   assert.match(d, /renderSongRows\(rows, sink, \{ context: _tagRowQueue \}\)/);
 });
+
+test('the phone hero keeps its buttons on one row over the artist hero\'s inline wrap', () => {
+  const css = fs.readFileSync(new URL('../../static/css/pages.css', import.meta.url), 'utf8');
+  assert.match(css, /#artistDetail \.playlist-hero-actions,[^{]*\{\s*flex-wrap: nowrap !important; overflow-x: auto/);
+});

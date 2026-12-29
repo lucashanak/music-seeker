@@ -29,6 +29,7 @@
 .discover-foryou > * { margin-bottom: 24px; }
 .foryou-note { font-size: 12px; font-weight: 400; color: var(--text-dim); margin-left: 10px; }
 .foryou-play { flex-shrink: 0; }
+@media (max-width: 640px) { .foryou-note { display: block; margin: 2px 0 0; } }
 .foryou-radio { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The card's heart gets the disc its kebab has: bare it vanished on a light cover. */
 .card:not(.song-row):not(.top-result-card):not(.queue-item) > .like-btn { background: rgba(0,0,0,.55); border-radius: 50%; }
@@ -158,7 +159,7 @@
   #artistDetail .playlist-hero-img, #albumDetail .playlist-hero-img, #showDetail .playlist-hero-img { width: 96px; height: 96px; }
   #artistDetail .playlist-hero-info h2, #albumDetail .playlist-hero-info h2, #showDetail .playlist-hero-info h2 { font-size: 19px; }
   #artistDetail .playlist-hero-actions, #albumDetail .playlist-hero-actions, #showDetail .playlist-hero-actions {
-    flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: 8px;
+    flex-wrap: nowrap !important; overflow-x: auto; scrollbar-width: none; gap: 8px;  /* over the artist hero's inline wrap */
   }
   #artistDetail .playlist-hero-actions::-webkit-scrollbar, #albumDetail .playlist-hero-actions::-webkit-scrollbar,
   #showDetail .playlist-hero-actions::-webkit-scrollbar { display: none; }
