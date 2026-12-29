@@ -10,6 +10,9 @@ import { paintPosition } from './seekkeys.js';
 import { renderQueueInto, renderQueue, openFpQueuePanel, closeFpQueuePanel, closeQueuePanel, scrollToNowPlaying, resetShuffleOrder } from './queue.js';
 import { toggleLike, isLiked } from './likes.js';
 import * as djPanel from './djpanel.js';
+import { initLayout, isWideLayout } from './fplayout.js';
+import * as fpInfo from './fpinfo.js';
+import * as fpPanel from './fppanel.js';
 // Namespace import: clearQueueAction is C2's newer export; a missing name here is
 // `undefined`, where a named import of it would fail the whole module.
 import * as queueMod from './queue.js';
@@ -455,6 +458,8 @@ export function openFullPlayer() {
   // FIX 3: re-sync DJ panel in case Settings changed a ms_dj_* key while
   // the user had navigated away from the player within the same tab.
   djPanel.syncDjPanel();
+  fpInfo.onOpen();
+  fpPanel.onOpen();
   // Load recommendations if not loaded yet
   import('./recommendations.js').then(m => m.onPanelOpened());
 }
@@ -469,6 +474,8 @@ export function closeFullPlayer(fromPopstate) {
   fp.style.transform = '';
   fp.style.transition = '';
   store.fullPlayerOpen = false;
+  fpInfo.onClose();
+  fpPanel.onClose();
   returnFocus(fp);
   // The Devices popover may have been opened from in here; do not leave it floating.
   const devices = $('#remoteDevicesPanel');
@@ -772,6 +779,10 @@ export function init() {
     });
   }
 
+  initLayout();
+  fpInfo.init();
+  fpPanel.init();
+
   // DJ quick-control drawer (curated live knobs; DJ engine only)
   djPanel.init();
 
@@ -901,8 +912,9 @@ export function init() {
 
     fpSide.addEventListener('touchstart', (e) => {
       if (e.touches.length !== 1) return;
-      const isInteractive = e.target.closest('button, input, .fp-progress-bar, .fp-art-wrap');
-      if (isInteractive) { tracking = false; return; }
+      const isInteractive = e.target.closest('button, input, .fp-progress-bar, .fp-art-wrap, .fp-chips');
+      // In a low window the side scrolls: a pull down is a scroll back up until it is there.
+      if (isInteractive || (isWideLayout() && fpSide.scrollTop > 0)) { tracking = false; return; }
       sy = e.touches[0].clientY;
       dy = 0;
       tracking = true;
@@ -955,6 +967,7 @@ export function init() {
     // ── Swipe up in full player bottom area to open queue ──
     let qsy = 0, qdy = 0, qTracking = false;
     fpSide.addEventListener('touchstart', (e) => {
+      if (isWideLayout()) return;   // the queue is on screen already
       if (e.touches.length !== 1 || !store.fullPlayerOpen || store.queuePanelOpen || store.fpQueuePanelOpen) return;
       const rect = fpSide.getBoundingClientRect();
       const touchY = e.touches[0].clientY;

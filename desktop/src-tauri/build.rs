@@ -18,6 +18,7 @@ fn main() {
                 "set_server_url",
                 "reset_server_url",
                 "current_server_url",
+                "set_keep_awake",
             ]),
         ),
     )

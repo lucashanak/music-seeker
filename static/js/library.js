@@ -1,7 +1,7 @@
 // library.js — Navidrome library playlists management
 
 import { store } from './store.js';
-import { $, $$, esc, escAttr, showToast, historyBack, showPlaylistPicker, showInputModal, showPlaylistFormModal, showConfirmModal, setArt, keyActivate} from './utils.js';
+import { $, $$, esc, escAttr, showToast, historyBack, showPlaylistPicker, showInputModal, showPlaylistFormModal, showConfirmModal, setArt, keyActivate, fmtTotal } from './utils.js';
 import { batchAddMessage } from './pladdmsg.js';
 import { apiJson, libraryWritesInFlight } from './api.js';
 import { renderSongList } from './search.js';
@@ -143,21 +143,12 @@ export function loadLibraryPage() {
   switchLibraryTab(back || _activeLibTab || 'downloaded');
 }
 
-// Format a total duration (seconds) coarsely: "1 h 23 min" / "42 min".
-function _fmtTotal(seconds) {
-  seconds = Math.round(seconds || 0);
-  if (seconds <= 0) return '';
-  const h = Math.floor(seconds / 3600);
-  const m = Math.floor((seconds % 3600) / 60);
-  return h > 0 ? `${h} h ${m} min` : `${m} min`;
-}
-
 // Set the opened-playlist header: track count + total length (summed from the
 // live track list, each track carries duration_ms from the playlist endpoint).
 function _setLibDetailCount() {
   const n = currentLibPlaylistTracks.length;
   const totalSec = currentLibPlaylistTracks.reduce((a, t) => a + (t.duration_ms || 0), 0) / 1000;
-  const total = _fmtTotal(totalSec);
+  const total = fmtTotal(totalSec);
   $('#libDetailCount').textContent = `${n} tracks` + (total ? ` · ${total}` : '');
 }
 let currentLibPlaylistId = null;
@@ -338,7 +329,7 @@ function renderLibraryGrid(playlists, grid) {
     thumb: (pl) => pl.image || '',
     fallback: () => '&#9835;',
     title: (pl) => pl.name,
-    meta: (pl) => `${pl.songCount} tracks${pl.duration ? ' · ' + _fmtTotal(pl.duration) : ''}`,
+    meta: (pl) => `${pl.songCount} tracks${pl.duration ? ' · ' + fmtTotal(pl.duration) : ''}`,
     onClick: (pl) => loadLibraryDetail(pl.id),
     menu: (pl) => _libraryPlaylistMenu(pl),
   });

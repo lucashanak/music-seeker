@@ -347,7 +347,8 @@ def rows_from_watch(data: dict, seed_key: tuple[str, str] | None = None,
         # similar tracks and the combined radio).
         out.append({"name": name, "artist": artist,
                     "album": (t.get("album") or {}).get("name", "") or "",
-                    "image": _thumb(t), "type": "track", "via": "ytmusic"})
+                    "image": _thumb(t), "type": "track", "via": "ytmusic",
+                    "duration_ms": search_providers._parse_duration(t.get("length") or "")})
     for i, r in enumerate(out):
         r["match"] = round(max(0.2, 1.0 - i * 0.016), 3)
     return out
