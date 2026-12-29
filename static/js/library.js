@@ -6,11 +6,12 @@ import { batchAddMessage } from './pladdmsg.js';
 import { apiJson, libraryWritesInFlight } from './api.js';
 import { renderSongList } from './search.js';
 import { renderCollRows, collSkeleton } from './collrow.js';
-import { fetchPlaylistBpm, addBpmBadges, createBpmFilter, removeTempoFilter, addScanButton } from './bpm.js';
+import { fetchPlaylistBpm, addBpmBadges, createBpmFilter, removeTempoFilter, addScanButton, hydrateBpmByName, initTempoFilter } from './bpm.js';
 import { mountEnergySort, applyEnergySort, renderEnergySummary, clearEnergySummary, inViewOrder, energySortMode, playViewThroughUpNext, energySortFor, viewRange } from './plenergy.js';
 import { attachContextMenu, buildActionsFor, showContextMenu, wasLongPress, makeKebabButton, playNext } from './contextmenu.js';
 import { getPlayerModule } from './player_active.js';
 import { loadLikes, getLikedTracks, likedCount } from './likes.js';
+import { playlistMenuActions } from './libmenu.js';
 
 let libraryCache = null;
 // Saved imported playlists (app-side store, NOT Navidrome). The render reads
@@ -96,20 +97,92 @@ export function switchLibraryTab(name, force) {
   name = _activeLibTab; // normalized (may have fallen back to 'downloaded')
   if (!force && _loadedLibTabs.has(name)) {
     // A mix downloaded since the last visit belongs in the Downloaded list.
-    if (name === 'mixes') import('./mixes.js').then(m => m.refreshMixLibrary());
+    if (name === 'mixes') _lazyTab(name, () => import('./mixes.js'), m => m.refreshMixLibrary());
     // Playlists may have changed in another view since the last visit.
-    if (name === 'manager') import('./plmanager.js').then(m => m.loadPlManager());
+    if (name === 'manager') _lazyTab(name, () => import('./plmanager.js'), m => m.loadPlManager());
     // …and so may the Downloaded list, from any page (GitHub #12).
     if (name === 'downloaded' && _gridDirty) _quietReloadGrid();
     return;
   }
   _loadedLibTabs.add(name);
+  _clearTabError(name);
   if (name === 'downloaded') loadLibrary();
-  else if (name === 'spotify') import('./spotify.js').then(m => m.loadPlaylists());
-  else if (name === 'podcasts') import('./podcasts.js').then(m => m.loadPodcasts());
-  else if (name === 'mixes') import('./mixes.js').then(m => m.loadMixesPage());
-  else if (name === 'manager') import('./plmanager.js').then(m => m.loadPlManager());
-  else if (name === 'favorites') import('./favorites.js').then(m => m.loadFavorites());
+  else if (name === 'spotify') _lazyTab(name, () => import('./spotify.js'), m => m.loadPlaylists());
+  else if (name === 'podcasts') _lazyTab(name, () => import('./podcasts.js'), m => m.loadPodcasts());
+  else if (name === 'mixes') _lazyTab(name, () => import('./mixes.js'), m => m.loadMixesPage());
+  else if (name === 'manager') _lazyTab(name, () => import('./plmanager.js'), m => m.loadPlManager());
+  else if (name === 'favorites') _lazyTab(name, () => import('./favorites.js'), m => m.loadFavorites());
+}
+
+// A tab's module that does not arrive (offline, a flaky phone connection, a
+// deploy that replaced the file) used to leave a blank tab and an uncaught
+// error — and Spotify, Podcasts and Artists stayed blank for the session, since
+// the tab already counted as loaded (SHELL-8). Only the IMPORT is caught here:
+// the loader's own failures are the module's to show.
+//
+// Chromium remembers a failed import for the life of the page: the same import()
+// fails again without a request (measured 2026-12-29). So the files only these tabs
+// load are FETCHED first — a failure there poisons nothing, Try again really tries,
+// and the music plays on (a page reload would stop it). The other tabs' modules
+// are part of the start-up graph. tests/js/library_menu.test.mjs checks the list.
+const _LAZY_FILES = {
+  mixes: ['./mixes.js', './mixfilter.js', './mixjobs.js', './mixdjs.js'],
+  manager: ['./plmanager.js', './plmdrop.js'],
+};
+const _lazyArrived = new Set();
+
+async function _lazyTab(name, load, run) {
+  let m;
+  try {
+    if (!_lazyArrived.has(name)) {
+      await Promise.all((_LAZY_FILES[name] || []).map(async f => {
+        const r = await fetch(new URL(f, import.meta.url));
+        if (!r.ok) throw new Error(`${f}: ${r.status}`);
+      }));
+    }
+    m = await load();
+    _lazyArrived.add(name);
+  } catch {
+    _loadedLibTabs.delete(name);
+    _showTabError(name);
+    return;
+  }
+  _clearTabError(name);
+  run(m);
+}
+
+// A box ON TOP of the tab's own markup, never instead of it: the module that
+// failed to load owns that markup and needs it intact when Retry brings it in.
+function _showTabError(name) {
+  const host = $(_LIB_TABS[name]);
+  if (!host) return;
+  _clearTabError(name);
+  const box = document.createElement('div');
+  box.className = 'empty-state lib-tab-error';
+  box.innerHTML = `<p>${navigator.onLine === false ? "You're offline, so" : 'Something went wrong, and'} this tab couldn't load.</p>
+    <div class="empty-state-actions">
+      <button type="button" class="btn-check-new" data-act="retry">Try again</button>
+      <button type="button" class="btn-check-new" data-act="reload">Reload app</button>
+    </div>`;
+  box.querySelector('[data-act="retry"]').addEventListener('click', () => {
+    if (_activeLibTab === name) switchLibraryTab(name, true);
+  });
+  // A deploy that replaced the module needs the new page, not another try.
+  box.querySelector('[data-act="reload"]').addEventListener('click', () => location.reload());
+  host.prepend(box);
+}
+
+function _clearTabError(name) {
+  const host = $(_LIB_TABS[name]);
+  const old = host && host.querySelector(':scope > .lib-tab-error');
+  if (old) old.remove();
+}
+
+// A failed load in the Library itself (SHELL-9): say so, and offer the retry.
+function _loadError(el, what, retry) {
+  el.innerHTML = `<div class="empty-state"><p>Couldn't load ${esc(what)}${navigator.onLine === false ? " — you're offline" : ' — the server did not answer'}.</p>
+    <div class="empty-state-actions"><button type="button" class="btn-check-new" data-act="retry">Try again</button></div></div>`;
+  el.querySelector('[data-act="retry"]').addEventListener('click', retry);
 }
 
 // The playlist manager changed a playlist: the Downloaded list (track counts,
@@ -146,10 +219,14 @@ export function loadLibraryPage() {
 // Set the opened-playlist header: track count + total length (summed from the
 // live track list, each track carries duration_ms from the playlist endpoint).
 function _setLibDetailCount() {
-  const n = currentLibPlaylistTracks.length;
-  const totalSec = currentLibPlaylistTracks.reduce((a, t) => a + (t.duration_ms || 0), 0) / 1000;
+  $('#libDetailCount').textContent = _countText(currentLibPlaylistTracks);
+}
+
+// "4 tracks · 20 min" — a playlist and Liked Songs say it the same way (LIBRARY-11).
+function _countText(tracks, n = tracks.length) {
+  const totalSec = tracks.reduce((a, t) => a + ((t && t.duration_ms) || 0), 0) / 1000;
   const total = fmtTotal(totalSec);
-  $('#libDetailCount').textContent = `${n} tracks` + (total ? ` · ${total}` : '');
+  return `${n} ${n === 1 ? 'track' : 'tracks'}` + (total ? ` · ${total}` : '');
 }
 let currentLibPlaylistId = null;
 let currentLibPlaylistName = '';
@@ -188,7 +265,7 @@ export async function loadLibrary() {
     _gridDirty = false;
     renderLibraryGrid(libraryCache, grid);
   } catch (e) {
-    grid.innerHTML = `<div class="empty-state"><p>Failed to load library playlists</p></div>`;
+    _loadError(grid, 'your playlists', () => loadLibrary());
   }
 }
 
@@ -332,22 +409,66 @@ function renderLibraryGrid(playlists, grid) {
     meta: (pl) => `${pl.songCount} tracks${pl.duration ? ' · ' + fmtTotal(pl.duration) : ''}`,
     onClick: (pl) => loadLibraryDetail(pl.id),
     menu: (pl) => _libraryPlaylistMenu(pl),
+  }).forEach((row, i) => {
+    const pl = playlists[i];
+    // An empty playlist has nothing to play: no ▶ that could only say so.
+    if (pl && pl.songCount > 0) _addRowPlay(row, `Play ${pl.name}`, () => _playLibraryPlaylist(pl, true));
   });
+}
+
+// ▶ on a row of the Library list (LIBRARY-16): the most common action on this
+// page without opening the playlist or its menu. Same play as ⋯ → Play all.
+function _addRowPlay(row, label, onPlay) {
+  if (row.querySelector(':scope > .coll-play-btn')) return;
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'coll-play-btn';
+  btn.title = 'Play';
+  btn.setAttribute('aria-label', label);
+  btn.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
+  // The row opens the playlist on a click; this one only plays.
+  btn.addEventListener('click', (e) => { e.stopPropagation(); onPlay(); });
+  row.insertBefore(btn, row.querySelector(':scope > .kebab-btn'));
 }
 
 function _libraryPlaylistMenu(pl) {
   if (!pl) return null;
-  return {
-    title: pl.name,
-    actions: [
-      { label: 'Open', icon: '&#128194;', onClick: () => loadLibraryDetail(pl.id) },
-      { label: 'Play all', icon: '&#9654;', onClick: () => _playLibraryPlaylist(pl, true) },
-      { label: 'Queue all', icon: '+', onClick: () => _playLibraryPlaylist(pl, false) },
-      { divider: true },
-      { label: 'Rename…', icon: '&#9998;', onClick: () => _renameLibraryPlaylist(pl) },
-      { label: 'Delete playlist', icon: '&times;', danger: true, onClick: () => _deleteLibraryPlaylist(pl) },
-    ],
-  };
+  return { title: pl.name, actions: _playlistActions(pl, false) };
+}
+
+// One ⋯ menu for a playlist wherever it opens (LIBRARY-9): the same actions,
+// words and icons from its row in the list and from its open hero. Each handler
+// takes the playlist it was opened for, so a row's menu never acts on whatever
+// playlist happened to be open last.
+function _playlistActions(pl, inHero) {
+  return playlistMenuActions({
+    play: () => _playLibraryPlaylist(pl, true),
+    queue: () => _playLibraryPlaylist(pl, false),
+    edit: () => _editLibPlaylist(pl),
+    cover: () => _changeLibCover(pl),
+    duplicate: () => _duplicateLibPlaylist(pl),
+    merge: () => _mergeIntoLibPlaylist(pl),
+    share: () => _exportLibPlaylist(pl),
+    remove: () => (inHero ? _deleteOpenLibPlaylist() : _deleteLibraryPlaylist(pl)),
+  }, { inHero });
+}
+
+// The playlist the hero shows, in the shape the list rows carry.
+function _openPl() {
+  return currentLibPlaylistId
+    ? { id: currentLibPlaylistId, name: currentLibPlaylistName, description: currentLibPlaylistDesc }
+    : null;
+}
+
+function _isOpen(id) {
+  return id === currentLibPlaylistId && _visible('#libraryDetail');
+}
+
+// After an edit: the open playlist redraws itself, the list reads itself again.
+function _afterPlaylistEdit(id) {
+  libraryCache = null;
+  if (_isOpen(id)) loadLibraryDetail(id);
+  else _quietReloadGrid();
 }
 
 async function _fetchPlaylistTracks(id) {
@@ -374,21 +495,6 @@ async function _playLibraryPlaylist(pl, playNow) {
     }
   } catch (e) {
     showToast('Failed: ' + e.message);
-  }
-}
-
-async function _renameLibraryPlaylist(pl) {
-  const name = await showInputModal('Rename playlist', pl.name, { okLabel: 'Rename' });
-  if (!name || name === pl.name) return;
-  try {
-    await apiJson(`/api/library/playlist/${pl.id}/rename`, {
-      method: 'PUT', body: { name },
-    });
-    libraryCache = null;
-    loadLibrary();
-    showToast('Renamed');
-  } catch (e) {
-    showToast('Rename failed');
   }
 }
 
@@ -449,14 +555,29 @@ async function loadLibraryDetail(id) {
   if (!reload) {
     history.pushState({ layer: 'libraryDetail' }, '');
     _openLibTools(false);
+    // The header and the hero's ⋯ act on THIS playlist while it loads and if that
+    // fails: never the one that was open before, under this one's id.
+    const pl = (Array.isArray(libraryCache) && libraryCache.find(p => p.id === id)) || {};
+    currentLibPlaylistTracks = [];
+    currentLibPlaylistName = pl.name || '';
+    currentLibPlaylistDesc = '';
+    $('#libDetailName').textContent = currentLibPlaylistName;
+    $('#libDetailCount').textContent = '';
+    const oldDesc = $('#libDetailDesc');
+    if (oldDesc) oldDesc.style.display = 'none';
+    setArt($('#libDetailImg'), pl.image);
+    clearEnergySummary('#libDetailCount');
   }
   const noMatch = $('#libraryDetail .bpm-empty');
   if (noMatch) noMatch.remove();
   const tracksEl = $('#libraryTracks');
   tracksEl.classList.remove('grid');
   tracksEl.innerHTML = Array(10).fill('<div class="skeleton skeleton-row"></div>').join('');
+  // Nothing to play until the rows are here (and none if it is empty).
+  ['#playLibPlaylist', '#queueLibPlaylist', '#shuffleLibPlaylist'].forEach(sel => { const b = $(sel); if (b) b.disabled = true; });
   try {
     const data = await apiJson(`/api/library/playlist/${id}`);
+    if (currentLibPlaylistId !== id) return;   // another playlist was opened meanwhile
     currentLibPlaylistTracks = data.tracks || [];
     currentLibPlaylistName = data.name || '';
     currentLibPlaylistDesc = data.description || '';
@@ -482,7 +603,8 @@ async function loadLibraryDetail(id) {
       _refreshEnergyView(id);
     });
   } catch (e) {
-    tracksEl.innerHTML = `<div class="empty-state"><p>Failed to load playlist</p></div>`;
+    if (currentLibPlaylistId !== id) return;
+    _loadError(tracksEl, 'this playlist', () => loadLibraryDetail(id));
   }
 }
 
@@ -493,6 +615,7 @@ function _renderLibDetailTracks(id) {
   // Rows, like every other track list — the per-row controls below hang off
   // the elements this returns, which carry .card exactly as the old grid did.
   renderSongList(currentLibPlaylistTracks, '#libraryTracks', { withArt: true, check: false, emptyText: 'This playlist is empty' });
+  _syncEmptyPlaylist();
   // Hold the array element itself, so every per-row action can ask the data
   // where this track is now instead of trusting the order it was rendered in.
   $$('#libraryTracks .card').forEach((card, i) => { card._libTrack = currentLibPlaylistTracks[i]; });
@@ -511,6 +634,36 @@ function _renderLibDetailTracks(id) {
   // a local re-render after reorder would otherwise drop them).
   addBpmBadges('#libraryTracks');
   applyEnergySort('#libraryTracks');
+}
+
+// An empty playlist (LIBRARY-8): nothing to play, so the hero's Play All, Add all
+// and Shuffle are disabled, and the empty state says how to fill it. The tools above
+// the list hide in CSS (`#libraryTracks > .empty-state`), so the CTA keeps that class.
+function _syncEmptyPlaylist() {
+  const empty = !currentLibPlaylistTracks.length;
+  ['#playLibPlaylist', '#queueLibPlaylist', '#shuffleLibPlaylist'].forEach(sel => {
+    const b = $(sel);
+    if (b) b.disabled = empty;
+  });
+  if (!empty) return;
+  const box = $('#libraryTracks > .empty-state');
+  if (!box) return;
+  box.classList.add('lib-empty-cta');
+  box.innerHTML = `<p>This playlist is empty.</p>
+    <p class="lib-empty-how">Search for a song and choose &#8943; &rarr; Add to playlist, or bring a whole playlist in by its link.</p>
+    <div class="empty-state-actions">
+      <button type="button" class="btn-check-new" data-act="search">Search</button>
+      <button type="button" class="btn-check-new" data-act="import">Import a playlist link</button>
+    </div>`;
+  box.querySelector('[data-act="search"]').addEventListener('click', async () => {
+    const r = await import('./router.js');
+    r.switchPage('search');
+    const input = $('#searchInput');
+    if (input) setTimeout(() => input.focus(), 50);
+  });
+  box.querySelector('[data-act="import"]').addEventListener('click', () => {
+    import('./playlistimport.js').then(m => m.openImportModal());
+  });
 }
 
 // The energy order and the header summary read the BPM cache; call once it holds
@@ -800,12 +953,16 @@ function _dropHiddenSelection() {
   if (_selectSet.size !== before) _updateSelectUI();
 }
 
-function _buildMultiSelectMenu(playlistId, playlistName) {
+// The selected tracks in the order shown (an energy order moves rows on screen only).
+function _selectedItems() {
   const cards = $$('#libraryTracks .card');
-  // In the order shown (an energy order moves rows on screen only).
-  const selectedItems = inViewOrder(cards.filter((c, i) => _selectSet.has(i)))
+  return inViewOrder(cards.filter((c, i) => _selectSet.has(i)))
     .map(c => { try { return JSON.parse(c.dataset.item); } catch { return null; } })
     .filter(Boolean);
+}
+
+function _buildMultiSelectMenu(playlistId, playlistName) {
+  const selectedItems = _selectedItems();
   if (!selectedItems.length) return null;
   const count = selectedItems.length;
   return {
@@ -1111,8 +1268,38 @@ let _likedViewOpen = false;
 function _refreshLikedCount() {
   const n = likedCount();
   const tileCount = $('#likedSongsCount');
-  if (tileCount) tileCount.textContent = n === 1 ? '1 song' : `${n} songs`;
+  if (tileCount) tileCount.textContent = _countText(getLikedTracks(), n);
+  // ▶ on the tile only when there is something to play (LIBRARY-16).
+  const tilePlay = $('#likedSongsTile .coll-play-btn');
+  if (tilePlay) tilePlay.hidden = !n;
   _refreshLikedArt();
+}
+
+// Play Liked Songs from its tile, the same way the open view's Play All does. Through
+// Up Next: a playlist played before must not stay bound to a queue that is not it, or
+// the next "Add to queue" would be written into that playlist.
+async function _playLikedFromTile() {
+  await loadLikes();
+  const tracks = getLikedTracks();
+  if (tracks.length) playViewThroughUpNext(tracks.slice());
+}
+
+// Liked Songs as a playlist shows it (LIBRARY-11): BPM badges, energy meters and
+// the tempo filter, from the BPM cache by title + artist (as Spotify lists do — no
+// analysis is started by opening the view). Its own data and likes semantics stay.
+let _likedSig = '';
+
+async function _likedTempo(tracks) {
+  _likedSig = tracks.map(t => `${t.artist}\u0000${t.name}`).join('\n');
+  removeTempoFilter('#likedSongsTracks');
+  if (!tracks.length) return;
+  try {
+    await hydrateBpmByName(tracks);
+    if (!_likedViewOpen) return;
+    addBpmBadges('#likedSongsTracks');
+    const filter = initTempoFilter('#likedSongsTracks', { allowAnalyze: false });
+    if (filter && filter._refreshCoverage) filter._refreshCoverage();
+  } catch {}
 }
 
 // The covers of the newest liked songs (GitHub #10): one cover while fewer than
@@ -1158,13 +1345,15 @@ export async function openLikedSongs() {
   tracksEl.innerHTML = Array(10).fill('<div class="skeleton skeleton-row"></div>').join('');
   await loadLikes();
   const tracks = getLikedTracks();
-  $('#likedDetailCount').textContent = tracks.length === 1 ? '1 song' : `${tracks.length} songs`;
+  $('#likedDetailCount').textContent = _countText(tracks);
   _refreshLikedCount();
   if (!tracks.length) {
+    removeTempoFilter('#likedSongsTracks');
     tracksEl.innerHTML = '<div class="empty-state"><p>Songs you like will appear here.</p></div>';
     return;
   }
   renderSongList(tracks, '#likedSongsTracks', { withArt: true, emptyText: 'Songs you like will appear here.' });
+  _likedTempo(tracks);
 }
 
 // Re-render the open Liked Songs view from the current liked set. Called on
@@ -1176,13 +1365,18 @@ function _rerenderLikedSongs() {
   const tracksEl = $('#likedSongsTracks');
   if (!tracksEl) return;
   const tracks = getLikedTracks();
+  // `likeschange` fires often; the same rows keep their tempo filter and badges.
+  const sig = tracks.map(t => `${t.artist}\u0000${t.name}`).join('\n');
+  if (sig === _likedSig && tracksEl.querySelector('.card')) return;
   const countEl = $('#likedDetailCount');
-  if (countEl) countEl.textContent = tracks.length === 1 ? '1 song' : `${tracks.length} songs`;
+  if (countEl) countEl.textContent = _countText(tracks);
   if (!tracks.length) {
+    removeTempoFilter('#likedSongsTracks');
     tracksEl.innerHTML = '<div class="empty-state"><p>Songs you like will appear here.</p></div>';
     return;
   }
   renderSongList(tracks, '#likedSongsTracks', { withArt: true, emptyText: 'Songs you like will appear here.' });
+  _likedTempo(tracks);
 }
 
 export function closeLikedSongs(fromPopstate) {
@@ -1196,35 +1390,24 @@ export function closeLikedSongs(fromPopstate) {
 }
 
 function _getLikedTracksForPlayer() {
-  const cards = $$('#likedSongsTracks .card');
+  // The rows the tempo filter shows, as a playlist's Play All does.
+  const cards = $$('#likedSongsTracks .card').filter(c => c.style.display !== 'none');
   return cards.map(c => { try { return JSON.parse(c.dataset.item); } catch { return null; } }).filter(Boolean);
 }
 
-// ── Hero overflow menu (Add All / Edit / Change cover / Duplicate / Merge / Delete) ──
-// Seven buttons stacked in the hero made Delete exactly as loud as Edit. These
-// are the same handlers, reached through one ⋯ instead.
+// ── Hero overflow menu ──
+// Seven buttons stacked in the hero made Delete exactly as loud as Edit. The
+// same menu as the playlist's row in the list, minus Play all / Add all to queue,
+// which are the hero's own buttons (libmenu.js).
 function _libPlaylistMenu() {
-  if (!currentLibPlaylistId) return null;
-  return {
-    title: currentLibPlaylistName,
-    actions: [
-      // "Add all to queue" is NOT here — it is the hero's second button
-      // (+ Add All). Listing it twice would be the only duplicated action.
-      { label: 'Edit details…', icon: '&#9998;', onClick: _editLibPlaylist },
-      { label: 'Change cover…', icon: '&#128247;', onClick: _changeLibCover },
-      { label: 'Duplicate…', icon: '&#128203;', onClick: _duplicateLibPlaylist },
-      { label: 'Merge in…', icon: '&#8681;', onClick: _mergeIntoLibPlaylist },
-      { label: 'Share for Spotify…', icon: '&#8599;', onClick: _exportLibPlaylist },
-      { divider: true },
-      { label: 'Delete playlist', icon: '&#128465;', danger: true, onClick: _deleteOpenLibPlaylist },
-    ],
-  };
+  const pl = _openPl();
+  if (!pl) return null;
+  return { title: pl.name, actions: _playlistActions(pl, true) };
 }
 
-function _exportLibPlaylist() {
-  if (!currentLibPlaylistId) return;
-  const id = currentLibPlaylistId, name = currentLibPlaylistName;
-  import('./plexport.js').then(m => m.exportPlaylistById(id, name));
+function _exportLibPlaylist(pl) {
+  if (!pl) return;
+  import('./plexport.js').then(m => m.exportPlaylistById(pl.id, pl.name));
 }
 
 function _queueLibPlaylist() {
@@ -1256,54 +1439,63 @@ async function _deleteOpenLibPlaylist() {
   _schedulePlaylistDelete(id, name, _restoreLibraryGrid);
 }
 
-async function _editLibPlaylist() {
-  if (!currentLibPlaylistId) return;
+async function _editLibPlaylist(pl) {
+  if (!pl) return;
+  let { name, description } = pl;
+  // Read it now: the list carries no description, and neither does an open playlist
+  // that is still loading or failed to. Save would wipe it.
+  try {
+    const data = await apiJson(`/api/library/playlist/${pl.id}`);
+    name = data.name || name;
+    description = data.description || '';
+  } catch { showToast('Failed to load playlist'); return; }
   const result = await showPlaylistFormModal({
     title: 'Edit playlist',
-    name: currentLibPlaylistName,
-    description: currentLibPlaylistDesc,
+    name,
+    description,
     okLabel: 'Save',
   });
   if (!result) return;
-  if (result.name === currentLibPlaylistName && result.description === currentLibPlaylistDesc) return;
+  if (result.name === name && result.description === description) return;
   try {
-    await apiJson(`/api/library/playlist/${currentLibPlaylistId}/details`, {
+    await apiJson(`/api/library/playlist/${pl.id}/details`, {
       method: 'PUT',
       body: { name: result.name, description: result.description },
     });
-    if (store.playlistMode && store.playlistMode.id === currentLibPlaylistId) {
+    if (store.playlistMode && store.playlistMode.id === pl.id) {
       store.playlistMode.name = result.name;
     }
-    libraryCache = null;   // the list is read again on the way back (librarychange)
-    loadLibraryDetail(currentLibPlaylistId);
+    _afterPlaylistEdit(pl.id);
     showToast('Playlist updated');
   } catch (e) {
     showToast('Failed to update');
   }
 }
 
-async function _changeLibCover() {
-  if (!currentLibPlaylistId) return;
+async function _changeLibCover(pl) {
+  if (!pl) return;
   const url = await showInputModal('Change cover', '', { okLabel: 'Set cover', placeholder: 'Paste an image URL' });
   if (!url) return;
   try {
-    await apiJson(`/api/library/playlist/${currentLibPlaylistId}/cover`, {
+    await apiJson(`/api/library/playlist/${pl.id}/cover`, {
       method: 'POST',
       body: { image_url: url },
     });
-    libraryCache = null;   // the list is read again on the way back (librarychange)
-    loadLibraryDetail(currentLibPlaylistId);
+    _afterPlaylistEdit(pl.id);
     showToast('Cover updated');
   } catch (e) {
     showToast('Failed to set cover');
   }
 }
 
-async function _duplicateLibPlaylist() {
-  if (!currentLibPlaylistId) return;
-  const name = await showInputModal('Duplicate playlist as', currentLibPlaylistName + ' (copy)', { okLabel: 'Duplicate' });
+async function _duplicateLibPlaylist(src) {
+  if (!src) return;
+  const name = await showInputModal('Duplicate playlist as', src.name + ' (copy)', { okLabel: 'Duplicate' });
   if (!name) return;
   try {
+    // The open playlist's rows as shown on screen; otherwise (from the list, or an
+    // open one that has not loaded) read them.
+    const tracks = _isOpen(src.id) && currentLibPlaylistTracks.length ? currentLibPlaylistTracks : await _fetchPlaylistTracks(src.id);
     // Create new playlist — the endpoint returns the new id directly (no racy name-match)
     const created = await apiJson('/api/library/playlist', { method: 'POST', body: { name } });
     let pl = created && created.id ? { id: created.id, name } : null;
@@ -1314,7 +1506,7 @@ async function _duplicateLibPlaylist() {
     }
     if (!pl) throw new Error('Playlist not created');
     // Add all tracks
-    const songIds = currentLibPlaylistTracks.map(t => t.id).filter(Boolean);
+    const songIds = tracks.map(t => t.id).filter(Boolean);
     if (songIds.length) {
       await apiJson(`/api/library/playlist/${pl.id}/tracks`, {
         method: 'PUT',
@@ -1329,11 +1521,11 @@ async function _duplicateLibPlaylist() {
   }
 }
 
-async function _mergeIntoLibPlaylist() {
-  if (!currentLibPlaylistId) return;
+async function _mergeIntoLibPlaylist(target) {
+  if (!target) return;
   try {
     const data = await apiJson('/api/library/playlists');
-    const others = (data.playlists || []).filter(p => p.id !== currentLibPlaylistId);
+    const others = (data.playlists || []).filter(p => p.id !== target.id);
     if (!others.length) { showToast('No other playlists'); return; }
     const picked = await showPlaylistPicker(others);
     if (!picked || !picked.length) return;
@@ -1342,7 +1534,7 @@ async function _mergeIntoLibPlaylist() {
       const plData = await apiJson(`/api/library/playlist/${pl.id}`);
       const songIds = (plData.tracks || []).map(t => t.id).filter(Boolean);
       if (songIds.length) {
-        await apiJson(`/api/library/playlist/${currentLibPlaylistId}/tracks`, {
+        await apiJson(`/api/library/playlist/${target.id}/tracks`, {
           method: 'PUT',
           body: { song_ids: songIds },
         });
@@ -1350,7 +1542,7 @@ async function _mergeIntoLibPlaylist() {
       }
     }
     showToast(`Merged ${added} tracks from ${picked.length} playlist(s)`);
-    loadLibraryDetail(currentLibPlaylistId);
+    _afterPlaylistEdit(target.id);
   } catch (e) {
     showToast('Failed to merge');
   }
@@ -1396,6 +1588,8 @@ export function init() {
   if (likedTile) {
     likedTile.addEventListener('click', () => openLikedSongs());
     keyActivate(likedTile.querySelector('.coll-info'));
+    _addRowPlay(likedTile, 'Play Liked Songs', _playLikedFromTile);
+    _refreshLikedCount();
   }
   const likedBack = $('#backToLibraryFromLiked');
   if (likedBack) likedBack.addEventListener('click', () => closeLikedSongs());
@@ -1406,7 +1600,7 @@ export function init() {
   const playLiked = $('#playLikedSongs');
   if (playLiked) playLiked.addEventListener('click', () => {
     const tracks = _getLikedTracksForPlayer();
-    if (tracks.length) import('./upnext.js').then(m => m.playTracks(tracks));
+    if (tracks.length) playViewThroughUpNext(tracks);
   });
   const shuffleLiked = $('#shuffleLikedSongs');
   if (shuffleLiked) shuffleLiked.addEventListener('click', () => {
@@ -1466,6 +1660,30 @@ export function init() {
       _selectSet.clear();
     }
     _updateSelectUI(); // syncs card data-selected + checkboxes + bulk bar + toggle state
+  });
+
+  // Bulk: Play / Add to queue / Clear (LIBRARY-6) — in the order shown, like the
+  // ⋯ menu of a selected row. Play goes through Up Next: a selection is not the
+  // playlist, so the queue must not be bound to it (a drag would rewrite it).
+  const bulkPlay = $('#libBulkPlay');
+  if (bulkPlay) bulkPlay.addEventListener('click', () => {
+    const items = _selectedItems();
+    if (items.length) playViewThroughUpNext(items);
+  });
+  const bulkQueue = $('#libBulkQueue');
+  if (bulkQueue) bulkQueue.addEventListener('click', () => {
+    const items = _selectedItems();
+    if (!items.length) return;
+    getPlayerModule().then(m => {
+      m.addToQueue(items);
+      showToast(`Added ${items.length} to queue`);
+    });
+  });
+  const bulkClear = $('#libBulkClear');
+  if (bulkClear) bulkClear.addEventListener('click', () => {
+    _selectSet.clear();
+    _lastSelectIdx = -1;
+    _updateSelectUI();
   });
 
   // Bulk: Copy to playlist
