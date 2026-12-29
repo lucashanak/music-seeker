@@ -25,6 +25,7 @@
 <link rel="stylesheet" href="/static/css/toast.css?v=__CACHE_BUST__">
 <link rel="stylesheet" href="/static/css/djdesk.css?v=__CACHE_BUST__">
 <link rel="stylesheet" href="/static/css/cue.css?v=__CACHE_BUST__">
+<link rel="stylesheet" href="/static/css/fppanel.css?v=__CACHE_BUST__">
 <style>
   /* ── Visible kebab (⋯) button: opens the context menu (mobile-friendly) ── */
   .kebab-btn {
@@ -1436,7 +1437,8 @@
 <div id="remoteDevicesPanel" class="remote-devices-panel" style="display:none;"></div>
 
 <!-- ── Full Player ── -->
-<div class="full-player" id="fullPlayer">
+<div class="full-player" id="fullPlayer" data-fp-layout="phone">
+  <div class="fp-backdrop" aria-hidden="true"><canvas id="fpBg"></canvas></div>
   <div class="fp-player-side" id="fpPlayerSide">
     <div class="fp-drag-handle"></div>
     <div class="fp-header">
@@ -1450,6 +1452,7 @@
     <div class="fp-info">
       <div class="fp-title" id="fpTitle"></div>
       <div class="fp-artist-row"><span class="fp-artist" id="fpArtist"></span><span class="source-badge" id="fpSourceBadge"></span><span class="prefetch-status" id="fpPrefetchStatus"></span></div>
+      <div class="fp-chips"><span class="fp-chip" id="fpChipBpm" hidden></span><span class="fp-chip" id="fpChipEnergy" hidden></span><span class="fp-chip fp-chip-next" id="fpChipNext" hidden></span></div>
     </div>
     <div class="fp-progress">
       <div class="fp-progress-bar" id="fpProgressBar" role="slider" tabindex="0" aria-label="Seek" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
@@ -1483,6 +1486,7 @@
       </span>
       <span class="fp-actions-divider"></span>
       <span class="fp-actions-group">
+        <button class="fp-mode-btn fp-awake-btn" id="fpKeepAwake" title="Keep screen on" aria-label="Keep screen on" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
         <button id="fpDevicesBtn" title="Remote devices"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg></button>
         <button id="fpCastBtn" title="Cast to speaker"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 16.1A5 5 0 015.9 20M2 12.05A9 9 0 019.95 20M2 8V6a2 2 0 012-2h16a2 2 0 012 2v12a2 2 0 01-2 2h-6"/><line x1="2" y1="20" x2="2.01" y2="20"/></svg></button>
         <div class="fp-vol-wrap">
@@ -1587,9 +1591,33 @@
     </div>
   </div>
 
-  <div class="fp-queue-side" id="fpQueueSide">
-    <div class="panel-header">Queue <span class="playlist-mode-badge" id="fpPlaylistBadge" style="display:none;"></span><div style="display:flex;gap:8px;align-items:center;"><button class="btn-logout" id="fpSaveQueue" style="font-size:11px;display:none;">Save</button><button class="btn-logout" id="fpClearQueue" style="font-size:11px;">Clear</button></div></div>
-    <div class="queue-list" id="fpQueueList"></div>
+  <!-- Side panel (fppanel.js). One DOM for every layout: #fullPlayer[data-fp-layout] decides
+       whether the queue is a tab or a column of its own (fppanel.css). -->
+  <div class="fp-queue-side" id="fpQueueSide" data-tab="queue">
+    <div class="fpp-tabs" id="fppTabs" role="tablist" aria-label="Side panel">
+      <button type="button" class="fpp-tab" role="tab" id="fppTabQueue" data-tab="queue" aria-controls="fppQueue" aria-selected="true">Queue</button>
+      <button type="button" class="fpp-tab" role="tab" id="fppTabSearch" data-tab="search" aria-controls="fppSearch" aria-selected="false" tabindex="-1">Search</button>
+      <button type="button" class="fpp-tab" role="tab" id="fppTabLibrary" data-tab="library" aria-controls="fppLibrary" aria-selected="false" tabindex="-1">Library</button>
+    </div>
+    <div class="fpp-queue" id="fppQueue" role="tabpanel" aria-labelledby="fppTabQueue">
+      <div class="panel-header">Queue <span class="playlist-mode-badge" id="fpPlaylistBadge" style="display:none;"></span><div style="display:flex;gap:8px;align-items:center;"><button class="btn-logout" id="fpSaveQueue" style="font-size:11px;display:none;">Save</button><button class="btn-logout" id="fpClearQueue" style="font-size:11px;">Clear</button></div></div>
+      <div class="queue-total"></div>
+      <div class="queue-list" id="fpQueueList"></div>
+    </div>
+    <div class="fpp-finder" id="fppSearch" role="tabpanel" aria-labelledby="fppTabSearch" hidden>
+      <input type="search" class="fpp-input" id="fppInput" placeholder="Search tracks" aria-label="Search tracks to add" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+      <div class="fpp-chips" id="fppChips" role="group" aria-label="Search in">
+        <button type="button" class="fpp-chip" data-src="library" aria-pressed="true">My library</button>
+        <button type="button" class="fpp-chip" data-src="online" aria-pressed="false">Online</button>
+        <button type="button" class="fpp-chip" data-src="playlists" aria-pressed="false">Playlists</button>
+      </div>
+      <div class="fpp-sub" id="fppSearchSub" hidden></div>
+      <div class="fpp-list" id="fppSearchList"></div>
+    </div>
+    <div class="fpp-finder" id="fppLibrary" role="tabpanel" aria-labelledby="fppTabLibrary" hidden>
+      <div class="fpp-sub" id="fppLibrarySub" hidden></div>
+      <div class="fpp-list" id="fppLibraryList"></div>
+    </div>
   </div>
 </div>
 
@@ -1604,6 +1632,7 @@
       <button class="panel-close" id="queuePanelClose">&times;</button>
     </div>
   </div>
+  <div class="queue-total"></div>
   <div class="queue-list" id="queueList">
     <div class="empty-state"><p>Queue is empty</p></div>
   </div>
@@ -1763,6 +1792,7 @@
       <button class="panel-close" id="fpQueuePanelClose">&times;</button>
     </div>
   </div>
+  <div class="queue-total"></div>
   <div class="queue-list" id="fpQueuePanelList">
     <div class="empty-state"><p>Queue is empty</p></div>
   </div>

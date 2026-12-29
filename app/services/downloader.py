@@ -772,6 +772,9 @@ def _scan_params() -> dict:
 
 
 async def _trigger_navidrome_scan():
+    # Every place that adds or removes a file ends here, so the own-track lists go too.
+    from app.services import ownlib
+    ownlib.forget()
     if not NAVIDROME_PASSWORD:
         return
     import logging

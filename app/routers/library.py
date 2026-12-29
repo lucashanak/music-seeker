@@ -1,5 +1,5 @@
 from collections import Counter
-from fastapi import APIRouter, HTTPException, Depends, Request
+from fastapi import APIRouter, HTTPException, Depends, Query, Request
 
 import asyncio
 import httpx
@@ -13,7 +13,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 from app.models import CreatePlaylistRequest, PlaylistDetailsRequest, PlaylistCoverRequest, AddTracksByIdRequest, ReorderRequest, RemoveTracksRequest, AddTrackByNameRequest, DeleteAlbumRequest, LikeRequest
-from app.services import auth, library, downloader, player, navidrome_admin
+from app.services import auth, library, downloader, ownlib, player, navidrome_admin
 from app.services.jobs import create_job
 from app.dependencies import _get_device_id, bind_navidrome_creds
 from fastapi.responses import Response
@@ -184,6 +184,17 @@ async def get_playlists(user: dict = Depends(bind_navidrome_creds)):
         if override:
             p["image"] = override
     return {"playlists": playlists}
+
+
+@router.get("/tracks")
+async def get_own_tracks(q: str = Query("", max_length=200), offset: int = Query(0, ge=0),
+                         limit: int = Query(50, ge=1, le=100),
+                         user: dict = Depends(bind_navidrome_creds)):
+    """Tracks in the caller's OWN folder: matching `q`, or all of them, newest first."""
+    try:
+        return await ownlib.tracks(downloader.MUSIC_DIR, user.get("username", ""), q, offset, limit)
+    except ownlib.LibraryUnavailable as e:
+        raise HTTPException(status_code=502, detail=str(e))
 
 
 @router.get("/upnext")
@@ -565,6 +576,7 @@ async def like_track(req: LikeRequest, user: dict = Depends(bind_navidrome_creds
             "album": req.album,
             "id": song_id or req.id,
             "image": req.image,
+            "duration_ms": req.duration_ms,
             "ts": int(time.time()),
         }
         _save_likes(likes)
@@ -616,6 +628,7 @@ async def get_likes(user: dict = Depends(bind_navidrome_creds)):
             "album": t.get("album", ""),
             "id": t.get("id", ""),
             "image": t.get("image", ""),
+            "duration_ms": t.get("duration_ms", 0),
             "ts": t.get("ts", 0),
             "type": "track",
         }

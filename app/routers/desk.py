@@ -6,7 +6,7 @@ import os
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
 from app.dependencies import bind_navidrome_creds
-from app.services import auth, bpm, clips, desklib, player
+from app.services import auth, bpm, clips, desklib, ownlib, player
 
 router = APIRouter(prefix="/api/desk", tags=["desk"], dependencies=[Depends(bind_navidrome_creds)])
 
@@ -81,8 +81,9 @@ async def desk_library(request: Request, user: dict = Depends(auth.get_current_u
     # Snapshot on the loop (the cache is mutated here); walk, match, encode in a thread.
     entries = list(bpm._bpm_cache.values())
     compress = "gzip" in request.headers.get("accept-encoding", "")
-    body = await asyncio.to_thread(desklib.library_payload, _music_dir(),
-                                   (user or {}).get("username", ""), entries, compress)
+    username = (user or {}).get("username", "")
+    lengths = await ownlib.lengths(_music_dir(), username)
+    body = await asyncio.to_thread(desklib.library_payload, _music_dir(), username, entries, compress, lengths)
     headers = {"Vary": "Accept-Encoding", "Cache-Control": "no-store"}
     if compress:
         headers["Content-Encoding"] = "gzip"

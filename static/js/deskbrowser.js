@@ -7,7 +7,7 @@
 // show changed, and the controls sit outside them, so typing keeps its focus.
 
 import { store } from './store.js';
-import { $, $$, esc } from './utils.js';
+import { $, $$, esc, trackLength } from './utils.js';
 import { apiJson } from './api.js';
 import { playOrder } from './queue.js';
 import { displayBpm, energyLevel, hydrateBpmByName } from './bpm.js';
@@ -104,7 +104,7 @@ function rowHtml(item, { qi = -1, ref = null, pos = '', chips = [], info, loaded
   return `<div class="dd-row${now ? ' is-now' : ''}${next ? ' is-next' : ''}${deck ? ' is-loaded' : ''}" role="listitem" ${id}>
     <span class="dd-row-pos">${pos}</span>
     <div class="dd-row-main"><div class="dd-row-name">${esc(item.name || '')}</div><div class="dd-row-sub">${esc(item.artist || '')}${tags.length ? ' ' + tags.join('') : ''}</div></div>
-    <span class="dd-row-meta">${bpm != null ? `<span class="dd-row-bpm">${Math.round(Number(bpm))}</span>` : '<span class="dd-row-bpm dd-dim">–</span>'}<span class="dd-row-key">${d && d.camelot ? esc(d.camelot) : ''}</span>${meter}</span>
+    <span class="dd-row-meta">${bpm != null ? `<span class="dd-row-bpm">${Math.round(Number(bpm))}</span>` : '<span class="dd-row-bpm dd-dim">–</span>'}<span class="dd-row-key">${d && d.camelot ? esc(d.camelot) : ''}</span>${meter}<span class="track-len">${trackLength(item)}</span></span>
     <span class="dd-row-acts">${acts}</span>
   </div>`;
 }

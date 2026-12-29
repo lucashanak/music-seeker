@@ -3,7 +3,7 @@
 import { mirrorIndex } from './deskpool.js';
 import { matchRows, orderAfterMove } from './plorder.js';
 import { store } from './store.js';
-import { $, $$, esc, historyBack, showToast, showInputModal, showConfirmModal, rememberFocus, returnFocus } from './utils.js';
+import { $, $$, esc, historyBack, showToast, showInputModal, showConfirmModal, rememberFocus, returnFocus, trackLength, fmtTotal } from './utils.js';
 import { getCachedBpm, isBpmUnavailable, energyBadgeFor, displayBpm } from './bpm.js';
 import { attachContextMenu, wasLongPress, makeKebabButton } from './contextmenu.js';
 import { makeHeartButton } from './likes.js';
@@ -597,7 +597,7 @@ const _bpmLoadState = new WeakMap();
 // on .qi-remove lands past them, while a cached one sits before the heart — the same
 // badge in two different slots depending on when the number showed up.
 function _badgeAnchor(qi) {
-  return qi.querySelector('.like-btn') || qi.querySelector('.kebab-btn') || qi.querySelector('.qi-remove');
+  return qi.querySelector('.track-len') || qi.querySelector('.like-btn') || qi.querySelector('.kebab-btn') || qi.querySelector('.qi-remove');
 }
 // The energy meter sits just before the BPM number. Added after render (not in the row
 // template) so a row drawn before its analysis arrived gets it too.
@@ -676,9 +676,10 @@ function _rowHtml(item, i, pos, isCur, draggable) {
       <img class="qi-img" ${item.image ? `src="${esc(item.image)}"` : ''} alt="" onerror="this.style.background='var(--bg-elevated)'">
       <div class="qi-info">
         <div class="qi-title">${esc(item.name || '')}</div>
-        <div class="qi-artist">${esc(item.artist || '')}${item.smartAdded ? ' <span class="qi-smart">Smart pick</span>' : ''}</div>
+        <div class="qi-artist" data-len="${trackLength(item)}">${esc(item.artist || '')}${item.smartAdded ? ' <span class="qi-smart">Smart pick</span>' : ''}</div>
       </div>
       ${(() => { const b = getCachedBpm(item.name, item.artist); return b ? `<span class="qi-bpm">${Math.round(b)}</span>` : (isBpmUnavailable(item.name, item.artist) ? _noBpmBadgeHtml() : ''); })()}
+      <span class="track-len">${trackLength(item)}</span>
       <button class="qi-remove" data-qi-rm="${i}" title="Remove">&times;</button>
     </div>
   `;
@@ -779,8 +780,31 @@ function _renderRemoteQueueInto(el) {
   _wireRows(el);
 }
 
+/** The line above a queue: how many tracks, and how long the ones from the playing row on
+ *  take. The length only when at most a few of them do not know theirs. */
+export function queueTotal(rows, from) {
+  if (!rows.length) return '';
+  const count = `${rows.length} track${rows.length === 1 ? '' : 's'}`;
+  const ahead = rows.slice(Math.max(0, from));
+  const known = ahead.filter((t) => t && t.duration_ms > 0);
+  const unknown = ahead.length - known.length;
+  if (unknown > 3 || unknown * 5 > ahead.length) return count;
+  const seconds = known.reduce((sum, t) => sum + Number(t.duration_ms), 0) / 1000;
+  const total = seconds > 0 && seconds < 60 ? 'under 1 min' : fmtTotal(seconds);
+  return total ? `${count} \u00b7 ${total} left` : count;
+}
+
+function _paintTotal(el, rows, from) {
+  const line = el.previousElementSibling;
+  if (line && line.classList.contains('queue-total')) line.textContent = queueTotal(rows, from);
+}
+
 export function renderQueueInto(el) {
   if (!el) return;
+  if (store.remoteTarget) {
+    const v = _remoteView();
+    _paintTotal(el, v.queue ? v.order.map((i) => v.queue[i]) : [], v.order ? v.order.indexOf(v.cur) : 0);
+  } else _paintTotal(el, playOrder().map((i) => store.playerQueue[i]), _currentPos());
   if (store.remoteTarget) { _renderRemoteQueueInto(el); return; }
   if (!store.playerQueue.length) {
     el.innerHTML = '<div class="empty-state"><p>Queue is empty</p></div>';
@@ -911,6 +935,8 @@ export function playNextItems(items) {
   if (!items || !items.length) return false;
   const playing = store.playerIndex >= 0;
   const idx = (playing ? store.playerIndex : -1) + 1;
+  items = items.map((it) => ({ ...it }));   // the mark is the queue row's, not the caller's list's
+  _markOutsidePlaylist(items);
   store.playerQueue.splice(idx, 0, ...items);
   if (!playing) store.playerIndex = idx;
   else shufflePlayNext(items);
@@ -919,6 +945,55 @@ export function playNextItems(items) {
   saveQueueDebounced();
   _mirrorOrderToTemp();
   return playing;
+}
+
+// A named playlist is not written for these rows, so they carry the desk's mark: without
+// it their ✕ would remove the playlist's own copy of the track, or a neighbour of it.
+function _markOutsidePlaylist(items) {
+  if (store.playlistMode && !_activeTempId()) for (const it of items) it.desk = true;
+}
+
+/** Append rows to the queue only, while a named playlist plays: the playlist is not
+ *  written. False when there is no such playlist here (addToQueue does it then). */
+export function addOutsidePlaylist(items) {
+  if (store.remoteTarget || !store.playlistMode || _activeTempId()) return false;
+  if (store.playerIndex < 0) { playNextItems(items); return true; }   // nothing plays: start them
+  _markOutsidePlaylist(items);
+  store.playerQueue.push(...items);
+  renderQueue();
+  saveQueueDebounced();
+  return true;
+}
+
+/** The queue as drawn, for dropping rows into it: how many rows there are and the place
+ *  (data-qp) of the playing one, on this device or on the one being controlled. */
+export function dropModel() {
+  const m = store.remoteTarget ? _remoteDrag : _localDrag;
+  return { len: m.len(), cur: m.curPos() };
+}
+
+/** Insert new rows at place `pos` of the DRAWN order (data-qp), never above the playing
+ *  row. Local queue only. Returns the place used, or -1. */
+export function insertAt(items, pos) {
+  if (store.remoteTarget || !items || !items.length || !Number.isInteger(pos)) return -1;
+  const q = store.playerQueue;
+  const at = Math.max(_currentPos() + 1, Math.min(pos, q.length));
+  _markOutsidePlaylist(items);
+  if (store.shuffleEnabled && store.playerIndex >= 0) {
+    // The place is one in the permutation; where the rows sit in the queue itself does
+    // not matter, so they go to its end and no index moves.
+    _syncShuffleOrder();
+    const before = q[playOrder()[at]];
+    q.push(...items);
+    const t = before ? _shufTail.indexOf(before) : -1;
+    _shufTail.splice(t >= 0 ? t : _shufTail.length, 0, ...items);
+  } else {
+    q.splice(at, 0, ...items);
+  }
+  renderQueue();
+  saveQueueDebounced();
+  _mirrorOrderToTemp();
+  return at;
 }
 
 /** Queue row "Play next": move row `idx` right after the current track. */
@@ -1246,6 +1321,7 @@ function _attachDragHandlers(el, model = _localDrag) {
       _dragContainer = null;
     });
     qi.addEventListener('dragover', (e) => {
+      if (_dragContainer !== el) return;   // a row of the finder: fppanel.js places it
       e.preventDefault();
       e.dataTransfer.dropEffect = 'move';
       const target = qi;
@@ -1258,6 +1334,7 @@ function _attachDragHandlers(el, model = _localDrag) {
       qi.classList.remove('qi-drag-over');
     });
     qi.addEventListener('drop', (e) => {
+      if (_dragContainer !== el) return;
       e.preventDefault();
       qi.classList.remove('qi-drag-over');
       const toIdx = parseInt(qi.dataset.qp);

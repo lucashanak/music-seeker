@@ -32,7 +32,7 @@ export function parseLibrary(payload) {
   return ((payload && payload.rows) || []).map((row) => {
     const d = {};
     fields.forEach((f, i) => { if (row[i] != null) d[f] = row[i]; });
-    return { name: d.name || '', artist: d.artist || '', type: 'track', data: d };
+    return { name: d.name || '', artist: d.artist || '', type: 'track', duration_ms: d.duration_ms, data: d };
   });
 }
 

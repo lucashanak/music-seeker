@@ -231,6 +231,7 @@ def _song_to_dict(song: dict) -> dict:
         "artist": song.get("artist", ""),
         "album": song.get("album", ""),
         "image": f"/api/library/cover/{song['coverArt']}" if song.get("coverArt") else "",
+        "duration_ms": (song.get("duration") or 0) * 1000,
         "type": "track",
     }
 

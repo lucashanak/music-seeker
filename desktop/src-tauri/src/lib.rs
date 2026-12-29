@@ -1,6 +1,9 @@
 use tauri::Manager;
 use std::process::Command;
 
+#[cfg(desktop)]
+mod keep_awake;
+
 // ── Configurable server address ─────────────────────────────────────
 // The app is a thin wrapper around a MusicSeeker instance, and until now that
 // instance was hardcoded in three places (window URL, dist/index.html, the IPC
@@ -63,7 +66,8 @@ fn grant_server_ipc<R: tauri::Runtime>(app: &tauri::AppHandle<R>, url: &str) {
         .permission("allow-open-external")
         .permission("allow-set-server-url")
         .permission("allow-reset-server-url")
-        .permission("allow-current-server-url");
+        .permission("allow-current-server-url")
+        .permission("allow-set-keep-awake");
     #[cfg(target_os = "linux")]
     {
         capability = capability.permission("allow-install-linux-update");
@@ -439,6 +443,14 @@ async fn install_macos_update(url: String) -> Result<String, String> {
     std::process::exit(0);
 }
 
+/// Keep the display on (`on`) or let it sleep again. Off the main thread: on Linux
+/// it waits for D-Bus answers. Android has its own way, the AndroidBridge.
+#[cfg(desktop)]
+#[tauri::command(async)]
+fn set_keep_awake(state: tauri::State<'_, keep_awake::KeepAwake>, on: bool) -> Result<(), String> {
+    state.set(on)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // WebKitGTK 2.42+ ships a DMABUF-based renderer that produces a BLANK window
@@ -464,6 +476,7 @@ pub fn run() {
     {
         builder = builder.invoke_handler(tauri::generate_handler![
             install_macos_update,
+            set_keep_awake,
             install_linux_update,
             open_external,
             set_server_url,
@@ -475,11 +488,24 @@ pub fn run() {
     {
         builder = builder.invoke_handler(tauri::generate_handler![
             install_macos_update,
+            set_keep_awake,
             open_external,
             set_server_url,
             reset_server_url,
             current_server_url
         ]);
+    }
+    #[cfg(desktop)]
+    {
+        // The page that asked is gone with its window; "Change Server" closes it
+        // while the app lives on.
+        builder = builder
+            .manage(keep_awake::KeepAwake::default())
+            .on_window_event(|window, event| {
+                if window.label() == MAIN_WINDOW && matches!(event, tauri::WindowEvent::Destroyed) {
+                    let _ = window.state::<keep_awake::KeepAwake>().set(false);
+                }
+            });
     }
     #[cfg(not(desktop))]
     {
