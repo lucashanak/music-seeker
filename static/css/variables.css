@@ -1,4 +1,7 @@
 :root {
+  /* Native controls (checkboxes, sliders, select lists, scrollbars) drawn for a dark page. */
+  color-scheme: dark;
+  accent-color: var(--accent);
   --bg: #0a0a0f;
   --bg-card: #151520;
   --bg-elevated: #1c1c2e;
@@ -14,8 +17,17 @@
   --accent: #A2E640;
   --accent-dim: rgba(162, 230, 64, 0.12);
   --accent-glow: rgba(162, 230, 64, 0.25);
-  --red: #ef4444;
+  /* State colours. --danger is for text, borders and glyphs on the dark surfaces; under white
+     text it is 3.8:1, so a filled button or badge takes --danger-fill (4.8:1). */
+  --danger: #ef4444;
+  --danger-fill: #dc2626;
+  --warning: #f59e0b;
+  --success: #22c55e;
+  --cue: #ff9f43;              /* the headphone side of the DJ desk */
+  --red: var(--danger);
+  --error: var(--danger-fill); /* the fill of an error toast (utils.js) */
   --blue: #3b82f6;
+  --blue-fill: #2563eb;        /* under white text: 5.2:1, --blue has 3.7:1 */
   --radius: 14px;
   --radius-sm: 10px;
   --radius-xs: 6px;
@@ -23,5 +35,6 @@
   --shadow-glow: 0 0 30px rgba(162,230,64,.15);
   --nav-height: 64px;
   --bottom-nav-height: 72px;
+  --z-toast: 1100;             /* over every dialog (1000), under the context menu (10000) */
   --transition: .2s cubic-bezier(.4,0,.2,1);
 }

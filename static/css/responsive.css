@@ -165,7 +165,7 @@
   .bottom-nav .bnav-btn {
     display: flex; flex-direction: column; align-items: center; gap: 4px;
     background: none; border: none; color: var(--text-dim);
-    font-size: 10px; font-weight: 600; cursor: pointer; padding: 8px 12px;
+    font-size: 11px; font-weight: 600; cursor: pointer; padding: 8px 12px;
     border-radius: 12px; transition: all var(--transition);
     font-family: inherit; letter-spacing: 0.3px; min-width: 56px;
     position: relative;
@@ -174,8 +174,8 @@
   .bottom-nav .bnav-btn.active { color: var(--accent); }
   .bottom-nav .bnav-btn .bnav-badge {
     position: absolute; top: 2px; right: 6px;
-    background: var(--accent); color: #000; font-size: 9px; font-weight: 700;
-    padding: 1px 5px; border-radius: 8px; min-width: 14px; text-align: center;
+    background: var(--accent); color: #000; font-size: 11px; line-height: 14px; font-weight: 700;
+    padding: 0 4px; border-radius: 8px; min-width: 14px; text-align: center;
   }
   .bottom-nav .bnav-btn .bnav-badge:empty { display: none; }
   /* An inactive tab: the accent belongs to the page one is on. */
@@ -200,6 +200,9 @@
   #playerCastBtn, #playerDevicesBtn, #playerShuffle, #playerRepeat,
   #playerAddToPlaylist, #playerRemoveFromPlaylist, #playerDownloadBtn, #playerMute { display: none; }
   .player-bar .player-img { width: 42px; height: 42px; }
+  /* 40px to a finger, with half of each gap; the drawn size stays, or the title would pay. */
+  .player-bar .player-controls button:not(.player-play-btn), .player-bar .player-actions button { position: relative; }
+  .player-bar .player-controls button:not(.player-play-btn)::after, .player-bar .player-actions button::after { content: ''; position: absolute; inset: -4px -2px; }
   .card-play-btn { opacity: .85; transform: translateY(0); }
   .card-dl-btn { opacity: .85; transform: translateY(0); }
   .card-radio-btn { opacity: .85; transform: translateY(0); }
@@ -277,6 +280,7 @@
 
 @media (min-width: 641px) and (pointer: coarse) {
   .player-bar .player-controls button, .player-bar .player-actions button { width: 44px; height: 44px; }
+  .player-bar .player-progress-bar, .player-bar .player-volume { height: 44px; }
 }
 
 /* Touch devices have no hover: reveal card controls permanently so the
@@ -289,6 +293,11 @@
    grew by, so the title keeps its width. */
 @media (hover: none), (max-width: 640px) {
   .song-list .song-row .kebab-btn, .coll-row .kebab-btn { width: 40px; height: 40px; margin: 0 -4px; }
-  .song-list .song-row .card-play-btn { position: relative; inset: auto; }   /* the card's top/right would move it now */
-  .song-list .song-row .card-play-btn::after { content: ''; position: absolute; inset: -4px; }
+  .song-list .song-row :is(.card-play-btn, .card-addpl-btn, .like-btn) { position: relative; inset: auto; }   /* the card's top/right would move it now */
+  .song-list .song-row .like-btn::after,
+  .card-play-btn::after, .card-dl-btn::after, .card-radio-btn::after, .card-addpl-btn::after { content: ''; position: absolute; inset: -4px; }
+  /* The same for two text buttons that are lower than a finger. */
+  .section-showall, .tag-back-btn { position: relative; }
+  .section-showall::after { content: ''; position: absolute; inset: -9px -6px; }
+  .tag-back-btn::after { content: ''; position: absolute; inset: -4px; }
 }

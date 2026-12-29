@@ -28,7 +28,7 @@ nav {
 /* Six entries with "Playing" on: share the width by label length, so the gaps are even and
    nothing is pushed off a 320px screen. The id outranks responsive.css, which loads later. */
 @media (max-width: 430px) {
-  #bottomNav .bnav-btn { flex: 1 1 auto; min-width: 0; padding: 8px 0; white-space: nowrap; }
+  #bottomNav .bnav-btn { flex: 1 1 auto; min-width: 0; padding: 8px 0; letter-spacing: 0; white-space: nowrap; }
 }
 
 .nav-spacer { flex: 1; }
@@ -50,6 +50,10 @@ nav {
   font-family: inherit; transition: all var(--transition);
 }
 .downloads-btn:hover { border-color: var(--accent); background: var(--accent-dim); }
+/* A touch tablet gets this bar too. */
+@media (pointer: coarse) {
+  .nav-btn, .downloads-btn, .nav-user .btn-logout { min-height: 44px; }
+}
 .badge {
   background: var(--accent); color: #000; font-size: 11px; font-weight: 700;
   padding: 1px 7px; border-radius: 10px; min-width: 18px; text-align: center;

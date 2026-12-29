@@ -8,11 +8,6 @@
   font-size: 12px; font-weight: 700; letter-spacing: .06em;
   text-transform: uppercase; color: var(--text-dim); margin-right: 4px;
 }
-.tag-chip-preset {
-  background: var(--accent-dim); border-color: var(--accent);
-  color: var(--accent);
-}
-.tag-chip-preset:hover { box-shadow: 0 0 16px rgba(162,230,64,.18); }
 .tag-cloud { display: flex; flex-wrap: wrap; gap: 10px; }
 .tag-chip {
   background: var(--bg-card); border: 1px solid var(--border);
@@ -20,10 +15,14 @@
   cursor: pointer; font-size: 14px; transition: all var(--transition);
   font-family: inherit; font-weight: 500;
 }
-.tag-chip:hover {
-  border-color: var(--accent); color: var(--accent);
-  background: var(--accent-dim);
-  box-shadow: 0 0 16px rgba(162,230,64,.1);
+/* Only where there is a pointer: a finger left the last chip it touched looking chosen. The
+   look is weaker than a preset's, which is the accent one. */
+@media (hover: hover) {
+  .tag-chip:hover { border-color: var(--border-hover); background: var(--bg-elevated); }
+}
+.tag-chip.tag-chip-preset { background: var(--accent-dim); border-color: var(--accent); color: var(--accent); }
+@media (hover: hover) {
+  .tag-chip.tag-chip-preset:hover { box-shadow: 0 0 16px rgba(162,230,64,.18); }
 }
 .tag-chip .tag-count { font-size: 11px; color: var(--text-dim); margin-left: 8px; font-weight: 400; }
 .discover-foryou > * { margin-bottom: 24px; }
@@ -182,7 +181,7 @@
 /* Shared hero action button classes (replace per-button inline styles). */
 .btn-hero-primary { width: auto; padding: 12px 28px; background: var(--accent); color: #000; }
 .btn-hero-secondary { width: auto; padding: 12px 28px; background: var(--bg-elevated); color: var(--text); border: 1px solid var(--border); }
-.btn-hero-danger { width: auto; padding: 12px 28px; background: var(--red); color: #fff; }
+.btn-hero-danger { width: auto; padding: 12px 28px; background: var(--danger-fill); color: #fff; }
 
 /* ── Imported playlists (Library → Downloaded) ──
    Its own section under the Navidrome grid, separated by a rule so the two
@@ -204,7 +203,7 @@
 .imported-badge {
   position: absolute; top: 8px; right: 8px; z-index: 4;
   background: var(--accent-dim); border: 1px solid var(--accent); color: var(--accent);
-  font-size: 10px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+  font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
   padding: 3px 8px; border-radius: 999px; pointer-events: none;
 }
 .imported-card:hover { border-color: var(--accent); }
@@ -262,7 +261,7 @@
   background: none; border: 1px solid var(--border); border-radius: var(--radius-sm);
   color: var(--text-muted); font-size: 12px; padding: 4px 10px; cursor: pointer; white-space: nowrap;
 }
-.btn-delete-ep:hover, .btn-delete-show:hover { border-color: #e74c3c; color: #e74c3c; }
+.btn-delete-ep:hover, .btn-delete-show:hover { border-color: var(--danger); color: var(--danger); }
 .btn-check-new, .btn-dl-missing {
   background: none; border: 1px solid var(--accent); border-radius: var(--radius-sm);
   color: var(--accent); font-size: 12px; padding: 4px 10px; cursor: pointer; white-space: nowrap;
@@ -291,7 +290,7 @@
 .podcast-sub-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .podcast-sub-actions select { background: var(--bg-elevated); color: var(--text-primary); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 4px 6px; font-size: 12px; }
 .btn-unsub { background: none; border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--text-muted); font-size: 12px; padding: 4px 10px; cursor: pointer; }
-.btn-unsub:hover { border-color: #e74c3c; color: #e74c3c; }
+.btn-unsub:hover { border-color: var(--danger); color: var(--danger); }
 
 /* ── Sbírky jako řádky (knihovna) ──
    Mřížka je pro hledání, kde obal je ta položka; knihovna je seznam věcí, které
@@ -547,19 +546,19 @@ a.mix-src:hover { color: var(--accent); border-color: var(--accent); }
 .mixcut-bpm { text-transform: none; }
 .mixcut-transport, .mixcut-nudge { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; align-items: center; }
 .mixcut-btn { min-height: 40px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--border, #2a2a3a); background: var(--bg-elevated, #1c1c2e); color: inherit; font: inherit; font-size: 14px; cursor: pointer; }
-.mixcut-btn:hover { border-color: var(--accent, #1db954); }
+.mixcut-btn:hover { border-color: var(--accent); }
 .mixcut-btn:disabled { opacity: .45; cursor: default; }
 .mixcut-btn--sm { min-height: 40px; min-width: 40px; padding: 0 10px; font-size: 13px; }
-.mixcut-btn--primary { background: var(--accent, #1db954); color: #000; border-color: transparent; font-weight: 600; }
-.mixcut-btn--danger { color: #ff6b6b; }
-.mixcut-toggle.on { background: var(--accent-dim, rgba(29,185,84,.18)); border-color: var(--accent, #1db954); color: var(--accent, #1db954); }
+.mixcut-btn--primary { background: var(--accent); color: #000; border-color: transparent; font-weight: 600; }
+.mixcut-btn--danger { color: var(--danger); }
+.mixcut-toggle.on { background: var(--accent-dim, rgba(29,185,84,.18)); border-color: var(--accent); color: var(--accent); }
 .mixcut-readout { display: flex; flex-wrap: wrap; gap: 18px; font-size: 14px; margin: 10px 0 4px; font-variant-numeric: tabular-nums; }
 .mixcut-hint { min-height: 18px; font-size: 13px; color: var(--text-muted, #999); margin-bottom: 8px; }
-.mixcut-hint--bad { color: #ff9f43; }
+.mixcut-hint--bad { color: var(--warning); }
 .mixcut-form { display: grid; gap: 8px; margin: 8px 0 16px; }
 .mixcut-form label { display: grid; gap: 4px; font-size: 12px; color: var(--text-muted, #999); }
 .mixcut-form input, .mixcut-form select { min-height: 42px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border, #2a2a3a); background: var(--bg-input, #1a1a2a); color: var(--text, #eee); font: inherit; font-size: 16px; }
-.mixcut-err { color: #ff6b6b; font-size: 13px; min-height: 0; }
+.mixcut-err { color: var(--danger); font-size: 13px; min-height: 0; }
 .mixcut-save { justify-self: start; }
 .mixcut-clips { border-top: 1px solid var(--border, #2a2a3a); padding-top: 12px; }
 .mixcut-empty { font-size: 13px; color: var(--text-muted, #999); }
@@ -582,9 +581,9 @@ a.mix-src:hover { color: var(--accent); border-color: var(--accent); }
   background: var(--bg-input, #14141f); color: inherit; font: inherit; font-weight: 700; font-variant-numeric: tabular-nums; }
 @media (hover: none), (pointer: coarse) { .mixcut-time { min-height: 40px; } }
 .mixcut-time--bad { border-color: var(--red); }
-.mixcut-time:focus { outline: 2px solid var(--accent, #a3e635); outline-offset: 1px; }
+.mixcut-time:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* a source the server refuses (e.g. a track that is not in the user's own library) is final: say so plainly */
-.mixcut-status--bad { color: var(--danger, #ff6b6b); font-weight: 600; }
+.mixcut-status--bad { color: var(--danger); font-weight: 600; }
 
 /* ── Library → Manager (static/js/plmanager.js) ── */
 .plm-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
@@ -621,6 +620,7 @@ a.mix-src:hover { color: var(--accent); border-color: var(--accent); }
   flex: 1; min-width: 0; padding: 7px 10px; border: 1px solid var(--border); border-radius: var(--radius-xs);
   background: var(--bg-input); color: var(--text); font: inherit; font-size: 13px; outline: none;
 }
+.plm-filter:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-dim); }
 .plm-count { flex: none; font-size: 12px; color: var(--text-muted); }
 .plm-list {
   height: calc(100vh - 330px); min-height: 280px; overflow-y: auto; overscroll-behavior: contain;
@@ -669,6 +669,10 @@ body.plm-drag-active, body.plm-drag-active * { cursor: grabbing !important; }
   .plm-handle { color: var(--text-muted); }
   .plm-more { width: 40px; height: 40px; }
 }
+@media (pointer: coarse) and (min-width: 641px) {
+  .plm-filter { min-height: 40px; }
+  .plm-list { height: calc(100vh - 340px); }
+}
 @media (max-width: 640px) {
   .plm-panes { grid-template-columns: 1fr; gap: 10px; }
   .plm-sub { font-size: 12px; }
@@ -684,10 +688,19 @@ body.plm-drag-active, body.plm-drag-active * { cursor: grabbing !important; }
   .plm-select { padding: 7px 8px; }
   .plm-play, .plm-export { width: 36px; height: 36px; }
   .plm-filter { padding: 5px 8px; }
+  /* 40px to a finger without taking height from the lists. */
+  .plm-play, .plm-export, .plm-mode .mix-chip { position: relative; }
+  .plm-play::after, .plm-export::after { content: ''; position: absolute; inset: -4px; }
+  .plm-mode .mix-chip::after { content: ''; position: absolute; inset: -7px -3px; }
   .plm-num { display: none; }
   /* On a phone the tempo and energy take the duration's place. */
   .plm-row:has(.plm-meta:not(:empty)) .plm-dur { display: none; }
-  .plm-meta .bpm-badge { padding: 2px 5px; }
+  .plm-meta .bpm-badge { padding: 1px 4px; }
+}
+/* A field cannot carry a hit area of its own, so it is really higher, where the two lists
+   are not at their smallest anyway. */
+@media (max-width: 640px) and (min-height: 780px) {
+  .plm-filter { min-height: 40px; }
 }
 
 /* Liked Songs shows its songs' covers (GitHub #10): one, or a 2×2 grid of four.

@@ -122,14 +122,14 @@ body.player-active .player-bar { display: flex; }
 /* The desk of another device (djdesk.js): a small screen on the corner of the icon. */
 .fp-mode-btn.desk-remote::after { content: ''; position: absolute; right: 5px; bottom: 7px; width: 9px; height: 7px; border-radius: 2px; background: var(--accent); box-shadow: 0 0 0 2px var(--bg); }
 .fp-actions .fp-awake-btn { display: none; }
-.fp-repeat-badge { position: absolute; top: 2px; right: 2px; font-size: 8px; font-weight: 700; color: var(--accent); display: none; }
+.fp-repeat-badge { position: absolute; top: 2px; right: 2px; font-size: 11px; font-weight: 700; color: var(--accent); display: none; }
 .fp-mode-btn.active .fp-repeat-badge { display: block; }
 .fp-actions { display: flex; align-items: center; justify-content: center; gap: 14px; padding: 0 32px 24px; flex-shrink: 0; width: 100%; }
 .fp-actions button { background: none; border: none; color: var(--text-muted); cursor: pointer; width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; border-radius: 50%; transition: all var(--transition); }
 .fp-actions button:hover { color: var(--text); background: rgba(255,255,255,.05); }
 /* Removing from a playlist deletes the track on the server. Tooltips do not exist on
    touch, so the warning has to be in the glyph and in the colour. */
-.player-actions .pl-remove-btn:hover, .fp-actions .pl-remove-btn:hover { color: var(--red, #ef4444); }
+.player-actions .pl-remove-btn:hover, .fp-actions .pl-remove-btn:hover { color: var(--danger); }
 
 /* Clusters: DJ controls / track actions / output — separated by thin
    dividers instead of one flat row of 8-9 icons. */
@@ -229,7 +229,7 @@ body.player-active .player-bar { display: flex; }
 /* Where the queue the user built ends and the recommender's tail begins. */
 .qi-autoplay-sep {
   display: flex; align-items: center; gap: 8px;
-  margin: 10px 12px 6px; font-size: 10px; font-weight: 700;
+  margin: 10px 12px 6px; font-size: 11px; font-weight: 700;
   letter-spacing: .08em; text-transform: uppercase; color: var(--text-dim);
 }
 .qi-autoplay-sep::after { content: ''; flex: 1; height: 1px; background: var(--border); }
@@ -242,7 +242,7 @@ body.player-active .player-bar { display: flex; }
 .queue-item .qi-info { min-width: 0; flex: 1; }
 .queue-item .qi-title { font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .queue-item .qi-artist { font-size: 11px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.queue-item .qi-bpm { font-size: 10px; color: var(--accent); background: var(--bg-elevated); border: 1px solid var(--border); padding: 1px 6px; border-radius: 8px; flex-shrink: 0; white-space: nowrap; }
+.queue-item .qi-bpm { font-size: 11px; color: var(--accent); background: var(--bg-elevated); border: 1px solid var(--border); padding: 1px 6px; border-radius: 8px; flex-shrink: 0; white-space: nowrap; }
 /* The length of a track, the same in every list. */
 .track-len { flex-shrink: 0; color: var(--text-dim); font-size: 11.5px; font-variant-numeric: tabular-nums; text-align: right; }
 .track-len:empty, .queue-total:empty { display: none; }
@@ -294,7 +294,7 @@ body.player-active .player-bar { display: flex; }
 }
 .rec-item:hover { background: rgba(255,255,255,.04); }
 .rec-item.rec-playing { background: rgba(162,230,64,.08); }
-.rec-num { width: 14px; font-size: 10px; color: var(--accent); flex-shrink: 0; text-align: center; }
+.rec-num { width: 14px; font-size: 11px; color: var(--accent); flex-shrink: 0; text-align: center; }
 .rec-img { width: 36px; height: 36px; border-radius: 6px; object-fit: cover; flex-shrink: 0; background: var(--bg-elevated); }
 .rec-info { min-width: 0; flex: 1; }
 .rec-name { font-size: 12px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -318,7 +318,7 @@ body.player-active .player-bar { display: flex; }
   display: flex; align-items: center; justify-content: center;
   font-size: 16px; line-height: 1; transition: all .15s;
 }
-.rec-dismiss:hover { background: var(--error, #d33); color: #fff; border-color: var(--error, #d33); }
+.rec-dismiss:hover { background: var(--danger-fill); color: #fff; border-color: var(--danger-fill); }
 
 /* ── Recs header: seed label + refresh + mood chips ── */
 .recs-header.panel-header { align-items: center; }
@@ -339,25 +339,27 @@ body.player-active .player-bar { display: flex; }
 .recs-mood.active { background: var(--accent); color: #000; border-color: var(--accent); }
 
 /* ── Source Badge ── */
-.source-badge { font-size: 9px; font-weight: 700; letter-spacing: .5px; padding: 1px 5px; border-radius: 3px; flex-shrink: 0; text-transform: uppercase; line-height: 1.4; }
+.source-badge { font-size: 11px; font-weight: 700; letter-spacing: .2px; padding: 0 4px; border-radius: 3px; flex-shrink: 0; text-transform: uppercase; line-height: 1.4; }
 .source-badge:empty { display: none; }
-.prefetch-status { font-size: 9px; color: var(--text-dim); margin-left: 6px; white-space: nowrap; }
+.prefetch-status { font-size: 11px; color: var(--text-dim); margin-left: 6px; white-space: nowrap; }
 .prefetch-status:empty { display: none; }
+/* In the bar it gives way before the artist's name does. */
+.player-bar .prefetch-status { flex-shrink: 4; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .prefetch-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 2px; vertical-align: middle; }
 .prefetch-dot.loading { background: var(--text-dim); animation: prefetchPulse 1s ease-in-out infinite; }
 .prefetch-dot.ready { background: var(--accent); }
 @keyframes prefetchPulse { 0%,100% { opacity: .3; } 50% { opacity: 1; } }
 /* Current-track source badge in the prefetch-status row: device-cache (link-safe)
    vs live MP3 stream (at-risk). Compact, consistent with the dots. */
-.src-badge { display: inline-block; font-size: 9px; font-weight: 700; letter-spacing: .3px; padding: 0 4px; border-radius: 3px; margin-right: 4px; vertical-align: middle; line-height: 1.5; }
-.src-badge.device { background: rgba(34,197,94,.18); color: #22c55e; }
-.src-badge.live { background: rgba(245,158,11,.18); color: #f59e0b; }
-.source-local { background: #22c55e; color: #000; }
-.source-navidrome { background: #3b82f6; color: #fff; }
-.source-youtube { background: #ef4444; color: #fff; }
+.src-badge { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: 0; padding: 0 4px; border-radius: 3px; margin-right: 4px; vertical-align: middle; line-height: 1.5; }
+.src-badge.device { background: rgba(34,197,94,.18); color: var(--success); }
+.src-badge.live { background: rgba(245,158,11,.18); color: var(--warning); }
+.source-local { background: var(--success); color: #000; }
+.source-navidrome { background: var(--blue-fill); color: #fff; }
+.source-youtube { background: var(--danger-fill); color: #fff; }
 .fp-artist-row { display: flex; align-items: center; gap: 8px; justify-content: center; }
-.playlist-mode-badge { font-size: 10px; font-weight: 600; padding: 2px 8px; border-radius: 4px; background: var(--accent); color: #000; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 150px; }
-.fp-artist-row .source-badge { font-size: 10px; padding: 2px 7px; }
+.playlist-mode-badge { font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 4px; background: var(--accent); color: #000; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 150px; }
+.fp-artist-row .source-badge { padding: 2px 7px; }
 
 /* ── Remote Devices popover ── */
 .remote-devices-panel { position: fixed; right: 12px; bottom: 80px; z-index: 202; width: 300px; max-width: calc(100vw - 24px); max-height: 60vh; overflow-y: auto; background: var(--bg-card, var(--bg-elevated)); border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 8px 40px rgba(0,0,0,.5); padding: 8px; }
@@ -370,7 +372,7 @@ body.player-active .player-bar { display: flex; }
 .remote-device-row .rdr-name { font-size: 13px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .remote-device-row .rdr-track { font-size: 11px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .remote-device-row .rdr-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-muted); flex-shrink: 0; }
-.remote-device-row .rdr-dot.online { background: #22c55e; }
+.remote-device-row .rdr-dot.online { background: var(--success); }
 .remote-device-row .rdr-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: 100%; margin-left: auto; }
 .remote-device-row .rdr-actions:empty { display: none; }
 .remote-device-row .rdr-rename { display: block; margin-top: 6px; }
@@ -391,8 +393,8 @@ body.remote-active #playerDevicesBtn, body.remote-active #fpDevicesBtn { color: 
 .remote-controlling-banner .rcb-text { flex-shrink: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 60%; }
 .remote-controlling-banner .rcb-next { flex: 1; min-width: 0; font-weight: 400; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .remote-controlling-banner .rcb-next:empty { display: none; }
-.remote-controlling-banner.warn { color: #f59e0b; background: rgba(245,158,11,.12); }
-.remote-controlling-banner.warn button { color: #f59e0b; }
+.remote-controlling-banner.warn { color: var(--warning); background: rgba(245,158,11,.12); }
+.remote-controlling-banner.warn button { color: var(--warning); }
 .remote-controlling-banner button { margin-left: auto; }
 /* Pinned right above the player bar (it used to sit in the document flow after the
    page content, i.e. out of sight) — it carries "Reconnecting…", "isn't responding"
@@ -450,12 +452,20 @@ body.remote-active #playerRemoveFromPlaylist, body.remote-active #fpRemoveFromPl
   .rec-actions .kebab-rec { display: flex; width: 40px; height: 40px; }
   .rec-actions { gap: 2px; }
   .rec-add-queue, .recs-refresh { width: 40px; height: 40px; }
-  .recs-mood { min-height: 36px; }
+  .recs-mood { min-height: 40px; }
   .remote-device-row .rdr-btn { min-height: 40px; padding: 0 12px; }
   .remote-devices-panel .rdr-offline-toggle { min-height: 40px; }
   .remote-controlling-banner .rcb-off { min-height: 32px; padding: 2px 14px; }
   .queue-panel .btn-logout, .fp-queue-panel .btn-logout, .fp-queue-side .btn-logout { min-height: 40px; }
   .queue-panel .panel-close, .fp-queue-panel .panel-close { width: 40px; height: 40px; }
 }
+@media (pointer: coarse) {
+  /* The margins give back what a target grew by: no row and no bar gets higher. The narrow
+     lists still hide the ✕ (above, and by the column in fppanel.css). */
+  .queue-item .qi-remove { width: 44px; height: 44px; margin: -4px 0; }
+  .queue-item .qi-drag { position: relative; }
+  .queue-item .qi-drag::after { content: ''; position: absolute; inset: -14px -6px; }
+  .fp-vol { height: 36px; margin-block: -16px; }
+}
 
-.qi-smart { margin-left: 4px; padding: 1px 5px; border-radius: 4px; font-size: 9.5px; font-weight: 700; background: var(--blue); color: #fff; }
+.qi-smart { margin-left: 4px; padding: 1px 5px; border-radius: 4px; font-size: 11px; font-weight: 700; background: var(--blue-fill); color: #fff; }

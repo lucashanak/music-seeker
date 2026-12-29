@@ -580,7 +580,7 @@ export function showConfirmModal(title, message = '', { okLabel = 'Delete', dang
     overlay.style.cssText = 'position:fixed;inset:0;z-index:1000;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;backdrop-filter:blur(8px);';
     const modal = document.createElement('div');
     modal.style.cssText = 'background:var(--bg-card);border-radius:16px;padding:20px;min-width:280px;max-width:420px;display:flex;flex-direction:column;box-shadow:0 16px 48px rgba(0,0,0,.5);';
-    const okBg = danger ? 'var(--red)' : 'var(--accent)';
+    const okBg = danger ? 'var(--danger-fill)' : 'var(--accent)';
     const okColor = danger ? '#fff' : '#000';
     modal.innerHTML = `
       <div style="font-size:15px;font-weight:600;margin-bottom:${message ? '10px' : '14px'};">${esc(title)}</div>

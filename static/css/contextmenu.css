@@ -87,9 +87,9 @@
 }
 
 .ctx-menu-danger {
-  color: #ef4444;
+  color: var(--danger);
 }
-.ctx-menu-danger .ctx-menu-icon { color: #ef4444; }
+.ctx-menu-danger .ctx-menu-icon { color: var(--danger); }
 
 .ctx-menu-disabled,
 .ctx-menu-item:disabled {
@@ -103,13 +103,14 @@
   margin: 4px 0;
 }
 
-/* Mobile: larger touch targets */
-@media (max-width: 640px) {
+/* Larger touch targets, on a phone and on a touch tablet */
+@media (max-width: 640px), (pointer: coarse) {
   .ctx-menu {
     min-width: 240px;
     max-width: calc(100vw - 24px);
   }
   .ctx-menu-item {
+    min-height: 44px;
     padding: 12px 16px;
     font-size: 14px;
   }

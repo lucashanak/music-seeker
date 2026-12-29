@@ -73,9 +73,9 @@
 .dd-artist { font-size: 12px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 15px; }
 .dd-deck.is-empty .dd-name { color: var(--text-dim); font-weight: 500; }
 .dd-deck.is-empty .dd-art { visibility: hidden; }
-.dd-badge { flex: none; font-size: 10px; font-weight: 800; letter-spacing: 1px; padding: 3px 7px; border-radius: 4px; }
+.dd-badge { flex: none; font-size: 11px; font-weight: 800; letter-spacing: .6px; padding: 2px 6px; border-radius: 4px; }
 .dd-badge-live { background: var(--accent); color: #0a0a0f; }
-.dd-badge-cue { background: #ff9f43; color: #111; }
+.dd-badge-cue { background: var(--cue); color: #111; }
 .dd-badge-out { background: var(--border-hover); color: var(--text); }
 .dd-badge-free, .dd-badge-next { border: 1px solid var(--border); color: var(--text-dim); }
 
@@ -114,8 +114,8 @@
 .dd-btn:active:not(:disabled) { background: var(--border); }
 .dd-primary { background: var(--accent); border-color: var(--accent); color: #0a0a0f; }
 .dd-primary:active:not(:disabled) { background: #8fcc35; }
-.dd-pfl.on { background: #ff9f43; border-color: #ff9f43; color: #111; }
-.dd-btn[data-act="keylock"].on { background: #ff9f43; border-color: #ff9f43; color: #111; }
+.dd-pfl.on { background: var(--cue); border-color: var(--cue); color: #111; }
+.dd-btn[data-act="keylock"].on { background: var(--cue); border-color: var(--cue); color: #111; }
 .dd-nudge { touch-action: none; -webkit-touch-callout: none; min-width: 40px; }
 .dd-mini { min-height: 30px; padding: 4px 8px; font-size: 11px; }
 .dd-ic { padding: 4px 7px; }
@@ -144,11 +144,11 @@
 .dd-cue { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px solid var(--border); }
 .dd-cue-row { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--text-muted); }
 .dd-cue-row label { flex: none; width: 52px; }
-.dd-cue-row input { flex: 1; min-width: 0; height: 26px; accent-color: #ff9f43; }
+.dd-cue-row input { flex: 1; min-width: 0; height: 26px; accent-color: var(--cue); }
 .dd-meters { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 4px 6px; font-size: 10px; color: var(--text-dim); }
 .dd-meter { height: 5px; border-radius: 3px; overflow: hidden; background: var(--bg-elevated); }
 .dd-meter i { display: block; height: 100%; width: 0; background: var(--accent); }
-.dd-meter #ddMeterCue { background: #ff9f43; }
+.dd-meter #ddMeterCue { background: var(--cue); }
 .dd-cue-note { font-size: 11px; line-height: 1.35; color: var(--text-dim); }
 .dd-cue.dd-cue-na .dd-cue-row, .dd-cue.dd-cue-na .dd-meters { display: none; }
 /* Headphone output off: one row with a way to set it up instead of dead sliders. */
@@ -170,7 +170,7 @@
 .dd-row { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 8px; }
 .dd-row.is-now { background: var(--accent-dim); }
 .dd-row.is-next { box-shadow: inset 3px 0 0 var(--accent); }
-.dd-row.is-loaded { box-shadow: inset 3px 0 0 #ff9f43; }
+.dd-row.is-loaded { box-shadow: inset 3px 0 0 var(--cue); }
 .dd-row-pos { flex: none; width: 22px; text-align: right; font-size: 11px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
 .dd-row-main { flex: 1; min-width: 0; }
 .dd-row-name { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -181,13 +181,13 @@
 .dd-row-acts { flex: none; display: flex; gap: 4px; }
 .dd-row-more { display: none; }
 .dd-chip {
-  display: inline-block; margin-left: 4px; padding: 1px 5px; border-radius: 4px; vertical-align: 1px;
-  font-size: 9.5px; font-weight: 700; background: var(--bg-elevated); color: var(--text-muted);
+  display: inline-block; margin-left: 4px; padding: 1px 4px; border-radius: 4px; vertical-align: 1px;
+  font-size: 11px; font-weight: 700; background: var(--bg-elevated); color: var(--text-muted);
 }
 .dd-chip-live { background: var(--accent); color: #0a0a0f; }
 .dd-chip-next { border: 1px solid var(--accent); color: var(--accent); background: none; }
-.dd-chip-cue { background: #ff9f43; color: #111; }
-.dd-chip-smart { background: var(--blue); color: #fff; }
+.dd-chip-cue { background: var(--cue); color: #111; }
+.dd-chip-smart { background: var(--blue-fill); color: #fff; }
 .dd-chip.rel-same, .dd-chip.rel-relative, .dd-chip.rel-adjacent { color: var(--accent); }
 .dd-chip.rel-energy { color: #d0b23c; }
 .dd-chip.rel-clash { color: var(--red); }

@@ -4,8 +4,8 @@
    than the bottom nav (72px) plus the player bar (68px): on a phone the toast
    reporting an action covered the navigation the user was reaching for. It has
    to follow the same ladder as #feedbackFab (feedback.css), and a rule is the
-   only place that can. z-index 999 keeps it above modals (200), which is where
-   its error messages are usually needed. */
+   only place that can. --z-toast keeps it above every overlay and dialog (up to 1000),
+   which is where its error messages are usually needed. */
 #toastMsg {
   position: fixed;
   left: 50%;
@@ -20,7 +20,7 @@
   padding: 10px 20px;
   border-radius: 20px;
   font-size: 13px;
-  z-index: 999;
+  z-index: var(--z-toast);
   transition: opacity .3s;
 }
 

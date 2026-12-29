@@ -116,7 +116,7 @@
 }
 .user-row .user-name { flex: 1; font-size: 14px; font-weight: 500; }
 .user-row .user-badge {
-  font-size: 10px; text-transform: uppercase; color: var(--accent);
+  font-size: 11px; text-transform: uppercase; color: var(--accent);
   background: var(--accent-dim); padding: 3px 10px; border-radius: 20px; font-weight: 700;
   letter-spacing: 0.5px;
 }
@@ -171,7 +171,7 @@
   margin-top: 4px;
 }
 .user-perm-tag {
-  font-size: 10px; padding: 2px 8px; border-radius: 10px;
+  font-size: 11px; padding: 2px 8px; border-radius: 10px;
   background: var(--bg-elevated); border: 1px solid var(--border);
   color: var(--text-muted); white-space: nowrap;
 }
@@ -215,7 +215,7 @@
 .disk-usage-bar { width: 80px; height: 6px; background: var(--border); border-radius: 3px; overflow: hidden; }
 .disk-usage-bar-fill { height: 100%; background: var(--accent); border-radius: 3px; }
 .btn-delete-dir { background: none; border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--text-muted); font-size: 12px; padding: 4px 10px; cursor: pointer; }
-.btn-delete-dir:hover { border-color: #e74c3c; color: #e74c3c; }
+.btn-delete-dir:hover { border-color: var(--danger); color: var(--danger); }
 .disk-usage-subs { display: none; padding-left: 24px; }
 .disk-usage-subs.open { display: block; }
 .disk-usage-subs .disk-usage-row { padding: 6px 0; }
@@ -245,6 +245,7 @@
   height: 5px; border-radius: 3px; background: var(--border);
   outline: none; cursor: pointer; margin: 0;
 }
+.setting-range:focus-visible { outline: 2px solid var(--accent); outline-offset: 8px; }   /* clear of the 16px thumb */
 .setting-range::-webkit-slider-thumb {
   -webkit-appearance: none; appearance: none;
   width: 16px; height: 16px; border-radius: 50%;

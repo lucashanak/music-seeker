@@ -77,7 +77,7 @@ body.keyboard-open #feedbackFab { display: none; }
   background: var(--bg-elevated);
 }
 .fb-pill {
-  font-size: 10px; text-transform: uppercase; font-weight: 700;
+  font-size: 11px; text-transform: uppercase; font-weight: 700;
   padding: 3px 10px; border-radius: 20px; letter-spacing: .5px; white-space: nowrap;
 }
 .fb-pill-bug { color: var(--red); background: rgba(239,68,68,.12); }
@@ -95,4 +95,4 @@ body.keyboard-open #feedbackFab { display: none; }
 .fb-btn:disabled { opacity: .4; cursor: not-allowed; }
 .fb-issue-link { font-size: 11px; color: var(--accent); text-decoration: none; white-space: nowrap; }
 .fb-issue-link:hover { text-decoration: underline; }
-.fb-gh-hint { font-size: 10px; color: var(--text-dim); max-width: 120px; text-align: right; }
+.fb-gh-hint { font-size: 11px; color: var(--text-dim); max-width: 120px; text-align: right; }
