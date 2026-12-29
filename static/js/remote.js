@@ -1422,11 +1422,6 @@ function renderDevicesPanel() {
       else if (act === 'stop') exitRemoteMode();
       else if (act === 'desk') { toggleDevicesPanel(false); import('./djdesk.js').then(m => m.openRemoteDesk(id)).catch(() => {}); }
       else if (act === 'offline') { _offlineOpen = !_offlineOpen; _panelHtml = ''; renderDevicesPanel(); }
-      else if (act === 'speakers') {
-        toggleDevicesPanel(false);
-        const cb = store.fullPlayerOpen ? $('#fpCastBtn') : $('#playerCastBtn');
-        if (cb) cb.click();
-      }
       else if (act === 'forget') _forgetDevice(id);
       else if (act === 'rename') {
         toggleDevicesPanel(false);
@@ -1434,6 +1429,11 @@ function renderDevicesPanel() {
           m.switchPage('settings');
           setTimeout(() => { const el = $('#settingDeviceName'); if (el) { el.scrollIntoView({ block: 'center' }); el.focus(); } }, 300);
         }).catch(() => {});
+      }
+      else if (act === 'speakers') {
+        toggleDevicesPanel(false);
+        const cb = store.fullPlayerOpen ? $('#fpCastBtn') : $('#playerCastBtn');
+        if (cb) cb.click();
       }
     });
   });
