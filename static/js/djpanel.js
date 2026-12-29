@@ -288,7 +288,7 @@ export async function switchEngine(next) {
   showToast('Switching player…');
   const av = new URLSearchParams(window.location.search).get('app_version')
     || localStorage.getItem('app_installed_version');
-  window.location.href = window.location.origin + '/?_=' + Date.now() + (av ? '&app_version=' + av : '');
+  window.location.href = window.location.origin + '/?_=' + Date.now() + (av ? '&app_version=' + av : '') + window.location.hash;
   return true;
 }
 

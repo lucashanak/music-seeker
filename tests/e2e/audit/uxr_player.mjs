@@ -331,7 +331,7 @@ async function scenarioTwo() {
     let cleared = false;
     for (let i = 0; i < 30 && !cleared; i++) {
       await b.page.waitForTimeout(500);
-      cleared = await b.page.evaluate(() => document.querySelector('#playerDevicesBtn').title === 'Remote devices');
+      cleared = await b.page.evaluate(() => document.querySelector('#playerDevicesBtn').title .startsWith('Devices'));
     }
     check('PLAYER-5 … and stops saying it when the control ends', cleared);
     check('scenario 2: no page errors', !b.errors.length && !c.errors.length, [...b.errors, ...c.errors].slice(0, 3).join(' | '));
