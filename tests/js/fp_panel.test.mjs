@@ -47,6 +47,7 @@ for (const id of ['fullPlayer', 'fpQueueSide', 'fppTabs', 'fppQueue', 'fpQueueLi
 const at = (id) => byId.get(`#${id}`);
 
 let F, Q, store, answer;         // answer(url) -> body, or throws
+let post = () => ({});           // the same for writes
 const posts = [], gets = [];
 const flush = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 const T = (n) => ({ id: `id-${n}`, name: `song ${n}`, artist: 'x', type: 'track' });
@@ -64,9 +65,9 @@ before(async () => {
   globalThis.fetch = async (url, o = {}) => {
     const write = o.method && o.method !== 'GET';
     (write ? posts : gets).push(String(url));
-    let body = {}, ok = true;
-    if (!write) { try { body = await answer(String(url)); } catch { ok = false; } }
-    return { ok, status: ok ? 200 : 502, statusText: '', headers: { get: () => null }, json: async () => body };
+    let body = {}, ok = true, status = 502;
+    try { body = await (write ? post : answer)(String(url), o.body); } catch (e) { ok = false; status = e.status || 502; }
+    return { ok, status: ok ? 200 : status, statusText: '', headers: { get: () => null }, json: async () => body };
   };
   process.on('unhandledRejection', () => {});
   ({ store } = await import('../../static/js/store.js'));
@@ -210,4 +211,134 @@ test('a cover that does not load leaves a plain square', async () => {
   assert.equal(art().tagName, 'IMG');
   art().fire('error');
   assert.equal(art().tagName, 'SPAN');
+});
+
+// ── A shared link in the search ─────────────────────────────────────────────
+const LINK = (id) => `https://open.spotify.com/playlist/${id}?si=abc`;
+const results = () => at('fppSearchList').children.map((r) => r.querySelector('.fpp-title')?.textContent).filter(Boolean);
+const paste = async (text, ms = 320) => { F.showTab('search'); at('fppInput').value = text; at('fppInput').fire('input'); await flush(ms); };
+const shared = (id, n, truncated = false) => (url) => {
+  if (/import\/playlist$/.test(url)) return { source: 'spotify', kind: 'playlist', id, name: `List ${id}`, tracks: Array.from({ length: n }, (_, i) => ({ ...T(`${id}${i}`), duration_ms: 1000 + i })), truncated };
+  return {};
+};
+
+test('a pasted playlist link opens its tracks, and Add all queues them', async () => {
+  post = shared('one', 3);
+  await paste(LINK('one'));
+  assert.deepEqual(results(), ['song one0', 'song one1', 'song one2']);
+  assert.equal(at('fppInput').value, '', 'Back must not lead into the link again');
+  assert.match(at('fppSearchSub').textContent, /List one.*3 tracks.*Spotify/);
+  at('fppSearchSub').querySelector('.fpp-btn').click();
+  await flush();
+  assert.equal(queued().length, 6);
+  assert.deepEqual(posts.filter((u) => /download/.test(u)), [], 'nothing is downloaded');
+  at('fppSearchSub').querySelector('.fpp-back').click();
+  await flush();
+  assert.equal(posts.filter((u) => /import\/playlist$/.test(u)).length, 1);
+});
+
+test('a playlist opened from a link is listed in the Library tab, and so are saved imports', async () => {
+  const old = answer;
+  answer = (url) => (/import\/saved$/.test(url) ? { playlists: [{ id: 'imp_1', name: 'Kept' }] } : old(url));
+  post = shared('two', 2);
+  F.showTab('library');
+  await paste(LINK('two'));
+  F.showTab('library');
+  await flush();
+  const names = at('fppLibraryList').children.map((r) => r.querySelector('.fpp-title')?.textContent);
+  assert.ok(names.includes('Kept'), names.join());
+  assert.ok(names.indexOf('List two') > 0 && names.indexOf('List two') < names.indexOf('My list'), names.join());
+});
+
+test('the same link again asks for nothing', async () => {
+  await paste(LINK('one'));
+  assert.equal(results().length, 3);
+  assert.deepEqual(posts.filter((u) => /import/.test(u)), []);
+});
+
+test('a long playlist shows the first tracks at once and grows; Add all waits for the rest', async () => {
+  const first = shared('long', 4, true);
+  let release;
+  post = (url) => (/harvest$/.test(url) ? { status: 'queued', job_id: 'J' } : first(url));
+  const old = answer;
+  answer = (url) => (/harvest\/J$/.test(url) ? new Promise((r) => { release = () => r({ status: 'done', complete: true, tracks: Array.from({ length: 6 }, (_, i) => T(`long${i}`)) }); }) : old(url));
+  await paste(LINK('long'));
+  assert.equal(results().length, 4);
+  assert.match(at('fppSearchSub').textContent, /First 4, loading the rest/);
+  at('fppSearchSub').querySelector('.fpp-btn').click();
+  await flush(2100);
+  assert.equal(queued().length, 3, 'not added yet');
+  release();
+  await flush(50);
+  assert.equal(results().length, 6);
+  assert.match(at('fppSearchSub').textContent, /6 tracks/);
+  assert.equal(queued().length, 9);
+  assert.equal(store.playerQueue[3].duration_ms, 1000, 'the length known from the first answer is kept');
+});
+
+test('the rest does not come: the first tracks stay and can be added', async () => {
+  const first = shared('part', 2, true);
+  post = (url) => { if (/harvest$/.test(url)) throw new Error('429'); return first(url); };
+  await paste(LINK('part'));
+  assert.equal(results().length, 2);
+  assert.match(at('fppSearchSub').textContent, /Only the first 2 tracks/);
+  at('fppSearchSub').querySelector('.fpp-btn').click();
+  await flush();
+  assert.equal(queued().length, 5);
+});
+
+test('typing on while the playlist is opening: the late answer is dropped', async () => {
+  let done;
+  post = (url) => new Promise((r) => { done = () => r(shared('late', 2)(url)); });
+  await paste(LINK('late'));
+  at('fppInput').value = 'abba'; at('fppInput').fire('input');
+  done();
+  await flush();
+  assert.equal(at('fppInput').value, 'abba');
+  assert.deepEqual(results(), []);
+});
+
+test('one song link shows that song', async () => {
+  post = (url) => (/import\/tracks$/.test(url) ? { tracks: [T('single')] } : {});
+  await paste('https://open.spotify.com/track/abc123');
+  assert.deepEqual(results(), ['song single']);
+});
+
+test('the server is busy with another long playlist: wait for the turn, do not give up', async () => {
+  const first = shared('busy', 2, true);
+  let busy = true, asked = 0;
+  post = (url) => {
+    if (!/harvest$/.test(url)) return first(url);
+    asked++;
+    if (busy) { busy = false; throw Object.assign(new Error('busy'), { status: 409 }); }
+    return { status: 'done', complete: true, tracks: [T('busy0'), T('busy1'), T('busy2')] };
+  };
+  await paste(LINK('busy'));
+  assert.match(at('fppSearchSub').textContent, /loading the rest/);
+  await flush(5100);
+  assert.equal(asked, 2);
+  assert.equal(results().length, 3);
+});
+
+test('a playlist that stayed partial is asked for again when its link is pasted again', async () => {
+  post = shared('part', 3);
+  await paste(LINK('part'));
+  assert.equal(results().length, 3);
+  assert.match(at('fppSearchSub').textContent, /3 tracks/);
+});
+
+test('the other device starts a named playlist while the tracks load: nothing is sent', async () => {
+  let done;
+  tracks = () => new Promise((r) => { done = () => r([T('z')]); });
+  store.remoteTarget = 'kitchen';
+  store.remoteQueue = { queue: [], playlist_mode: null };
+  F.showTab('library');
+  addAll('Other').click();
+  await flush();
+  store.remoteQueue = { queue: [], playlist_mode: { id: 'X', name: 'Dinner' } };
+  posts.length = 0;
+  done();
+  await flush();
+  assert.deepEqual(posts.filter((u) => /remote/.test(u)), []);
+  assert.match(toast(), /would be written into it/);
 });

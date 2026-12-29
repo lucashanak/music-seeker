@@ -16,33 +16,12 @@ import { showImportedPlaylist } from './spotify.js';
 import { doSearch, setSearchType } from './search.js';
 import { parseSongLink } from './songlink.js';
 import { iconLabel } from './icons.js';
+import { parseCollectionLink } from './importlink.js';
 import { parseMixLink, renderMixLoading, renderMixBanner, fetchMixInfo, addMixSearchAction } from './mixlink.js';
 
 // ── Link sniffing ──
-// Only playlist/album shapes count as a "collection link" — a bare track link
-// must not fire an import banner (it belongs to the paste path instead).
-const COLLECTION_RES = [
-  // spotify:playlist:<id> / spotify:album:<id>
-  { re: /spotify:(playlist|album):([A-Za-z0-9]+)/i, source: 'spotify' },
-  // open.spotify.com/[intl-xx/]playlist|album/<id>
-  { re: /open\.spotify\.com\/(?:intl-[A-Za-z-]+\/)?(playlist|album)\/([A-Za-z0-9]+)/i, source: 'spotify' },
-  // [www.]deezer.com/[en/]playlist|album/<id>
-  { re: /deezer\.com\/(?:[a-z]{2}\/)?(playlist|album)\/(\d+)/i, source: 'deezer' },
-];
-
 // Per-track links (or "Artist - Title" lines) go to /api/import/tracks instead.
 const TRACK_LINK_RE = /(?:open\.spotify\.com\/(?:intl-[A-Za-z-]+\/)?track\/|spotify:track:|deezer\.com\/(?:[a-z]{2}\/)?track\/)[A-Za-z0-9]+/i;
-
-// Returns { source, kind, id } for a playlist/album link found in `text`, else null.
-export function parseCollectionLink(text) {
-  const s = String(text || '').trim();
-  if (!s) return null;
-  for (const { re, source } of COLLECTION_RES) {
-    const m = s.match(re);
-    if (m) return { source, kind: m[1].toLowerCase(), id: m[2] };
-  }
-  return null;
-}
 
 const SOURCE_LABEL = { spotify: 'Spotify', deezer: 'Deezer' };
 
@@ -377,6 +356,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // banner stores the raw input), so pull the URL back out of it; a spotify: URI
 // carries no http(s) and passes through unchanged.
 function harvestUrl(data) {
+  // A short link is not an address the harvest can open; the answer names the real one.
+  if (data.source === 'spotify' && /^(playlist|album)$/.test(data.kind || '') && /^[A-Za-z0-9]{22}$/.test(data.id || '')) return `https://open.spotify.com/${data.kind}/${data.id}`;
   return firstUrlIn(data.url) || String(data.url || '').trim();
 }
 

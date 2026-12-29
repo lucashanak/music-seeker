@@ -36,6 +36,7 @@
 
 .fpp-sub { display: flex; align-items: center; gap: 8px; padding: 0 0 8px; flex-shrink: 0; }
 .fpp-sub-name { flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fpp-sub-note { font-size: 12px; font-weight: 400; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; }
 .fpp-back { width: 40px; height: 40px; border: none; border-radius: 50%; background: none; color: var(--text); font-size: 20px; cursor: pointer; }
 .fpp-back:hover { background: rgba(255,255,255,.08); }
 

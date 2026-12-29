@@ -24,6 +24,7 @@ import asyncio
 import json
 import logging
 import re
+from urllib.parse import unquote
 
 import httpx
 
@@ -94,6 +95,15 @@ _URLISH_RE = re.compile(r"^(?:https?://|spotify:)", re.I)
 _HAS_LETTER_RE = re.compile(r"[^\W\d_]", re.UNICODE)
 
 
+# The short addresses of Spotify's Share button. Followed by hand, one hop at a time and
+# only to these hosts: the address comes from a user, so it must not reach anything else.
+_SHORT_URL_RE = re.compile(r"(?:^|[\s/])(spotify(?:\.app)?\.link/[A-Za-z0-9_-]+)", re.I)
+_SHORT_HOSTS = {"spotify.link", "spotify.app.link"}
+_SHORT_HOPS = 3
+_SHORT_DEADLINE = 15
+_SHORT_BODY_MAX = 200_000
+
+
 class ImportNotFound(RuntimeError):
     """The upstream says this entity is not there (private, deleted, bad id)."""
 
@@ -147,6 +157,48 @@ def parse_import_url(url: str) -> tuple[str, str, str] | None:
         return "deezer", m.group(1), m.group(2)
 
     return None
+
+
+async def expand_short_link(url: str) -> str:
+    """`_follow_short_link` with a limit for the whole way, not only for each read."""
+    try:
+        return await asyncio.wait_for(_follow_short_link(url), _SHORT_DEADLINE)
+    except asyncio.TimeoutError as e:
+        raise ImportUnavailable("Spotify's short link couldn't be opened right now.") from e
+
+
+async def _follow_short_link(url: str) -> str:
+    """The playlist/album/track address behind a spotify.link one; anything else as it is."""
+    m = _SHORT_URL_RE.search((url or "").strip())
+    if not m:
+        return url
+    at = f"https://{m.group(1)}"
+    try:
+        async with httpx.AsyncClient(timeout=_EMBED_TIMEOUT, headers=_EMBED_HEADERS,
+                                     follow_redirects=False) as client:
+            for _ in range(_SHORT_HOPS):
+                async with client.stream("GET", at) as resp:
+                    if resp.status_code == 429 or resp.status_code >= 500:
+                        raise ImportUnavailable("Spotify's short link couldn't be opened right now.")
+                    target = resp.headers.get("location") or ""
+                    if not target:
+                        body = b""
+                        async for chunk in resp.aiter_bytes():
+                            body += chunk
+                            if len(body) > _SHORT_BODY_MAX:
+                                break
+                        target = body.decode("utf-8", "replace")
+                found = _SPOTIFY_URL_RE.search(unquote(target).replace("\\/", "/"))
+                if found:
+                    return f"https://open.spotify.com/{found.group(1)}/{found.group(2)}"
+                nxt = httpx.URL(at).join(target) if len(target) < 2048 and target else None
+                if nxt is None or nxt.scheme != "https" or nxt.host not in _SHORT_HOSTS:
+                    break
+                at = str(nxt)
+    except (httpx.HTTPError, httpx.InvalidURL) as e:
+        raise ImportUnavailable("Spotify's short link couldn't be opened right now.") from e
+    raise ImportNotFound("That short link doesn't lead to a playlist. "
+                         "Open it and copy the address from there.")
 
 
 # ── Spotify public embed ────────────────────────────────────────────
@@ -303,6 +355,17 @@ async def import_from_url(url: str, creds: dict | None = None) -> dict:
     """Resolve a share link to `{source, kind, id, name, image, tracks, total,
     truncated, via}`. Raises ValueError when the link isn't recognised."""
     parsed = parse_import_url(url)
+    if not parsed:
+        full = await expand_short_link(url)
+        song = _SPOTIFY_TRACK_RE.search(full) if full != url else None
+        if song:   # the client cannot tell from a short link that it names one song
+            got = (await import_from_text(full, creds=creds))["tracks"]
+            if not got:
+                raise ImportNotFound("That song could not be read.")
+            return {"source": "spotify", "kind": "track", "id": song.group(1), "name": got[0]["name"],
+                    "image": got[0].get("image") or "", "tracks": got[:1], "total": 1,
+                    "truncated": False, "via": "embed"}
+        parsed = parse_import_url(full)
     if not parsed:
         raise ValueError("Not a recognised Spotify or Deezer playlist/album link")
     source, kind, item_id = parsed

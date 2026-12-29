@@ -15,6 +15,7 @@ import { makeKebabButton, buildActionsFor, playNext } from './contextmenu.js';
 import { getPlayerModule, getPlayerEngine, playerModuleNow } from './player_active.js';
 import { renderQueueInto, scrollToNowPlaying, dropModel, insertAt, addOutsidePlaylist, remoteDeviceName } from './queue.js';
 import { loadLikes, getLikedTracks } from './likes.js';
+import { linkIn, sharedSong, openShared, recentShared } from './fpimport.js';
 
 const PAGE = 50;              // rows drawn (and tracks asked for) at a time
 const TYPE_DELAY_MS = 250;
@@ -135,19 +136,24 @@ const _adding = new Set();
 
 /** Queue a whole collection. Loading it takes a while, so what was true at the press is
  *  kept: one run at a time, and the tracks go to the device it was pressed for. */
+/** Why the controlled device cannot take a whole collection, or ''. Its addToQueue writes
+ *  every row into the named playlist it plays (temp queues are fine). */
+function _remoteRefusal() {
+  const there = store.remoteTarget && store.remoteQueue?.playlist_mode;
+  if (!there?.id || /^__(upnext|radio)_/.test(there.name || '')) return '';
+  return `${remoteDeviceName()} is playing ${there.name || 'a playlist'}: these tracks would be written into it`;
+}
+
 async function _addAll(coll) {
   if (_adding.has(coll.key)) return showToast(`Still loading ${coll.name}`);
   const target = store.remoteTarget;
-  const there = target && store.remoteQueue?.playlist_mode;
-  // Its addToQueue writes every row into the named playlist it plays (temp queues are fine).
-  if (there?.id && !/^__(upnext|radio)_/.test(there.name || '')) {
-    return showToast(`${remoteDeviceName()} is playing ${there.name || 'a playlist'}: these tracks would be written into it`);
-  }
+  if (_remoteRefusal()) return showToast(_remoteRefusal());
   _adding.add(coll.key);
   const slow = setTimeout(() => showToast(`Loading ${coll.name}…`), 400);
   try {
     const tracks = await coll.load();
     if (store.remoteTarget !== target) return showToast('Nothing added: you switched to another device');
+    if (_remoteRefusal()) return showToast(_remoteRefusal());   // it may have started one meanwhile
     // Into a named playlist's queue only: addToQueue would write them all into that
     // playlist, and when it is this very one, double it.
     const rows = tracks.map(copyOf);
@@ -376,7 +382,9 @@ function _paintSub(pane) {
   if (!coll) return;
   const back = _button('fpp-back', '\u2190', 'Back');
   back.addEventListener('click', () => _home(pane));
-  sub.append(back, _el('div', 'fpp-sub-name', coll.name));
+  const name = _el('div', 'fpp-sub-name', coll.name);
+  if (coll.note !== undefined) name.append(_el('div', 'fpp-sub-note', coll.sub));
+  sub.append(back, name);
   if (!coll.addable) return;
   const all = _button('fpp-btn', 'Add all', `Add all tracks of ${coll.name} to the queue`);
   _onPress(all, () => _addAll(coll));
@@ -393,21 +401,30 @@ async function _home(pane) {
   if (!pane.coll) $(pane.listId).scrollTop = top;
 }
 
+/** Playlists imported on the Library page and kept there. */
+async function _savedImports() {
+  const d = await apiJson('/api/import/saved').catch(() => ({}));
+  return (d.playlists || []).map((p) => ({
+    key: `saved:${p.id}`, name: p.name, image: p.image, addable: true, sub: 'Imported',
+    load: async () => ((await apiJson(`/api/import/saved/${encodeURIComponent(p.id)}`)).tracks || []).map((t) => ({ ...t, type: 'track' })),
+  }));
+}
+
 function _libraryHome(quiet = false) {
   return _load(libraryPane, async () => {
-    const [liked, lists] = await Promise.all([loadLikes(), _playlists()]);
+    const [liked, lists, saved] = await Promise.all([loadLikes(), _playlists(), _savedImports()]);
     return { items: [
       { key: 'liked', name: 'Liked Songs', icon: '\u2665', sub: _count(liked.length), addable: true,
         load: async () => { await loadLikes(); return getLikedTracks(); } },
       { key: 'own', name: 'Downloaded tracks', icon: '\u2193', sub: 'Newest first', load: () => {}, source: async () => ({ ...await _ownTracks(''), empty: 'No downloaded tracks yet' }) },
-      ...lists,
+      ...recentShared(), ...lists, ...saved,
     ] };
   }, { quiet });
 }
 
 // ── Search ──────────────────────────────────────────────────────────────────
 const _query = () => $('#fppInput').value.trim();
-const HINTS = { library: 'Type to search your library', online: 'Type a name and press Enter', playlists: 'No playlists yet' };
+const HINTS = { library: 'Type to search your library, or paste a Spotify playlist link', online: 'Type a name and press Enter, or paste a Spotify playlist link', playlists: 'No playlists yet' };
 
 /** `go`: Enter or a chip was pressed. Online is asked only then, never while typing. */
 function _search({ go = true, quiet = false } = {}) {
@@ -415,6 +432,8 @@ function _search({ go = true, quiet = false } = {}) {
   const pane = searchPane, q = _query();
   pane.unasked = false;
   if (pane.coll) { pane.coll = null; _paintSub(pane); }
+  const link = linkIn(q);
+  if (link) return _openLink(q, link);
   if (_source === 'playlists') {
     const has = q.toLowerCase();
     return _load(pane, async () => ({
@@ -434,6 +453,41 @@ function _search({ go = true, quiet = false } = {}) {
     const d = await apiJson(`/api/search?q=${encodeURIComponent(q)}&type=track&limit=${PAGE}`);
     return { items: (d.results || []).map((t) => ({ ...t, type: t.type || 'track' })), empty: `Nothing found for "${q}"` };
   }, { failed: 'Search failed' });
+}
+
+/** The rest of a long shared playlist came (or did not): show it where it is open. */
+function _sharedChanged(coll) {
+  if (_drag || document.querySelector('.ctx-menu')) { setTimeout(_sharedChanged, CHANGE_DELAY_MS, coll); return; }
+  for (const pane of [searchPane, libraryPane]) {
+    if (pane.coll !== coll) continue;
+    const note = $(pane.subId).querySelector('.fpp-sub-note');
+    if (note) note.textContent = coll.sub;
+    _loadCollection(pane, true);
+  }
+  if (libraryPane.coll) return;
+  libraryPane.dirty = true;
+  if (libraryPane.gen && paneShown(libraryPane)) _libraryHome(true);
+}
+
+async function _openLink(q, { song }) {
+  const pane = searchPane;
+  if (song) {
+    if (song.source === 'youtube') { pane.gen++; _message(pane, 'A YouTube link cannot be searched. Type the name of the song'); return; }
+    await _load(pane, async () => { const t = await sharedSong(q); return { items: t ? [t] : [], empty: 'That link could not be read. Type the name of the song' }; });
+    return;
+  }
+  const gen = ++pane.gen;
+  pane.dirty = false;
+  _message(pane, 'Opening the playlist\u2026');
+  try {
+    const coll = await openShared(q, _sharedChanged);
+    if (gen !== pane.gen) return;
+    $('#fppInput').value = '';   // Back leads to an empty search, not into the link again
+    _open(pane, coll);
+    libraryPane.dirty = true;    // it is listed there from now on
+  } catch (e) {
+    if (gen === pane.gen) _message(pane, e.message || 'That playlist could not be opened');
+  }
 }
 
 // Filtering by name asks for the list once, not once per letter.
@@ -457,7 +511,7 @@ function _stopTyping() { clearTimeout(_typeTimer); _typeTimer = null; }
 function _onInput() {
   _stopTyping();
   searchPane.gen++;   // whatever is on its way answers an older text
-  if (_source !== 'library' || !_query()) { _search({ go: false }); return; }
+  if (!linkIn(_query()) && (_source !== 'library' || !_query())) { _search({ go: false }); return; }
   _typeTimer = setTimeout(() => _search({ go: false }), TYPE_DELAY_MS);
 }
 
