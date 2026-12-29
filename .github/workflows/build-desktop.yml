@@ -478,6 +478,7 @@ jobs:
           import android.os.Handler
           import android.os.Looper
           import android.view.View
+          import android.view.WindowManager
           import android.webkit.JavascriptInterface
           import android.webkit.WebView
           import androidx.activity.enableEdgeToEdge
@@ -554,6 +555,16 @@ jobs:
                           putExtra("position", positionMs)
                           putExtra("duration", durationMs)
                       })
+                  }
+
+                  // Keep the display on while the page asks for it (static/js/keepawake.js).
+                  // Bridge calls arrive on a WebView thread, window flags belong to the UI thread.
+                  @JavascriptInterface
+                  fun onKeepAwake(on: Boolean) {
+                      runOnUiThread {
+                          if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                          else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                      }
                   }
 
                   @JavascriptInterface
