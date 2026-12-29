@@ -266,6 +266,13 @@
 .hero-img-empty { display: none; align-items: center; justify-content: center; font-size: 48px; color: #fff; background: linear-gradient(135deg, var(--accent), #1a1a2e); }
 #libDetailImg:not([src]) { display: none; }
 #libDetailImg:not([src]) + .hero-img-empty { display: flex; }
+/* An empty playlist (or one that failed to load): no tempo/order/select tools with
+   nothing to act on, and the app's ♫ tile instead of Navidrome's placeholder vinyl
+   (every cover URL looks alike, so the list decides). The call to action needs
+   library.js, which this batch may not touch. */
+#libraryDetail:has(#libraryTracks > .empty-state) :is(.bpm-filter, .energy-sort, .lib-tools-btn, .lib-select-all, .pl-energy-summary) { display: none; }
+#libraryDetail:has(#libraryTracks > .empty-state) #libDetailImg { display: none; }
+#libraryDetail:has(#libraryTracks > .empty-state) #libDetailImg + .hero-img-empty { display: flex; }
 
 /* The first tracks belong on the first screen: on a phone, and on a touch tablet or a
    short screen (1024x768 showed no row at all under the player bar), the hero goes
