@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import re
 import uuid
 import time
 from dataclasses import dataclass, field, asdict
@@ -14,6 +15,72 @@ class JobStatus(str, Enum):
     DONE = "done"
     FAILED = "failed"
     CANCELLED = "cancelled"
+
+
+# A failed download used to show the exception text as it was: httpx's
+# "Client error '401 Unauthorized' for url 'http://192.168.1.22:5030/…' For more
+# information check: https://developer.mozilla.org/…" — internal addresses, an MDN
+# link, and nothing the user can act on. These turn it into a sentence. Applied
+# when a job fails (describe_failure) AND when one is shown (to_dict), so entries
+# already in the history read the same way.
+_HTTPX_STATUS_RE = re.compile(
+    r"^(?:Client|Server) error '(\d{3})[^']*' for url '([^']*)'", re.S)
+_URL_RE = re.compile(r"\s*(?:For more information check:\s*)?https?://\S+", re.I)
+
+
+def _service_name(url: str, method: str = "") -> str:
+    u = (url or "").lower()
+    if ":5030" in u or "slskd" in u:
+        return "Soulseek (slskd)"
+    if ":8686" in u or "lidarr" in u:
+        return "Lidarr"
+    if ":4533" in u or "navidrome" in u:
+        return "Navidrome"
+    if "spotify" in u:
+        return "Spotify"
+    return {"slskd": "Soulseek (slskd)", "lidarr": "Lidarr",
+            "yt-dlp": "YouTube"}.get(method, "The download service")
+
+
+def _status_sentence(status: int, service: str) -> str:
+    if status in (401, 403):
+        return f"{service} refused the request (its API key or login) — ask the admin to check Settings."
+    if status == 404:
+        return f"{service} answered “not found”."
+    if status == 429:
+        return f"{service} is rate-limiting us — try again in a few minutes."
+    if status >= 500:
+        return f"{service} had a problem (HTTP {status}) — try again later."
+    return f"{service} rejected the request (HTTP {status})."
+
+
+def humanize_error(text: str | None, method: str = "") -> str | None:
+    """A stored error made readable: no URLs, no MDN link, a sentence for HTTP codes."""
+    if not text:
+        return text
+    m = _HTTPX_STATUS_RE.match(text.strip())
+    if m:
+        return _status_sentence(int(m.group(1)), _service_name(m.group(2), method))
+    cleaned = _URL_RE.sub("", text).strip()
+    return cleaned or "Download failed."
+
+
+def describe_failure(exc: BaseException, method: str = "") -> str:
+    """What a job's `error` says for an exception raised while downloading."""
+    try:
+        import httpx
+        if isinstance(exc, httpx.HTTPStatusError):
+            url = str(exc.request.url) if exc.request is not None else ""
+            return _status_sentence(exc.response.status_code, _service_name(url, method))
+        if isinstance(exc, httpx.TimeoutException):
+            url = str(exc.request.url) if getattr(exc, "_request", None) is not None else ""
+            return f"{_service_name(url, method)} did not answer in time — try again later."
+        if isinstance(exc, httpx.TransportError):
+            url = str(exc.request.url) if getattr(exc, "_request", None) is not None else ""
+            return f"{_service_name(url, method)} is not reachable — try again later."
+    except ImportError:  # pragma: no cover - httpx is a hard dependency
+        pass
+    return humanize_error(str(exc), method) or "Download failed."
 
 
 @dataclass
@@ -44,6 +111,7 @@ class Job:
         d = asdict(self)
         d["status"] = self.status.value
         d.pop("playlist_tracks", None)  # don't expose large track list in API
+        d["error"] = humanize_error(self.error, self.method)
         return d
 
     def to_history(self) -> dict:

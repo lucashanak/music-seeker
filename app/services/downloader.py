@@ -1,12 +1,13 @@
 import asyncio
 import glob
+import logging
 import os
 import re
 import shutil
 import time
 import httpx
 
-from app.services.jobs import Job, JobStatus, get_semaphore, save_if_finished
+from app.services.jobs import Job, JobStatus, describe_failure, get_semaphore, save_if_finished
 from app.services import library, ytpick
 
 LIDARR_URL = os.environ.get("LIDARR_URL", "http://lidarr:8686")
@@ -129,7 +130,11 @@ async def run_download(job: Job):
             job.status = JobStatus.CANCELLED
         except Exception as e:
             job.status = JobStatus.FAILED
-            job.error = str(e)
+            # The user gets a sentence; the raw text (addresses included) goes to
+            # the log, where whoever fixes it can read it.
+            job.error = describe_failure(e, job.method)
+            logging.getLogger("musicseeker.downloader").warning(
+                "Download job %s (%s) failed: %s", job.id, job.method, e)
         finally:
             job.finished_at = time.time()
             save_if_finished(job)
