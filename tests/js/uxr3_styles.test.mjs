@@ -35,7 +35,7 @@ test('white text holds 4.5:1 on the filled states and on every genre tile', () =
   for (const m of all.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     if (/(?<![-\w])color:\s*#fff\b/.test(m[2])) assert.doesNotMatch(m[2], /background:\s*var\(--(red|danger|blue|error)\)/, m[1].trim());
   }
-  assert.match(read('static/js/utils.js'), /okBg = danger \? 'var\(--danger-fill\)'/);
+  assert.match(read('static/css/modal.css'), /\.dlg-btn-danger[^{]*\{ background: var\(--danger-fill\)/);
 });
 
 test('a toast stands above every dialog and below the context menu', () => {

@@ -67,7 +67,7 @@ test('no dialog writes its own layer; every one stays under the toast', () => {
   }
   const css = src('static/css/modal.css');
   const top = +/\.dlg-overlay\.dlg-top \{ z-index: (\d+)/.exec(css)[1];
-  const toast = +/z-index: (\d+);/.exec(src('static/css/toast.css'))[1];
+  const toast = +/--z-toast: (\d+);/.exec(src('static/css/variables.css'))[1];
   assert.ok(top < toast, `${top} < ${toast}`);
   assert.match(src('static/js/plexport.js'), /'Escape' && isTopDialog\(entry\)/);
 });
