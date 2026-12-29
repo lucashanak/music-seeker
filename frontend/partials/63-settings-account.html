@@ -13,6 +13,33 @@
         </div>
         <button class="btn-save" id="accountLogoutBtn" style="background:var(--bg-elevated);color:var(--text);border:1px solid var(--border);">Log out</button>
       </div>
+      <details id="accountPasswordBox" style="margin-top:14px;">
+        <summary style="font-size:13px;cursor:pointer;color:var(--text);">Change password</summary>
+        <form id="accountPasswordForm" style="margin-top:10px;" novalidate>
+          <input type="text" autocomplete="username" id="accountPwUser" hidden>
+          <div class="setting-group">
+            <label class="setting-label" for="accountPwCurrent">Current password</label>
+            <input class="setting-input" id="accountPwCurrent" type="password" autocomplete="current-password">
+          </div>
+          <div class="setting-group">
+            <label class="setting-label" for="accountPwNew">New password</label>
+            <input class="setting-input" id="accountPwNew" type="password" autocomplete="new-password" minlength="8" aria-describedby="accountPwHelp">
+            <p class="setting-help" id="accountPwHelp">At least 8 characters. You stay signed in on this device.</p>
+          </div>
+          <div class="setting-group">
+            <label class="setting-label" for="accountPwRepeat">Repeat new password</label>
+            <input class="setting-input" id="accountPwRepeat" type="password" autocomplete="new-password">
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <button class="btn-save" id="accountPwSave" type="submit">Change password</button>
+            <span class="save-status" id="accountPwStatus" role="status" aria-live="polite"></span>
+          </div>
+        </form>
+      </details>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:14px;">
+        <span id="serverVersion" style="font-size:12px;color:var(--text-muted);"></span>
+        <button class="btn-save" id="accountFeedbackBtn" type="button" style="background:none;color:var(--text);border:1px solid var(--border);">Report a problem</button>
+      </div>
     </div>
   </details>
 

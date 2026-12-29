@@ -1,7 +1,7 @@
 // settings.js — Settings page, user management, disk usage
 
 import { store } from './store.js';
-import { $, $$, esc, escAttr, formatSize, showToast, showConfirmModal, autoFocus, trapFocus, searchPlaceholder} from './utils.js';
+import { $, $$, esc, escAttr, formatSize, showToast, showConfirmModal, showInputModal, autoFocus, trapFocus, searchPlaceholder, pushDialog, popDialog, isTopDialog } from './utils.js';
 import { apiJson, apiFetch } from './api.js';
 import { switchPage } from './router.js';
 import { getPlayerModule } from './player_active.js';
@@ -647,7 +647,7 @@ export async function loadUsers() {
     diskData.usage.forEach(d => { diskMap[d.name] = d; });
     $('#usersList').innerHTML = data.users.map(u => {
       const fmts = (u.allowed_formats || ['mp3', 'flac']).map(f => `<span class="user-perm-tag">${esc(f)}</span>`).join('');
-      const methLabels = { 'yt-dlp': 'YouTube', 'slskd': 'Soulseek', 'lidarr': 'Torrent' };
+      const methLabels = { 'yt-dlp': 'YouTube', 'slskd': 'Soulseek', 'lidarr': 'Lidarr (torrents)' };
       const meths = (u.allowed_methods || ['yt-dlp', 'slskd', 'lidarr']).map(m => `<span class="user-perm-tag">${esc(methLabels[m] || m)}</span>`).join('');
       const disk = diskMap[u.username];
       const usedBytes = disk ? disk.size_bytes : 0;
@@ -664,14 +664,18 @@ export async function loadUsers() {
       return `<div class="user-row">
         <span class="user-name">${esc(u.username)}</span>
         ${u.is_admin ? '<span class="user-badge">Admin</span>' : ''}
-        <button class="user-perm-edit" data-username="${esc(u.username)}">Edit</button>
-        ${u.username !== store.currentUser.username ? `<button class="btn-delete-user" data-username="${esc(u.username)}">&times;</button>` : ''}
+        <button class="user-perm-edit" data-username="${esc(u.username)}" aria-label="Edit permissions of ${esc(u.username)}">Edit</button>
+        ${u.username !== store.currentUser.username ? `<button class="user-perm-edit user-pw-reset" data-username="${esc(u.username)}" aria-label="Reset the password of ${esc(u.username)}">Reset password</button>
+        <button class="user-perm-edit btn-delete-user" data-username="${esc(u.username)}" aria-label="Delete user ${esc(u.username)}">Delete</button>` : ''}
         <div class="user-perms">${fmts}${meths}${diskTag}</div>
       </div>`;
     }).join('');
     // Attach edit/delete handlers
-    $$('.user-perm-edit', $('#usersList')).forEach(btn => {
+    $$('.user-perm-edit:not(.user-pw-reset):not(.btn-delete-user)', $('#usersList')).forEach(btn => {
       btn.addEventListener('click', () => editPerms(btn.dataset.username));
+    });
+    $$('.user-pw-reset', $('#usersList')).forEach(btn => {
+      btn.addEventListener('click', () => resetPassword(btn.dataset.username));
     });
     $$('.btn-delete-user', $('#usersList')).forEach(btn => {
       btn.addEventListener('click', () => deleteUser(btn.dataset.username));
@@ -698,9 +702,9 @@ export async function editPerms(username) {
     <details class="perm-section" open>
       <summary class="perm-section-title">Methods</summary>
       <div class="perm-section-body">
-        <label class="perm-check" title="Stahuje audio z YouTube, metadata ze Spotify"><span>YouTube</span> <input type="checkbox" id="ep_ytdlp" ${meths.includes('yt-dlp') ? 'checked' : ''}></label>
-        <label class="perm-check" title="P2P stahování přes síť Soulseek, preferuje zvolený formát"><span>Soulseek</span> <input type="checkbox" id="ep_slskd" ${meths.includes('slskd') ? 'checked' : ''}></label>
-        <label class="perm-check" title="Torrent stahování přes Lidarr, monitoruje diskografie"><span>Torrent</span> <input type="checkbox" id="ep_lidarr" ${meths.includes('lidarr') ? 'checked' : ''}></label>
+        <label class="perm-check" title="Downloads audio from YouTube, metadata from Spotify"><span>YouTube</span> <input type="checkbox" id="ep_ytdlp" ${meths.includes('yt-dlp') ? 'checked' : ''}></label>
+        <label class="perm-check" title="P2P download over the Soulseek network, prefers the chosen format"><span>Soulseek</span> <input type="checkbox" id="ep_slskd" ${meths.includes('slskd') ? 'checked' : ''}></label>
+        <label class="perm-check" title="Torrent download via Lidarr, monitors discographies"><span>Lidarr (torrents)</span> <input type="checkbox" id="ep_lidarr" ${meths.includes('lidarr') ? 'checked' : ''}></label>
       </div>
     </details>
     <details class="perm-section" open>
@@ -720,9 +724,22 @@ export async function editPerms(username) {
     <button class="btn-save" style="margin-top:16px;width:100%;" id="epSave">Save</button>
   </div>`;
   document.body.appendChild(dialog);
-  trapFocus(dialog);
-  dialog.querySelector('.btn-close').onclick = () => dialog.remove();
-  dialog.addEventListener('click', e => { if (e.target === dialog) dialog.remove(); });
+  // On the dialog stack (SHELL-14): Escape, Back and the focus return come with it.
+  // It used to be trapFocus alone — Escape left it open and Back left the page.
+  const close = (fromPopstate) => {
+    if (!popDialog(entry, fromPopstate)) return;
+    document.removeEventListener('keydown', onKey);
+    dialog.remove();
+  };
+  const entry = { kind: 'perms', cancel: (fromPopstate) => close(fromPopstate) };
+  const onKey = (e) => {
+    if (e.key === 'Escape' && isTopDialog(entry)) { e.preventDefault(); close(); }
+  };
+  document.addEventListener('keydown', onKey);
+  pushDialog(entry, dialog);
+  dialog.querySelector('.btn-close').setAttribute('aria-label', 'Close');
+  dialog.querySelector('.btn-close').onclick = () => close();
+  dialog.addEventListener('click', e => { if (e.target === dialog) close(); });
   dialog.querySelector('#epSave').onclick = async () => {
     const newFmts = [];
     if (dialog.querySelector('#ep_mp3').checked) newFmts.push('mp3');
@@ -732,22 +749,72 @@ export async function editPerms(username) {
     if (dialog.querySelector('#ep_slskd').checked) newMeths.push('slskd');
     if (dialog.querySelector('#ep_lidarr').checked) newMeths.push('lidarr');
     const newQuota = parseFloat(dialog.querySelector('#ep_quota').value) || 0;
-    if (!newFmts.length) { alert('Select at least one format'); return; }
-    if (!newMeths.length) { alert('Select at least one method'); return; }
+    if (!newFmts.length) { showToast('Select at least one format', true); return; }
+    if (!newMeths.length) { showToast('Select at least one method', true); return; }
     try {
-      await apiJson(`/api/users/${username}/perms`, { method: 'PUT', body: { allowed_formats: newFmts, allowed_methods: newMeths, quota_gb: newQuota } });
-      dialog.remove();
+      await apiJson(`/api/users/${encodeURIComponent(username)}/perms`, { method: 'PUT', body: { allowed_formats: newFmts, allowed_methods: newMeths, quota_gb: newQuota } });
+      close();
       loadUsers();
-    } catch (e) { alert('Failed: ' + e.message); }
+    } catch (e) { showToast('Could not save the permissions: ' + e.message, true); }
   };
 }
 
 export async function deleteUser(username) {
-  if (!confirm(`Delete user "${username}"?`)) return;
+  const ok = await showConfirmModal(`Delete user "${username}"?`,
+    'They can no longer sign in, and their likes, devices and settings are removed. Their downloaded files stay in the library folder.',
+    { okLabel: 'Delete user' });
+  if (!ok) return;
   try {
-    await apiJson(`/api/users/${username}`, { method: 'DELETE' });
+    await apiJson(`/api/users/${encodeURIComponent(username)}`, { method: 'DELETE' });
     loadUsers();
-  } catch (e) { alert('Failed: ' + e.message); }
+  } catch (e) { showToast('Could not delete the user: ' + e.message, true); }
+}
+
+// An admin sets a new password for another user (SHELL-4). The server lets an
+// admin do that without the old one; a change of one's OWN password goes through
+// Settings › Account, which asks for the current password.
+export async function resetPassword(username) {
+  const pw = await showInputModal(`New password for "${username}"`, '', { okLabel: 'Set password', placeholder: 'At least 8 characters' });
+  if (pw == null || pw === '') return;
+  if (pw.length < 8) { showToast('The password must be at least 8 characters', true); return; }
+  try {
+    await apiJson(`/api/users/${encodeURIComponent(username)}/password`, { method: 'PUT', body: { new_password: pw } });
+    showToast(`Password of ${username} changed — tell them the new one`);
+  } catch (e) { showToast('Could not change the password: ' + e.message, true); }
+}
+
+// Settings › Account: change your own password (SHELL-4). Current + new + repeat;
+// the session stays — tokens do not depend on the password.
+function _initPasswordForm() {
+  const form = $('#accountPasswordForm');
+  if (!form) return;
+  const status = $('#accountPwStatus');
+  const say = (msg, bad) => { status.textContent = msg; status.style.color = bad ? 'var(--red)' : 'var(--accent)'; };
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const cur = $('#accountPwCurrent'), nw = $('#accountPwNew'), rep = $('#accountPwRepeat');
+    const btn = $('#accountPwSave');
+    [cur, nw, rep].forEach(el => el.removeAttribute('aria-invalid'));
+    if (!cur.value) { cur.setAttribute('aria-invalid', 'true'); say('Enter your current password', true); cur.focus(); return; }
+    if (nw.value.length < 8) { nw.setAttribute('aria-invalid', 'true'); say('The new password must be at least 8 characters', true); nw.focus(); return; }
+    if (nw.value !== rep.value) { rep.setAttribute('aria-invalid', 'true'); say('The two new passwords differ', true); rep.focus(); rep.select(); return; }
+    if (btn.getAttribute('aria-busy') === 'true') return;
+    btn.setAttribute('aria-busy', 'true');
+    say('Saving…');
+    try {
+      await apiJson(`/api/users/${encodeURIComponent(store.currentUser.username)}/password`, {
+        method: 'PUT', body: { current_password: cur.value, new_password: nw.value },
+      });
+      cur.value = nw.value = rep.value = '';
+      say('Password changed');
+      showToast('Password changed');
+    } catch (err) {
+      if (err.status === 403) { cur.setAttribute('aria-invalid', 'true'); say('The current password is wrong', true); cur.focus(); cur.select(); }
+      else say(err.message || 'Could not change the password', true);
+    } finally {
+      btn.removeAttribute('aria-busy');
+    }
+  });
 }
 
 // ── Feedback & Reports (admin triage) ──
@@ -922,6 +989,8 @@ async function _deleteFeedback(btn, id, promoted) {
 
 // ── Init ──
 export function init() {
+  _initPasswordForm();
+  $('#accountFeedbackBtn')?.addEventListener('click', () => import('./feedback.js').then(m => m.openReport()));
   $('#settingSearchProvider').addEventListener('change', updateFallbackNote);
   $('#settingSearchFallback').addEventListener('change', updateFallbackNote);
 
