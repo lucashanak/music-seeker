@@ -761,7 +761,7 @@ export async function editPerms(username) {
 
 export async function deleteUser(username) {
   const ok = await showConfirmModal(`Delete user "${username}"?`,
-    'They can no longer sign in, and their likes, devices and settings are removed. Their downloaded files stay in the library folder.',
+    'They can no longer sign in, and their Navidrome account goes with it: its playlists and likes are lost. Downloaded files stay in the library folder.',
     { okLabel: 'Delete user' });
   if (!ok) return;
   try {
