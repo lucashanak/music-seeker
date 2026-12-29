@@ -19,6 +19,10 @@ export async function checkVersion() {
   try {
     const r = await fetch('/api/version');
     const d = await r.json();
+    // The version this page is talking to (SHELL-15): Settings › App only ever
+    // showed the downloadable app's release, so a bug report could not say what ran.
+    const sv = $('#serverVersion');
+    if (sv && d.version) sv.textContent = `MusicSeeker ${d.version} (server)`;
     store.searchProvider = d.search_provider || 'deezer';
     store.podcastProvider = d.podcast_provider || 'itunes';
     store.spotifyAvailable = d.spotify_available === true;
@@ -87,8 +91,10 @@ export async function doLogin() {
   btn.textContent = 'Signing in…';
   $('#loginError').textContent = '';
 
+  let res = null;
+  let failed = false;
   try {
-    const res = await fetch('/api/auth/login', {
+    res = await fetch('/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username: u, password: p }),
@@ -100,10 +106,19 @@ export async function doLogin() {
     await initApp();
   } catch (e) {
     $('#loginError').textContent = e.message;
+    failed = true;
     _offerServerSwitch();
   } finally {
     btn.disabled = false;
     btn.textContent = 'Sign In';
+  }
+  // A tap on Sign In disabled the focused button, which dropped focus to <body>
+  // (on a phone the keyboard closed). Give it back (SHELL-12): a wrong password
+  // goes to the password field, selected for retyping; anything else (server
+  // down, rate limit) to the button, so a retry is one Enter away.
+  if (failed) {
+    if (res && res.status === 401) { const pw = $('#loginPass'); pw.focus(); pw.select(); }
+    else if (document.activeElement === document.body || !document.activeElement) btn.focus();
   }
 }
 
@@ -200,6 +215,8 @@ export async function initApp() {
     $('#navUsername').textContent = me.username;
     const accountName = $('#accountUsername');
     if (accountName) accountName.textContent = me.username;
+    const pwUser = $('#accountPwUser');   // lets a password manager file the new password
+    if (pwUser) pwUser.value = me.username;
     $('#loginScreen').style.display = 'none';
     $('#appContainer').style.display = '';
 
