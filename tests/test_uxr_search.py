@@ -58,7 +58,12 @@ def _run(job, monkeypatch):
     async def fake_lidarr(j):
         calls.append(("lidarr", j.method))
 
+    async def fake_slskd(j):
+        calls.append(("slskd", j.method))
+        return False
+
     monkeypatch.setattr(downloader, "_run_ytdlp", fake_ytdlp)
+    monkeypatch.setattr(downloader, "_run_slskd", fake_slskd)
     monkeypatch.setattr(downloader, "_run_lidarr", fake_lidarr)
     asyncio.run(downloader.run_download(job))
     return calls
@@ -69,6 +74,13 @@ def test_a_track_job_with_lidarr_never_reaches_lidarr(monkeypatch):
     job = jobs.create_job(type_="track", title="Daft Punk - Instant Crush", url="",
                           method="lidarr", fmt="flac", username="uxr_search_t")
     assert _run(job, monkeypatch) == [("yt-dlp", "yt-dlp")]
+
+
+def test_without_yt_dlp_a_track_job_falls_back_to_soulseek(monkeypatch):
+    monkeypatch.setattr(downloader, "_may_use", lambda u, m: m != "yt-dlp")
+    job = jobs.create_job(type_="track", title="Daft Punk - Instant Crush", url="",
+                          method="lidarr", fmt="flac", username="uxr_search_t")
+    assert _run(job, monkeypatch) == [("slskd", "slskd")]
 
 
 def test_a_lidarr_only_account_gets_an_honest_failure_not_yt_dlp(monkeypatch):
@@ -108,6 +120,29 @@ def test_a_missing_mix_reads_as_one_plain_sentence(raw):
 def test_another_failure_keeps_its_reason_without_the_extractor_tag():
     text = mixes.info_error_text("soundcloud", "[soundcloud] Connection reset by peer")
     assert text == "SoundCloud: Connection reset by peer"
+
+
+@pytest.mark.parametrize("raw", [
+    "[mixcloud] x: Unable to download JSON metadata: HTTP Error 503: Service Unavailable (caused by <HTTPError 503: Service Unavailable>)",
+    "[soundcloud] x: Unable to download webpage: HTTP Error 502: Bad Gateway",
+])
+def test_a_site_in_trouble_is_not_a_missing_mix(raw):
+    text = mixes.info_error_text("mixcloud", raw)
+    assert text == "Mixcloud is having trouble right now — try again in a few minutes."
+
+
+@pytest.mark.parametrize("raw", [
+    "Postprocessing: ffprobe and ffmpeg not found. Please install or provide the path using --ffmpeg-location",
+    "ffprobe not found",
+    "[soundcloud] x: Unable to download webpage: Host not found",
+])
+def test_our_own_trouble_keeps_its_reason(raw):
+    text = mixes.info_error_text("soundcloud", raw)
+    assert text.startswith("SoundCloud: ") and "not found" in text and "removed" not in text
+
+
+def test_a_removed_video_is_still_a_missing_mix():
+    assert "wasn't found on YouTube" in mixes.info_error_text("youtube", "[youtube] abc: Video unavailable. This video has been removed")
 
 
 def test_fetch_info_raises_the_plain_text(monkeypatch):

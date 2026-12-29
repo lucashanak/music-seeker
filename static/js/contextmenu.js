@@ -408,8 +408,9 @@ export function buildActionsFor(item, type, context = {}) {
   if ((type === 'track' || type === 'queue-track') && it.type !== 'episode' && it.name) {
     // A track the library check answered "not owned" for (search.js checkLibrary writes
     // `inLibrary: false`) cannot be cut: say so instead of a red 404 toast. Unknown
-    // ownership keeps the item — the server stays the judge (own folder, not Navidrome).
-    const notOwned = it.inLibrary === false && !context.inLibrary;
+    // ownership keeps the item — so does a queue row, whose flag dates from when it was
+    // queued (it may have been downloaded since): the server stays the judge.
+    const notOwned = type !== 'queue-track' && it.inLibrary === false && !context.inLibrary;
     // The element the menu was opened from, read now: by the time the editor closes the
     // menu is gone and focus has fallen back to <body>.
     actions.push({

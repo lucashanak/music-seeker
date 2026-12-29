@@ -3,7 +3,8 @@
 // SEARCH-2: "Download All Albums" says what it will do before it does it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { methodsFor, methodHint, planArtistDownload } from '../../static/js/dlmethods.js';
+import fs from 'node:fs';
+import { methodsFor, methodHint, planArtistDownload, downloadDefaults, lidarrConfirm } from '../../static/js/dlmethods.js';
 
 test('Lidarr is not offered for a single track, a playlist or an episode', () => {
   for (const t of ['track', 'playlist', 'episode', 'show']) {
@@ -19,6 +20,39 @@ test('Lidarr stays for an album and an artist', () => {
 
 test('a lidarr-only account has no method for a track', () => {
   assert.deepEqual(methodsFor('track', ['lidarr']), []);
+});
+
+test('a Lidarr default never reaches a single track: yt-dlp, then Soulseek, else nothing', () => {
+  const s = { default_method: 'lidarr', default_format: 'flac' };
+  const m = (type, allowed_methods) => downloadDefaults(type, allowed_methods && { allowed_methods }, s).method;
+  assert.equal(m('track'), 'yt-dlp');
+  assert.equal(m(undefined, ['lidarr', 'slskd', 'yt-dlp']), 'yt-dlp');
+  assert.equal(m('track', ['lidarr', 'slskd']), 'slskd');
+  assert.equal(m('track', ['lidarr']), '');
+  assert.equal(m('album', ['lidarr']), 'lidarr');
+  assert.equal(m('artist'), 'lidarr');
+  assert.equal(downloadDefaults('album', { allowed_methods: ['lidarr'] }, {}).method, 'lidarr', 'the only one allowed');
+});
+
+test('the saved defaults win where they are allowed', () => {
+  const d = downloadDefaults('track', { allowed_methods: ['yt-dlp', 'slskd'], allowed_formats: ['mp3'] }, { default_method: 'slskd', default_format: 'flac' });
+  assert.equal(d.method, 'slskd');
+  assert.equal(d.format, 'mp3');
+  assert.deepEqual([downloadDefaults('track', null, undefined).method, downloadDefaults('track', null, undefined).format], ['yt-dlp', 'flac']);
+});
+
+test('the players and the dialogs ask one helper for the method', () => {
+  for (const f of ['player.js', 'player_v3.js', 'fullplayer.js', 'downloads.js', 'spotify.js']) {
+    const src = fs.readFileSync(new URL(`../../static/js/${f}`, import.meta.url), 'utf8');
+    assert.match(src, /downloadDefaults\([^)]*store\.appSettings\)/, f);
+    assert.doesNotMatch(src, /appSettings\.default_method/, f);
+  }
+});
+
+test('Lidarr asks for an artist as well as for an album', () => {
+  assert.equal(lidarrConfirm({ type: 'artist', name: 'Daft Punk' }).title, 'Add Daft Punk to Lidarr?');
+  assert.match(lidarrConfirm({ type: 'artist', name: 'Daft Punk' }).message, /every missing album/);
+  assert.match(lidarrConfirm({ type: 'album', name: 'Discovery', artist: 'Daft Punk' }).message, /can't fetch one album\. It adds Daft Punk,.*not only "Discovery"/);
 });
 
 test('the Lidarr hint for an album says the whole artist is added', () => {

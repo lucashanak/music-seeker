@@ -1,7 +1,7 @@
 // search.js — doSearch, renderResults, checkLibrary, renderCards, infinite scroll, card helpers
 
 import { store } from './store.js';
-import { $, $$, esc, escAttr, formatDuration, autoFocus, historyBack, isFinePointer, keyActivate, scrollTopAfterBack, showToast } from './utils.js';
+import { $, $$, esc, escAttr, formatDuration, autoFocus, historyBack, historySettled, isFinePointer, keyActivate, scrollTopAfterBack, showToast } from './utils.js';
 import { apiJson } from './api.js';
 import { openModal } from './downloads.js';
 // The cycle with spotify.js is deliberate and already load-bearing (it imports
@@ -11,7 +11,7 @@ import { openModal } from './downloads.js';
 // the search would then start before the detail layer was gone.
 import {
   loadPlaylistDetail, loadShowDetail, loadArtistDetail, loadAlbumDetail,
-  closeArtistDetail, closeAlbumDetail, closeShowDetail,
+  closeArtistDetail, closeAlbumDetail, closeShowDetail, detailOrigin,
 } from './spotify.js';
 import { attachContextMenu, wasLongPress, makeKebabButton, _addToNavidromePlaylist } from './contextmenu.js';
 import { makeHeartButton } from './likes.js';
@@ -1476,6 +1476,27 @@ export function closeOpenDetail() {
   }
 }
 
+// The user typed (or picked a type) over an open page. One opened from another page
+// (Discover, Library) leaves the history on THAT page's entry while Search stays on
+// screen: the results get an entry of their own on top, or the next Back steps to the
+// Search entry under it and nothing happens.
+export async function leaveOpenDetail() {
+  const origin = detailOrigin();
+  closeOpenDetail();
+  const from = origin && origin.source;
+  if (!from) return;
+  await historySettled();
+  const st = history.state || {};
+  if (store.currentPage !== 'search' || st.page === 'search') return;
+  if (st.layer) {
+    // A genre page or a playlist it was opened from: Back has to find its way to it.
+    if (typeof from !== 'function') return;
+    const router = await import('./router.js');
+    router.markReturn(from, from.page);
+  }
+  history.pushState({ page: 'search' }, '');
+}
+
 // ── Init (called from app.js) ──
 export function init() {
   // The recent-search list used to live under one key for the whole browser.
@@ -1500,7 +1521,7 @@ export function init() {
     const value = $('#searchInput').value;
     $('#searchClear').style.display = value ? 'block' : 'none';
     _setKbdActive(-1);
-    closeOpenDetail();
+    leaveOpenDetail();
     hideRecognizeResult();
     _clearMicStatus();
     if (!value.trim()) {
@@ -1547,7 +1568,7 @@ export function init() {
     btn.addEventListener('click', () => {
       setSearchType(btn.dataset.type);
       clearTimeout(store.searchTimeout);   // a typed-ahead debounce must not fire under the new type
-      closeOpenDetail();
+      leaveOpenDetail();
       doSearch();
     });
   });

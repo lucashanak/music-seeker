@@ -2,7 +2,7 @@
 // leave (SHELL-18).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { routeHash, parseRoute, pageTitle, isNativeShell, startRoute } from '../../static/js/route.js';
+import { routeHash, parseRoute, pageTitle, isNativeShell, startRoute, reopenable } from '../../static/js/route.js';
 
 test('routeHash names the page, and the sub-tab only for Library', () => {
   assert.equal(routeHash('search'), '#/search');
@@ -45,6 +45,19 @@ test('isNativeShell: Android bridge, Tauri core, or the app_version the shells l
   assert.equal(isNativeShell({ __TAURI__: { core: {} } }, ''), true);
   assert.equal(isNativeShell({ __TAURI__: {} }, ''), false);
   assert.equal(isNativeShell({}, '?_=1&app_version=1.2.3'), true);
+});
+
+test('reopenable: a detail comes back only on its own page and for its own user', () => {
+  const pl = { layer: 'libraryDetail', open: { kind: 'playlist', id: 'p1', name: 'P', user: 'a' } };
+  assert.equal(reopenable(pl, 'library'), pl.open);
+  assert.equal(reopenable(pl, 'library', 'a'), pl.open);
+  assert.equal(reopenable(pl, 'library', 'b'), null, 'another account');
+  assert.equal(reopenable(pl, 'search', 'a'), null, 'another page');
+  assert.equal(reopenable({ ...pl, layer: 'modal' }, 'library'), null, 'another layer');
+  assert.ok(reopenable({ layer: 'albumDetail', open: { kind: 'album', album: { id: 7 } } }, 'search'));
+  assert.equal(reopenable({ layer: 'albumDetail', open: { kind: 'album', album: {} } }, 'search'), null);
+  assert.ok(reopenable({ layer: 'tagDetail', open: { kind: 'tag', tag: 'zouk' } }, 'discover'));
+  for (const s of [null, undefined, {}, { layer: 'artistDetail' }, { layer: 'x', open: { kind: 'constructor', id: 1 } }]) assert.equal(reopenable(s, 'search'), null);
 });
 
 test('startRoute: the URL first, then a native shell\'s saved place, else Search', () => {

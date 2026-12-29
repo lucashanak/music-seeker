@@ -281,6 +281,12 @@ def _last_error(stderr: str) -> str:
 _GONE_MARKERS = ("not found", "http error 404", "404:", "does not exist", "private",
                  "unavailable", "has been removed", "no longer available")
 
+# …and what only sounds like it: the site or our own machine is in trouble
+# ("HTTP Error 503: Service Unavailable", "ffprobe and ffmpeg not found"). The mix
+# may be perfectly fine, so it must not be called removed.
+_SITE_DOWN = re.compile(r"http error 5\d\d|temporarily unavailable")
+_OURS_BROKEN = re.compile(r"\b(?:ffprobe|ffmpeg|host|command|module|executable)\b[^:]*not found")
+
 
 def info_error_text(source: str, msg: str) -> str:
     """The banner text for a mix link yt-dlp could not read. A link that points
@@ -288,7 +294,9 @@ def info_error_text(source: str, msg: str) -> str:
     its "[extractor]" tag (the site is already named in front)."""
     label = SOURCE_LABEL.get(source, "the site")
     low = (msg or "").lower()
-    if any(m in low for m in _GONE_MARKERS):
+    if _SITE_DOWN.search(low):
+        return f"{label} is having trouble right now — try again in a few minutes."
+    if not _OURS_BROKEN.search(low) and any(m in low for m in _GONE_MARKERS):
         return f"This mix wasn't found on {label} — it may be private or removed."
     clean = re.sub(r"^\[[^\]]*\]\s*", "", (msg or "").strip()) or "unknown error"
     return f"{label}: {clean}"

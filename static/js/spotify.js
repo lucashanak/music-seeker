@@ -1,12 +1,12 @@
 // spotify.js — Spotify library tabs, playlist/artist/show detail, spCache
 
 import { store } from './store.js';
-import { $, $$, esc, showToast, historyBack, setArt, showConfirmModal } from './utils.js';
-import { methodsFor, planArtistDownload } from './dlmethods.js';
+import { $, $$, esc, showToast, historyBack, historySettled, setArt, showConfirmModal } from './utils.js';
+import { downloadDefaults, planArtistDownload } from './dlmethods.js';
 import { apiJson } from './api.js';
 import { openModal } from './downloads.js';
 import { renderResults, renderSongRows, renderSongList, checkLibrary, countLabel, hideRecognizeResult, showErrorWithRetry } from './search.js';
-import { switchPage } from './router.js';
+import { switchPage, reopenDetail } from './router.js';
 import { attachContextMenu, wasLongPress, makeKebabButton, addTracksToNavidromePlaylist } from './contextmenu.js';
 import { getPlayerModule } from './player_active.js';
 import { hydrateBpmByName, addBpmBadges, initTempoFilter, removeTempoFilter } from './bpm.js';
@@ -425,17 +425,21 @@ export function detailOrigin() {
   return { source: source === 'search' ? null : source, y: _resultsY };
 }
 
-function _openDetail(layer, source, paint) {
+// `open`: what it takes to open this page again after a reload; it stays in the history
+// entry (SHELL-2). `inPlace`: it is being reopened on that very entry — no new one.
+function _openDetail(layer, source, paint, open, inPlace) {
   if (_detail && $(`#${_detail.layer}`).offsetParent !== null) _covered.push(_detail);
   else { _covered.length = 0; _resultsY = Math.round(window.scrollY); }
   _covered.forEach(d => { if (d.layer === layer) d.stale = true; });
   if (_covered.length) $(`#${_detail.layer}`).style.display = 'none';
-  _detail = { layer, source: source || null, paint, stale: false };
+  _detail = { layer, source: source || null, paint, stale: false, reopened: !!inPlace };
   $('#searchResults').style.display = 'none';
   $('#searchLoadMore').style.display = 'none';
   hideRecognizeResult();   // it belongs to the results
   $(`#${layer}`).style.display = '';
-  history.pushState({ layer }, '');
+  const from = typeof source === 'function' ? source.page : source;
+  const entry = open ? { layer, open: { ...open, from: from || null } } : { layer };
+  if (inPlace) history.replaceState(entry, ''); else history.pushState(entry, '');
   // After pushState, so the entry left behind keeps its own scroll position for Back.
   window.scrollTo(0, 0);
   return paint();
@@ -445,6 +449,7 @@ function _openDetail(layer, source, paint) {
 // the detail was opened from.
 function _closeDetail(layer, fromPopstate, toResults) {
   const source = _detail && _detail.source;
+  const reopened = !!(_detail && _detail.reopened) && !_covered.length && !toResults;
   $(`#${layer}`).style.display = 'none';
   _detail = (!toResults && _covered.pop()) || null;
   if (_detail) {
@@ -459,6 +464,9 @@ function _closeDetail(layer, fromPopstate, toResults) {
     _covered.splice(0).forEach(() => historyBack());   // their entries go too
   }
   if (!fromPopstate) historyBack();
+  // After a reload nothing waits in _covered: the page this one was opened over is named
+  // by the entry Back has landed on.
+  if (reopened) historySettled().then(reopenDetail);
 }
 
 // ── Show (Podcast) Detail ──
@@ -592,7 +600,8 @@ function _dressRadioButton() {
 // written only when the caller actually supplied it.
 export async function loadArtistDetail(id, fromPage, opts) {
   const o = typeof opts === 'string' ? { provider: opts } : (opts || {});
-  return _openDetail('artistDetail', fromPage, () => _paintArtist(id, o));
+  return _openDetail('artistDetail', fromPage, () => _paintArtist(id, o),
+    { kind: 'artist', id: String(id), name: o.name, image: o.image, provider: o.provider }, o.inPlace);
 }
 
 function _paintArtist(id, o) {
@@ -612,6 +621,10 @@ function _paintArtist(id, o) {
   _loadArtistTop(id, provider);
   return _loadArtistAlbums(id, o);
 }
+
+// The running library check of the albums on screen; Download All waits for it.
+let _albumsChecked = Promise.resolve();
+const ALBUM_CHECK_WAIT = 2500;
 
 async function _loadArtistAlbums(id, o) {
   const albumsEl = $('#artistAlbums');
@@ -686,7 +699,7 @@ async function _loadArtistAlbums(id, o) {
     // up with the items it was asked about.
     const order = sections.flatMap(sec => sec.idx);
     const cards = sections.flatMap(sec => $$('.card', sec.el));
-    checkLibrary(order.map(i => {
+    _albumsChecked = checkLibrary(order.map(i => {
       const a = store.currentArtistAlbums[i];
       return { name: a.name, artist: data.name, type: 'album', id: a.id };
     }), null, cards);
@@ -828,11 +841,17 @@ function _paintAlbumArtist(album) {
   el.appendChild(btn);
 }
 
-export async function loadAlbumDetail(album, fromPage) {
+// The fields of an album the page and its Download use: a history entry holds plain data only.
+function _plainAlbum(a) {
+  const keep = ['type', 'id', 'name', 'artist', 'artist_id', 'image', 'url', 'provider', 'release_date', 'record_type', 'total_tracks'];
+  return Object.fromEntries(keep.filter(k => ['string', 'number'].includes(typeof a[k])).map(k => [k, a[k]]));
+}
+
+export async function loadAlbumDetail(album, fromPage, inPlace) {
   return _openDetail('albumDetail', fromPage, () => {
     store.currentAlbum = album;
     return _loadAlbumTracks(album);
-  });
+  }, { kind: 'album', album: _plainAlbum(album) }, inPlace);
 }
 
 async function _loadAlbumTracks(album) {
@@ -984,16 +1003,21 @@ export function init() {
   // One tap used to POST a download for every release of the artist (39 for Daft
   // Punk) with no question asked, and errors came as a blocking alert(). Now it says
   // what it is about to do — count, kind, method — and asks first.
+  let askingArtist = false;
   $('#downloadArtist').addEventListener('click', async () => {
     const all = store.currentArtistAlbums || [];
     if (!all.length) return;
     const artist = $('#artistDetailName').textContent;
-    const methods = methodsFor('artist', store.currentUser?.allowed_methods);
-    const formats = store.currentUser?.allowed_formats || ['mp3', 'flac'];
-    const defMethod = store.appSettings.default_method || 'yt-dlp';
-    const defFormat = store.appSettings.default_format || 'flac';
-    const method = methods.includes(defMethod) ? defMethod : methods[0];
-    const format = formats.includes(defFormat) ? defFormat : formats[0];
+    const { method, format } = downloadDefaults('artist', store.currentUser, store.appSettings);
+    // The owned releases are not marked until the library check answers: tapped before
+    // that, all of them counted as missing. A check that hangs is not waited for.
+    if (method !== 'lidarr') {
+      if (askingArtist) return;
+      askingArtist = true;
+      await Promise.race([_albumsChecked, new Promise(done => setTimeout(done, ALBUM_CHECK_WAIT))]);
+      askingArtist = false;
+      if (store.currentArtistAlbums !== all || $('#artistDetail').offsetParent === null) return;
+    }
     const plan = planArtistDownload(all, { artist, method, format, splits: _splitsByKind(all) });
     if (!plan.lidarr && !plan.todo.length) { showToast(plan.message); return; }
     const ok = await showConfirmModal(plan.title, plan.message, { okLabel: plan.okLabel, danger: false });

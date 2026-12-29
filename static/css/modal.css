@@ -66,7 +66,7 @@ textarea.dlg-field { resize: vertical; }
 .dlg-btn:hover:not(:disabled) { border-color: var(--border-hover); background: rgba(255,255,255,.05); }
 .dlg-btn-primary, .dlg-btn-primary:hover:not(:disabled) { background: var(--accent); border-color: var(--accent); color: #000; }
 /* Darker than --red: white on it holds 4.5:1. */
-.dlg-btn-danger, .dlg-btn-danger:hover:not(:disabled) { background: #dc2626; border-color: #dc2626; color: #fff; }
+.dlg-btn-danger, .dlg-btn-danger:hover:not(:disabled) { background: var(--danger-fill); border-color: var(--danger-fill); color: #fff; }
 .dlg-btn:disabled { opacity: .4; cursor: not-allowed; }
 .dlg-choice { width: 100%; text-align: left; font-weight: 500; }
 .dlg-btn-small { min-height: 40px; padding: 8px 10px; font-size: 12px; }

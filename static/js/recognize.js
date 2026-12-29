@@ -4,7 +4,7 @@ import { store } from './store.js';
 import { $, scrollTopAfterBack, setArt } from './utils.js';
 import { apiFetch } from './api.js';
 import { openModal } from './downloads.js';
-import { closeOpenDetail, doSearch } from './search.js';
+import { leaveOpenDetail, doSearch } from './search.js';
 import { hideBanner } from './playlistimport.js';
 import { playTracks } from './upnext.js';
 
@@ -127,7 +127,7 @@ export function showRecognizeResult(data) {
   $('#rrTitle').textContent = data.name || 'Unknown';
   $('#rrArtist').textContent = data.artist || '';
   // Setting .value fires no `input` event: put away by hand what typing would have.
-  closeOpenDetail();
+  leaveOpenDetail();
   hideBanner();
   $('#recognizeResult').style.display = 'block';   // '' would fall back to display: none
   $('#searchInput').value = `${data.artist || ''} ${data.name || ''}`.trim();
