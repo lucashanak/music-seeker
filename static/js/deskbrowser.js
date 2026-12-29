@@ -107,9 +107,9 @@ function rowHtml(item, { qi = -1, ref = null, pos = '', chips = [], info, loaded
   const open = !!acts && openKey === `${tab}|${pool.songKey(item)}`;
   const more = acts ? `<button class="dd-btn dd-mini dd-ic dd-row-more" type="button" data-act="more" aria-expanded="${open}" title="More actions" aria-label="More actions">&#8943;</button>` : '';
   const id = ref == null ? `data-qi="${qi}"` : `data-ref="${ref}"`;
-  return `<div class="dd-row${now ? ' is-now' : ''}${next ? ' is-next' : ''}${deck ? ' is-loaded' : ''}${open ? ' dd-row-open' : ''}" role="listitem" ${id}>
+  return `<div class="dd-row${now ? ' is-now' : ''}${next ? ' is-next' : ''}${deck ? ' is-loaded' : ''}${tags.length ? ' has-tags' : ''}${open ? ' dd-row-open' : ''}" role="listitem" ${id}>
     <span class="dd-row-pos">${pos}</span>
-    <div class="dd-row-main"><div class="dd-row-name">${esc(item.name || '')}</div><div class="dd-row-sub">${esc(item.artist || '')}${tags.length ? ' ' + tags.join('') : ''}</div></div>
+    <div class="dd-row-main"><div class="dd-row-name">${esc(item.name || '')}</div><div class="dd-row-sub">${esc(item.artist || '')}${tags.length ? ` <span class="dd-row-tags">${tags.join('')}</span>` : ''}</div></div>
     <span class="dd-row-meta">${bpm != null ? `<span class="dd-row-bpm">${Math.round(Number(bpm))}</span>` : '<span class="dd-row-bpm dd-dim">–</span>'}<span class="dd-row-key">${d && d.camelot ? esc(d.camelot) : ''}</span>${meter}<span class="track-len">${trackLength(item)}</span></span>
     <span class="dd-row-acts">${acts}${more}</span>
   </div>`;

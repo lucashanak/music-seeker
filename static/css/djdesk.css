@@ -253,7 +253,7 @@
   .dd-list { overflow: visible; flex: none; min-height: 0; }
   .dd-tabs { overflow-x: auto; }
   .dd-tabs button { padding: 10px 2px; font-size: 11px; }
-  /* One line a row: the primary action (Next; Load in Manual), the headphones and ⋯,
+  /* One line of controls a row: the primary action (Next; Load in Manual), the headphones and ⋯,
      which opens the row's other buttons on a line of their own (deskbrowser.js). The
      row number gives way so the title keeps its room next to tempo, key and energy. */
   .dd-row { gap: 6px; padding: 6px 4px; }
@@ -264,6 +264,11 @@
   #djDesk:not(.dd-manual) .dd-row:not(.dd-row-open) .dd-row-acts [data-act="load"],
   #djDesk.dd-manual .dd-row:not(.dd-row-open) .dd-row-acts [data-act="next"],
   .dd-row:not(.dd-row-open) .dd-row-acts [data-act="add"] { display: none; }
+  /* The chips (why a track fits, NEXT, ON A) get a line as wide as the row: next to the
+     artist there is ~100 px. Positioned against the row, so .dd-row-sub does not clip them. */
+  .dd-row.has-tags { position: relative; padding-bottom: 23px; }
+  .dd-row-tags { position: absolute; left: 4px; right: 4px; bottom: 5px; display: flex; gap: 4px; overflow: hidden; }
+  .dd-row-tags .dd-chip { flex: none; margin: 0; line-height: 13px; }
   .dd-row-open { flex-wrap: wrap; }
   .dd-row-open .dd-row-acts { flex-basis: 100%; justify-content: flex-end; }
   .dd-row-more[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }

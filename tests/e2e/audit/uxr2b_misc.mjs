@@ -18,6 +18,19 @@ const R = makeReport('uxr2b_misc');
 fs.mkdirSync(SHOT_DIR, { recursive: true });
 const json = (r, body) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
 
+/** The chips of a row: which ones are cut off by the row or by the chips' own line. */
+const chipView = (page, sel) => page.evaluate((sel) => {
+  const row = document.querySelector(sel), line = row?.querySelector('.dd-row-tags');
+  if (!line) return null;
+  const inside = (a, b) => a.left >= b.left - 0.5 && a.right <= b.right + 0.5 && a.top >= b.top - 0.5 && a.bottom <= b.bottom + 0.5;
+  const chips = [...line.querySelectorAll('.dd-chip')];
+  // Hit-testing also sees clipping by any ancestor (.dd-row-sub hides its overflow).
+  const hit = (c) => { const r = c.getBoundingClientRect(); return document.elementFromPoint(r.right - 3, (r.top + r.bottom) / 2) === c; };
+  row.scrollIntoView({ block: 'center' });
+  const cut = chips.filter((c) => { const r = c.getBoundingClientRect(); return !hit(c) || !inside(r, line.getBoundingClientRect()) || !inside(r, row.getBoundingClientRect()); });
+  return { h: row.getBoundingClientRect().height, texts: chips.map((c) => c.textContent), cut: cut.map((c) => c.textContent) };
+}, sel);
+
 /** What is really visible in one row of the shown list. */
 const rowView = (page, sel) => page.evaluate((sel) => {
   const row = document.querySelector(sel);
@@ -97,7 +110,7 @@ async function run(vp) {
     const R1 = '#ddQueue .dd-row[data-qi="1"]', R2 = '#ddQueue .dd-row[data-qi="2"]';
     const r = await rowView(page, R1);
     if (phone) {
-      check('DJMIX-16 one line: Next, headphones, ⋯', r.acts === 'cue,more,next' && r.h <= 60, r);
+      check('DJMIX-16 one line: Next, headphones, ⋯', r.acts === 'cue,more,next' && r.h <= 74, r);
       check('DJMIX-16 key and energy are visible', !!r.key && r.energy, r);
       check('DJMIX-16 40 px buttons, readable title, inside the screen', !r.small.length && r.title >= 90 && r.right, r);
       await page.locator(R1).scrollIntoViewIfNeeded();
@@ -114,15 +127,28 @@ async function run(vp) {
       check('DJMIX-16 Load from ⋯ loads the deck and closes the row', got && !(await rowView(page, R2)).open, { name });
       await press(`${R1} [data-act="next"]`);
       check('DJMIX-16 Next works in one tap', await page.waitForFunction(() => { const i = window.__m.eng.deskInfo(); return (i.deskNext ?? i.next) === 1; }, null, { timeout: 5000 }).then(() => true, () => false));
+      // A long artist name must not push the chips out (review of wave 2B).
+      const longArtist = (sel) => page.evaluate((q) => { const el = document.querySelector(q); if (el) el.firstChild.textContent = 'An Artist With A Very Long Name Indeed & Friends '; }, `${sel} .dd-row-sub`);
+      await longArtist(R1);
+      let c = await chipView(page, R1);
+      check('DJMIX-16 NEXT is readable next to a long artist name', !!c && c.texts.includes('NEXT') && !c.cut.length, c);
+      await press('#ddTabs [data-tab="suggest"]');
+      const S1 = '#ddSuggest .dd-row';
+      await page.waitForSelector(S1, { timeout: 8000 }).catch(() => {});
+      await longArtist(S1);
+      c = await chipView(page, S1);
+      check('DJMIX-16 every reason of a suggestion is readable', !!c && c.texts.some((t) => /BPM/.test(t)) && !c.cut.length && c.h <= 74, c);
+      await page.screenshot({ path: path.join(SHOT_DIR, 'uxr2b_misc-phone-suggest.png') });
+      await press('#ddTabs [data-tab="queue"]');
       await press('#ddMode button[data-v="manual"]');
       await page.waitForTimeout(800);
       o = await rowView(page, R1);
-      check('DJMIX-16 Manual: Load is the action, on one line', o.acts === 'cue,load,more' && o.h <= 60, o);
+      check('DJMIX-16 Manual: Load is the action, on one line', o.acts === 'cue,load,more' && o.h <= 74, o);
       await press('#ddMode button[data-v="auto"]');
       await page.setViewportSize({ width: 360, height: 740 });
       await page.waitForTimeout(500);
       o = await rowView(page, R1);
-      check('DJMIX-16 360 px: one line, title readable', o.h <= 60 && o.title >= 80 && o.right && !!o.key && o.energy, o);
+      check('DJMIX-16 360 px: one line, title readable', o.h <= 74 && o.title >= 80 && o.right && !!o.key && o.energy, o);
       await page.setViewportSize({ width: 390, height: 844 });
     } else {
       check('DJMIX-16 wider than a phone: all buttons, no ⋯', r.acts === 'cue,load,next' && r.pos && r.right, r);

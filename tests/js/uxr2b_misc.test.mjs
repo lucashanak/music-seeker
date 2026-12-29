@@ -164,6 +164,15 @@ test('DJMIX-16: one row is open at a time, and an action on another row closes i
   assert.ok(!els.ddQueue.innerHTML.includes('dd-row-open'));
 });
 
+test('DJMIX-16: the chips sit in an element of their own, so a phone can give them a full line', async () => {
+  await desk();
+  const [live, next, plain] = rowsOf('ddQueue');
+  assert.match(live, /class="dd-row[^"]* has-tags/);
+  assert.match(next, /class="dd-row[^"]* has-tags/);
+  assert.match(next, /<div class="dd-row-sub">[^<]* <span class="dd-row-tags"><span class="dd-chip dd-chip-next">NEXT<\/span><\/span><\/div>/);
+  assert.ok(!plain.includes('has-tags') && !plain.includes('dd-row-tags'), 'no chips, no extra line');
+});
+
 test('DJMIX-3: rows are a list inside the tab panel; the shared panel is named by the chosen tab', async () => {
   await desk();
   assert.match(els.ddQueue.innerHTML, /^<div class="dd-rows-list" role="list">/);
