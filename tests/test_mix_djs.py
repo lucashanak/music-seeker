@@ -3,7 +3,7 @@ per-user auto-download switch. No network: the payloads are the shapes the sites
 on 2026-11-29 (trimmed), the fetchers are stand-ins."""
 import asyncio
 import json
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 from fastapi import FastAPI
@@ -32,6 +32,11 @@ HT_USERS = [
     {"id": "3", "permalink": "search", "username": "reserved", "counts": {"tracks": 4}},
     "junk",
 ]
+
+
+def _ago(days):
+    """A date inside (or outside) the feed's 30-day window whenever the test runs."""
+    return (date.today() - timedelta(days=days)).isoformat()
 
 
 def _up(n, date="", src="soundcloud", uid="dj", title=None):
@@ -184,7 +189,7 @@ def test_merge_is_newest_first_capped_per_dj_and_deduped():
 
 def test_feed_reads_the_cache_and_never_the_sites_when_fresh(monkeypatch):
     _follow()
-    mix_feed.put("soundcloud", "dj", [_up(1, "2026-11-20")])
+    mix_feed.put("soundcloud", "dj", [_up(1, _ago(9))])
     called = []
 
     async def fetch(*a, **k):
@@ -210,7 +215,7 @@ def test_stale_djs_refresh_in_the_background_once_and_a_failure_is_remembered(mo
         calls.append(uid)
         if uid == "bad":
             raise mix_sources.SourceError("down")
-        return [_up(1, "2026-11-21", uid=uid)]
+        return [_up(1, _ago(8), uid=uid)]
 
     monkeypatch.setattr(mix_sources, "uploads", fetch)
 
@@ -256,7 +261,7 @@ def test_the_follow_check_fills_the_cache_the_feed_shows(monkeypatch):
     monkeypatch.setattr(mix_follows, "may_download_mixes", lambda u: True)
 
     async def fetch(source, uid, limit=10, page=1):
-        return [_up(1, "2026-11-22")]
+        return [_up(1, _ago(7))]
 
     monkeypatch.setattr(mix_sources, "uploads", fetch)
 
@@ -379,7 +384,7 @@ def test_prefs_endpoint_roundtrip():
 
 def test_feed_endpoint_serves_the_cache(monkeypatch):
     _follow()
-    mix_feed.put("soundcloud", "dj", [_up(1, "2026-11-20"), _up(2, "2026-11-22")])
+    mix_feed.put("soundcloud", "dj", [_up(1, _ago(9)), _up(2, _ago(7))])
 
     async def owned(name, artist, album=""):
         return None
@@ -515,7 +520,7 @@ def test_4_done_comes_from_the_sites_raw_count_not_the_parsed_rows(monkeypatch):
 def test_5_refresh_is_rate_limited_and_concurrent_reads_of_one_dj_are_shared(monkeypatch):
     c = _client(OK)
     _follow()
-    mix_feed.put("soundcloud", "dj", [_up(1, "2026-11-20")])
+    mix_feed.put("soundcloud", "dj", [_up(1, _ago(9))])
 
     async def owned(*a):
         return None
@@ -533,7 +538,7 @@ def test_5_refresh_is_rate_limited_and_concurrent_reads_of_one_dj_are_shared(mon
     async def slow(source, uid, limit=10, page=1):
         calls.append(uid)
         await asyncio.sleep(0.05)
-        return [_up(1, "2026-11-20")]
+        return [_up(1, _ago(9))]
 
     monkeypatch.setattr(mix_sources, "uploads", slow)
 

@@ -113,12 +113,12 @@ async def run_download(job: Job):
             elif job.method == "lidarr" and job.type not in LIDARR_TYPES:
                 # Lidarr can only add a whole artist; a track (or a playlist) sent
                 # there queued the artist's entire discography. Paths that pick the
-                # method from the defaults (add-and-download, retry) land here: yt-dlp
-                # when the account may use it, otherwise an honest failure.
-                if not _may_use(job.username, "yt-dlp"):
+                # method from the defaults (add-and-download, retry) land here: yt-dlp,
+                # then Soulseek, whichever the account may use, else an honest failure.
+                job.method = next((m for m in ("yt-dlp", "slskd") if _may_use(job.username, m)), job.method)
+                if job.method == "lidarr":
                     raise RuntimeError("Lidarr downloads whole artists, not a single track")
-                job.method = "yt-dlp"
-                downloaded = await _run_ytdlp(job)
+                downloaded = await (_run_ytdlp(job) if job.method == "yt-dlp" else _run_slskd(job))
             elif job.method == "lidarr":
                 await _run_lidarr(job)
             else:
