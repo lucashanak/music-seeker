@@ -14,6 +14,7 @@ import { singleAddMessage, batchAddMessage } from './pladdmsg.js';
 import { apiJson } from './api.js';
 import { openModal } from './downloads.js';
 import { store } from './store.js';
+import { linkTarget } from './searchlinks.js';
 import { getPlayerModule, playerModuleNow } from './player_active.js';
 import { isLiked, toggleLike } from './likes.js';
 import { cueAvailable, previewFromUi } from './cuemini.js';
@@ -436,13 +437,16 @@ export function buildActionsFor(item, type, context = {}) {
     if (it.artist) {
       actions.push({
         label: 'Show artist', icon: '&#128100;',
-        onClick: () => _searchFor('artist', it.artist),
+        onClick: () => showArtist({ name: it.artist, id: it.artist_id, provider: it.provider }),
       });
     }
     if (it.album) {
       actions.push({
         label: 'Show album', icon: '&#128189;',
-        onClick: () => _searchFor('album', it.album),
+        onClick: () => showAlbum({
+          name: it.album, id: it.album_id, artist: it.artist, artist_id: it.artist_id,
+          provider: it.provider, image: it.image,
+        }),
       });
     }
   }
@@ -687,11 +691,8 @@ async function _addAlbumToNavidromePlaylist(album) {
   }
 }
 
-async function _searchFor(searchType, q) {
-  const input = $('#searchInput');
-  if (!input) return;
-  // The results are on a page: whatever covers it goes first, top layer first, and its
-  // history entries with it.
+// Whatever covers the page goes first, top layer first, and its history entries with it.
+async function _clearCovers() {
   if (store.queuePanelOpen || store.fullPlayerOpen) {
     const [queue, player] = await Promise.all([import('./queue.js'), import('./fullplayer.js')]);
     queue.closeFpQueuePanel();
@@ -699,17 +700,65 @@ async function _searchFor(searchType, q) {
     player.closeFullPlayer();
   }
   await historySettled();
-  input.value = q;
-  store.searchType = searchType;
-  document.querySelectorAll('.type-btn').forEach(b => b.classList.toggle('active', b.dataset.type === searchType));
-  // Navigate to search page
-  import('./router.js').then(m => m.switchPage && m.switchPage('search'));
-  import('./search.js').then(m => {
-    m.closeOpenDetail();   // on Search already, switchPage leaves it over the results
-    m.hideRecognizeResult();
-    m.doSearch();
-  });
 }
+
+async function _searchFor(searchType, q) {
+  const input = $('#searchInput');
+  if (!input) return;
+  await _clearCovers();
+  const [router, search, spotify, imports] = await Promise.all([
+    import('./router.js'), import('./search.js'), import('./spotify.js'), import('./playlistimport.js')]);
+  if (store.currentPage === 'search') {
+    const origin = spotify.detailOrigin();
+    search.closeOpenDetail();   // it steps back over the detail's own entry
+    await historySettled();
+    // Opened from a genre page or a playlist: that entry has to find its way back to it.
+    if (origin && typeof origin.source === 'function' && history.state && history.state.layer) {
+      router.markReturn(origin.source, origin.source.page);
+    }
+    // The search being left keeps an entry: Back returns to its query, type and place.
+    search.pushSearchEntry(q, searchType, origin);
+  } else {
+    router.markReturn();
+    router.switchPage('search');
+    history.replaceState({ page: 'search', search: { q, type: searchType, y: 0 } }, '');
+  }
+  imports.hideBanner();   // no `input` event below: the banner of an old link would stay up
+  input.value = q;
+  const clear = $('#searchClear');
+  if (clear) clear.style.display = q ? 'block' : 'none';
+  search.setSearchType(searchType);
+  search.hideRecognizeResult();
+  search.doSearch();
+}
+
+// The artist / album page itself when the provider gave its id (only Deezer rows carry
+// one), else a search for the name. The pages live on Search: opened from another page
+// they return to it on Back (_closeDetail switches to the source).
+async function _openById(open) {
+  await _clearCovers();
+  const [router, spotify] = await Promise.all([import('./router.js'), import('./spotify.js')]);
+  if (store.currentPage === 'search') return open(spotify, null);
+  let from = store.currentPage;
+  const back = router.captureUnder();
+  if (back) { back.page = from; from = back; }
+  router.switchPage('search', true);
+  return open(spotify, from);
+}
+
+// One decision for the names under a title and the menu (searchlinks.linkTarget).
+function _show(type, d) {
+  const t = linkTarget(type, d);
+  if (!t) return;
+  if (t.open === 'artist') {
+    return _openById((m, from) => m.loadArtistDetail(t.id, from, { provider: t.provider, name: t.name }));
+  }
+  if (t.open === 'album') return _openById((m, from) => m.loadAlbumDetail(t.album, from));
+  return _searchFor(t.type, t.q);
+}
+
+export function showArtist(d) { return _show('artist', d || {}); }
+export function showAlbum(d) { return _show('album', d || {}); }
 
 function _openArtist(item) {
   if (item.id) {

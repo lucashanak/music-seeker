@@ -479,6 +479,7 @@ async def deezer_artist_latest_album(artist_id: str) -> dict | None:
         "id": str(a["id"]),
         "name": a.get("title", ""),
         "release_date": a.get("release_date", ""),
+        "image": a.get("cover_medium") or "",
     }
 
 
@@ -758,6 +759,7 @@ async def itunes_artist_latest_album(artist_id: str) -> dict | None:
         "id": a["id"],
         "name": a["name"],
         "release_date": a.get("release_date", ""),
+        "image": a.get("image") or "",
     }
 
 

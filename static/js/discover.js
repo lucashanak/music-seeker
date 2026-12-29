@@ -4,8 +4,10 @@ import { store } from './store.js';
 import { $, $$, esc, historyBack } from './utils.js';
 import { apiJson } from './api.js';
 import { openModal } from './downloads.js';
-import { renderResults, checkLibrary, addCardKebabs, cardPlayBtn, cardDlBtn, cardRadioBtn, cardFavBtn, cardSubHtml } from './search.js';
-import { wasLongPress } from './contextmenu.js';
+import { renderResults, renderSongRows, checkLibrary, addCardKebabs, cardPlayBtn, cardDlBtn, cardRadioBtn, cardFavBtn, cardSubHtml } from './search.js';
+import { wasLongPress, showAlbum } from './contextmenu.js';
+import { renderCollRows } from './collrow.js';
+import { tagCountLabel } from './searchlinks.js';
 import { errorSentence, renderErrorState } from './errorstate.js';
 
 // Curated quick-access genre chips for zouk-family discovery. A tag page is
@@ -16,17 +18,122 @@ import { errorSentence, renderErrorState } from './errorstate.js';
 const ZOUK_PRESETS = ['zouk', 'zouk love', 'brazilian zouk', 'kizomba', 'cabo love', 'tarraxinha', 'lambada', 'ghetto zouk'];
 
 // ── Load Tags ──
-export async function loadTags() {
+function _chipHtml(name, count, what) {
+  if (count === undefined) return `<button class="tag-chip tag-chip-preset" data-tag="${esc(name)}">${esc(name)}</button>`;
+  const c = tagCountLabel(count, what);
+  return `<button class="tag-chip tag-chip-preset" data-tag="${esc(name)}" title="${esc(c.long)}" aria-label="${esc(`${name}, ${c.long}`)}">${esc(name)}<span class="tag-count" aria-hidden="true">${esc(c.short)}</span></button>`;
+}
+
+// The chips over the cloud are the genres of the user's own liked songs (cache only,
+// /api/discover/mine); the fixed zouk picks stay for an account with too few of them.
+async function _loadOwnChips() {
   const presets = $('#tagPresets');
-  if (presets && !presets.dataset.built) {
-    presets.innerHTML = ZOUK_PRESETS.map(t =>
-      `<button class="tag-chip tag-chip-preset" data-tag="${esc(t)}">${esc(t)}</button>`
-    ).join('');
-    $$('.tag-chip', presets).forEach(chip => {
-      chip.addEventListener('click', () => loadTagResults(chip.dataset.tag));
-    });
-    presets.dataset.built = '1';
+  if (!presets || presets.dataset.built) return;
+  presets.dataset.built = '1';
+  let own = [];
+  try {
+    const data = await apiJson('/api/discover/mine?limit=10');
+    own = (data && data.tags) || [];
+  } catch {}
+  const mine = own.length >= 3;
+  const label = $('#tagPresetsLabel');
+  if (label) label.textContent = mine ? 'From your likes' : 'Zouk picks';
+  presets.innerHTML = mine
+    ? own.map(t => _chipHtml(t.name, t.tracks, 'liked songs')).join('')
+    : ZOUK_PRESETS.map(t => _chipHtml(t)).join('');
+  $$('.tag-chip', presets).forEach(chip => {
+    chip.addEventListener('click', () => loadTagResults(chip.dataset.tag));
+  });
+}
+
+// Personal rows over the genres: what the server already holds (/api/discover/foryou), read
+// at most every 10 minutes. A part with nothing in it is not drawn.
+const FORYOU_TTL = 600000;
+const FORYOU_SHOWN = 5;
+let _forYouAt = 0;
+let _forYouUser = '';
+
+function _sectionHead(title, note, btn) {
+  const head = document.createElement('div');
+  head.className = 'search-section-header';
+  head.innerHTML = `<h3>${esc(title)}${note ? ` <span class="foryou-note">${esc(note)}</span>` : ''}</h3>`;
+  if (btn) head.appendChild(btn);
+  return head;
+}
+
+function _paintForYou(d) {
+  const box = $('#discoverForYou');
+  box.innerHTML = '';
+  const tracks = d.tracks || [];
+  if (tracks.length) {
+    const play = document.createElement('button');
+    play.type = 'button';
+    play.className = 'btn-check-new foryou-play';
+    play.innerHTML = '&#9654; Play';
+    play.setAttribute('aria-label', 'Play Recommended for you');
+    play.addEventListener('click', () => import('./upnext.js').then(m => m.playTracks(tracks, 0)));
+    const sec = document.createElement('section');
+    sec.appendChild(_sectionHead('Recommended for you', `from your ${(d.based_on || []).join(', ')} likes`, play));
+    const sink = { items: [], cards: [] };
+    const list = renderSongRows(tracks, sink, { context: tracks });
+    sec.appendChild(list);
+    if (sink.cards.length > FORYOU_SHOWN) {
+      const more = document.createElement('button');
+      more.type = 'button';
+      more.className = 'artist-top-more';
+      const fold = (on) => {
+        sink.cards.forEach((c, i) => { c.style.display = on && i >= FORYOU_SHOWN ? 'none' : ''; });
+        more.textContent = on ? 'Show more' : 'Show less';
+      };
+      let folded = true;
+      fold(true);
+      more.addEventListener('click', () => { folded = !folded; fold(folded); });
+      sec.appendChild(more);
+    }
+    box.appendChild(sec);
+    checkLibrary(sink.items, sec, sink.cards);
   }
+  const last = d.last_liked;
+  if (last && last.name) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'tag-chip foryou-radio';
+    btn.textContent = `More like ${last.name}${last.artist ? ` · ${last.artist}` : ''}`;
+    btn.title = 'Song radio from the song you liked last';
+    btn.addEventListener('click', () => import('./radio.js').then(m => m.startTrackRadio({ ...last, type: 'track' })));
+    box.appendChild(btn);
+  }
+  if ((d.releases || []).length) {
+    const sec = document.createElement('section');
+    sec.appendChild(_sectionHead('New from artists you follow'));
+    const list = document.createElement('div');
+    sec.appendChild(list);
+    renderCollRows(list, d.releases, {
+      thumb: (a) => a.image,
+      title: (a) => a.name,
+      meta: (a) => [a.artist, a.release_date].filter(Boolean).join(' · '),
+      onClick: (a) => showAlbum(a),
+    });
+    box.appendChild(sec);
+  }
+  box.style.display = box.children.length ? '' : 'none';
+}
+
+async function _loadForYou() {
+  const user = store.currentUser?.username || '';
+  if (!$('#discoverForYou') || (_forYouUser === user && Date.now() - _forYouAt < FORYOU_TTL)) return;
+  _forYouAt = Date.now();
+  _forYouUser = user;
+  try {
+    _paintForYou(await apiJson('/api/discover/foryou') || {});
+  } catch { _forYouAt = 0; }
+}
+
+export async function loadTags() {
+  // The page's front: a genre page left through another page must not keep it hidden.
+  $('#tagCloudView').style.display = '';
+  _loadOwnChips();
+  _loadForYou();
 
   const cloud = $('#tagCloud');
   cloud.innerHTML = '<div class="skeleton" style="height:200px;"></div>';
@@ -40,9 +147,10 @@ export async function loadTags() {
       cloud.innerHTML = '<div class="empty-state"><p>No tags yet</p></div>';
       return;
     }
-    cloud.innerHTML = data.tags.map(t =>
-      `<button class="tag-chip" data-tag="${esc(t.name)}">${esc(t.name)}<span class="tag-count">${t.count.toLocaleString()}</span></button>`
-    ).join('');
+    cloud.innerHTML = data.tags.map(t => {
+      const c = tagCountLabel(t.count);
+      return `<button class="tag-chip" data-tag="${esc(t.name)}" title="${esc(c.long)}" aria-label="${esc(`${t.name}, ${c.long}`)}">${esc(t.name)}<span class="tag-count" aria-hidden="true">${esc(c.short)}</span></button>`;
+    }).join('');
     $$('.tag-chip', cloud).forEach(chip => {
       chip.addEventListener('click', () => loadTagResults(chip.dataset.tag));
     });
@@ -96,7 +204,11 @@ export async function loadTagResults(tag, type, append) {
     // Hide the inert toggles for the other result types.
     const novEl = $('#tagNovelty'); if (novEl) novEl.style.display = (store.discoverTagType === 'artist') ? 'none' : '';
     const depEl = $('#tagDepth'); if (depEl) depEl.style.display = (store.discoverTagType === 'track') ? '' : 'none';
-    $('#tagResults').innerHTML = Array(8).fill('<div class="skeleton skeleton-card"></div>').join('');
+    const asRows = store.discoverTagType === 'track';
+    $('#tagResults').classList.toggle('grid', !asRows);
+    $('#tagResults').classList.toggle('tag-rows', asRows);
+    $('#tagResults').innerHTML = Array(8).fill(`<div class="skeleton skeleton-${asRows ? 'row' : 'card'}"></div>`).join('');
+    _syncFiltersBtn();
   }
   const gen = ++_tagGen;
   const novelty = store.discoverTagType === 'artist' ? '' : (store.tagNovelty || '');
@@ -134,9 +246,36 @@ export async function loadTagResults(tag, type, append) {
 }
 
 // Rows of one page: the first ones take the skeletons' place, later ones go below.
+// Tracks are compact rows, the same as Search's Tracks (art, length, ♡, +, ▶, ⋯): as
+// cards only two fitted on a phone screen. Albums and artists stay cards.
+let _tagRowQueue = [];
+
+function _showTrackRows(rows, first) {
+  const grid = $('#tagResults');
+  grid.classList.remove('grid');
+  grid.classList.add('tag-rows');
+  const existing = first ? null : grid.querySelector('.song-list');
+  if (!existing) _tagRowQueue = [];
+  // Mutated in place: the list registered this very array as its play context.
+  _tagRowQueue.push(...rows);
+  const sink = { items: [], cards: [] };
+  const list = renderSongRows(rows, sink, { context: _tagRowQueue });
+  if (existing) {
+    while (list.firstChild) existing.appendChild(list.firstChild);
+  } else {
+    grid.innerHTML = '';
+    grid.appendChild(list);
+  }
+  checkLibrary(sink.items, grid, sink.cards);
+  applyTagFilter();
+}
+
 function _showTagRows(rows) {
   const first = !store.allTagResults.length;
   store.allTagResults = store.allTagResults.concat(rows);
+  if (store.discoverTagType === 'track') { _showTrackRows(rows, first); return; }
+  $('#tagResults').classList.add('grid');
+  $('#tagResults').classList.remove('tag-rows');
   if (first) {
     renderResults(store.allTagResults, '#tagResults', 'discover');
     applyTagFilter();
@@ -209,6 +348,7 @@ function applyTagFilter() {
     if (hit) shown++;
   });
   _renderFilterEmpty(raw, shown, cards.length);
+  _syncFiltersBtn();
 }
 
 // The filter only sees the rows loaded so far, and a grid it empties no longer
@@ -249,9 +389,25 @@ export function closeTagDetail(fromPopstate) {
   if (!fromPopstate) historyBack();
 }
 
+// The phone's "Filters" button: says how many filters are on, so a folded one is not
+// a silent one.
+function _syncFiltersBtn() {
+  const btn = $('#tagFiltersBtn');
+  if (!btn) return;
+  const n = (store.tagNovelty ? 1 : 0) + (store.tagDepth && store.discoverTagType === 'track' ? 1 : 0)
+    + ($('#tagFilter').value.trim() ? 1 : 0);
+  btn.textContent = n ? `Filters (${n})` : 'Filters';
+  btn.classList.toggle('has-active', n > 0);
+}
+
 // ── Init ──
 export function init() {
   $('#tagFilter').addEventListener('input', applyTagFilter);
+  const filtersBtn = $('#tagFiltersBtn');
+  if (filtersBtn) filtersBtn.addEventListener('click', () => {
+    const open = $('#tagControls').classList.toggle('filters-open');
+    filtersBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  });
 
   $('#backToTags').addEventListener('click', () => closeTagDetail());
 

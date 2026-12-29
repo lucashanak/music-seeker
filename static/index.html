@@ -309,11 +309,13 @@
 <!-- ── Discover Page ── -->
 <main id="pageDiscover" style="display:none">
   <div id="tagCloudView">
+    <div id="discoverForYou" class="discover-foryou" style="display:none;"></div>
     <h2 class="page-title">Discover by Genre</h2>
     <div class="tag-presets">
-      <span class="tag-presets-label">Zouk picks</span>
+      <span class="tag-presets-label" id="tagPresetsLabel">Zouk picks</span>
       <div id="tagPresets" class="tag-cloud"></div>
     </div>
+    <p class="tag-cloud-note" id="tagCloudNote">All genres &mdash; the number is how many tracks carry the tag.</p>
     <div id="tagCloud" class="tag-cloud"></div>
   </div>
   <div id="tagDetailView" style="display:none;">
@@ -321,12 +323,13 @@
       <button class="tag-back-btn" id="backToTags">&larr; Back</button>
       <h2 id="tagDetailName" style="font-size:20px; font-weight:700;"></h2>
     </div>
-    <div style="display:flex; gap:12px; align-items:center; margin-bottom:20px; flex-wrap:wrap;">
+    <div id="tagControls" class="tag-controls" style="display:flex; gap:12px; align-items:center; margin-bottom:20px; flex-wrap:wrap;">
       <div class="type-toggle">
         <button class="type-btn active" data-tagtype="track">Tracks</button>
         <button class="type-btn" data-tagtype="album">Albums</button>
         <button class="type-btn" data-tagtype="artist">Artists</button>
       </div>
+      <button type="button" class="type-btn tag-filters-btn" id="tagFiltersBtn" aria-expanded="false" aria-controls="tagControls">Filters</button>
       <div class="type-toggle" id="tagNovelty">
         <button class="type-btn active" data-novelty="">All</button>
         <button class="type-btn" data-novelty="new">New to me</button>

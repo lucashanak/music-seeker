@@ -26,7 +26,30 @@
   box-shadow: 0 0 16px rgba(162,230,64,.1);
 }
 .tag-chip .tag-count { font-size: 11px; color: var(--text-dim); margin-left: 8px; font-weight: 400; }
+.discover-foryou > * { margin-bottom: 24px; }
+.foryou-note { font-size: 12px; font-weight: 400; color: var(--text-dim); margin-left: 10px; }
+.foryou-play { flex-shrink: 0; }
+@media (max-width: 640px) { .foryou-note { display: block; margin: 2px 0 0; } }
+.foryou-radio { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The card's heart gets the disc its kebab has: bare it vanished on a light cover. */
+.card:not(.song-row):not(.top-result-card):not(.queue-item) > .like-btn { background: rgba(0,0,0,.55); border-radius: 50%; }
+.tag-cloud-note { font-size: 12px; color: var(--text-dim); margin: 4px 0 10px; }
 .tag-detail-header { display: flex; align-items: center; gap: 14px; margin-bottom: 24px; }
+/* Phone: New / In library, Popular / Deeper and the text filter sit behind one
+   "Filters" button (as Library's "Filter & order"), so the first rows of a tag page
+   are on the first screen. An inline display:none (a toggle that does not apply to
+   the type) still wins over the open state. */
+.tag-filters-btn { display: none; }
+@media (max-width: 640px) {
+  .tag-detail-header { margin-bottom: 12px; }
+  .tag-controls { gap: 8px !important; margin-bottom: 12px !important; }
+  .tag-filters-btn { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); border-radius: 999px; }
+  .tag-filters-btn.has-active::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+  .tag-controls:not(.filters-open) #tagNovelty,
+  .tag-controls:not(.filters-open) #tagDepth,
+  .tag-controls:not(.filters-open) #tagFilter { display: none; }
+  .tag-controls #tagFilter { max-width: none !important; }
+}
 .tag-back-btn {
   background: none; border: 1px solid var(--border); color: var(--text);
   padding: 8px 16px; border-radius: 20px; cursor: pointer; font-size: 13px;
@@ -127,6 +150,32 @@
   display: flex; flex-direction: row; align-items: center; flex-wrap: wrap;
   gap: 10px; flex-basis: 100%; flex-shrink: 1;
 }
+/* Phone: the artist / album / show heroes filled the first screen (one Popular track
+   above the fold). The picture sits beside the title, the buttons stay on one row
+   (the secondary ones scroll sideways after Play and Shuffle), and the type tabs of
+   the search hide while such a page covers the results. */
+@media (max-width: 640px) {
+  #artistDetail, #albumDetail, #showDetail { margin-top: 8px !important; }
+  #artistDetail > .tag-back-btn, #albumDetail > .tag-back-btn, #showDetail > .tag-back-btn { margin-bottom: 10px !important; }
+  #artistDetail .playlist-hero, #albumDetail .playlist-hero, #showDetail .playlist-hero {
+    flex-direction: row; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px; margin-bottom: 12px;
+  }
+  #artistDetail .playlist-hero-img, #albumDetail .playlist-hero-img, #showDetail .playlist-hero-img { width: 96px; height: 96px; }
+  #artistDetail .playlist-hero-info h2, #albumDetail .playlist-hero-info h2, #showDetail .playlist-hero-info h2 { font-size: 19px; }
+  #artistDetail .playlist-hero-actions, #albumDetail .playlist-hero-actions, #showDetail .playlist-hero-actions {
+    flex-wrap: nowrap !important; overflow-x: auto; scrollbar-width: none; gap: 8px;  /* over the artist hero's inline wrap */
+  }
+  #artistDetail .playlist-hero-actions::-webkit-scrollbar, #albumDetail .playlist-hero-actions::-webkit-scrollbar,
+  #showDetail .playlist-hero-actions::-webkit-scrollbar { display: none; }
+  #artistDetail .playlist-hero-actions > *, #albumDetail .playlist-hero-actions > *, #showDetail .playlist-hero-actions > * { flex: 0 0 auto !important; }
+  #pageSearch:has(> #artistDetail:not([style*="display: none"]):not([style*="display:none"])) .type-toggle,
+  #pageSearch:has(> #albumDetail:not([style*="display: none"]):not([style*="display:none"])) .type-toggle,
+  #pageSearch:has(> #showDetail:not([style*="display: none"]):not([style*="display:none"])) .type-toggle { display: none; }
+}
+/* The banner of a pasted link belongs to the results, not above a page opened over them. */
+#pageSearch:has(> #artistDetail:not([style*="display: none"]):not([style*="display:none"])) #importBanner,
+#pageSearch:has(> #albumDetail:not([style*="display: none"]):not([style*="display:none"])) #importBanner,
+#pageSearch:has(> #showDetail:not([style*="display: none"]):not([style*="display:none"])) #importBanner { display: none !important; }
 /* Icons inside hero buttons sit on the text baseline row, not above it. */
 .hero-ico { vertical-align: -2px; margin-right: 6px; }
 

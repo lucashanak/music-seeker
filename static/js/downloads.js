@@ -27,11 +27,11 @@ export function openModal(item, opts = {}) {
   const album = item.album || '';
   const type = item.type || 'track';
   if (type === 'track' && artist) {
-    let html = `<span class="clickable" data-search-type="artist" data-search-q="${esc(artist)}">${esc(artist)}</span>`;
-    if (album) html += ` · <span class="clickable" data-search-type="album" data-search-q="${esc(album)}">${esc(album)}</span>`;
+    let html = `<span class="clickable" tabindex="0" role="button" data-search-type="artist" data-search-q="${esc(artist)}">${esc(artist)}</span>`;
+    if (album) html += ` · <span class="clickable" tabindex="0" role="button" data-search-type="album" data-search-q="${esc(album)}">${esc(album)}</span>`;
     artistEl.innerHTML = html;
   } else if ((type === 'album' || type === 'episode') && artist) {
-    artistEl.innerHTML = `<span class="clickable" data-search-type="artist" data-search-q="${esc(artist)}">${esc(artist)}</span>`;
+    artistEl.innerHTML = `<span class="clickable" tabindex="0" role="button" data-search-type="artist" data-search-q="${esc(artist)}">${esc(artist)}</span>`;
   } else {
     artistEl.textContent = artist;
   }

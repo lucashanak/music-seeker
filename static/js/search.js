@@ -17,6 +17,7 @@ import { attachContextMenu, wasLongPress, makeKebabButton, _addToNavidromePlayli
 import { makeHeartButton } from './likes.js';
 import { setPlayContext } from './playcontext.js';
 import { parseSongLink } from './songlink.js';
+import { subLinkHtml } from './searchlinks.js';
 
 // ── Card Helper Functions ──
 // opts.hero: the top-result card. An artist gets a play button only there — it
@@ -69,15 +70,21 @@ export function cardSubHtml(item) {
   const artist = item.artist || '';
   const album = item.album || '';
   const type = item.type || 'track';
+  const provider = item.provider || '';
   if (type === 'track' && artist) {
-    let html = explicitBadge(item) + `<span class="clickable" data-search-type="artist" data-search-q="${escAttr(artist)}">${esc(artist)}</span>`;
+    let html = explicitBadge(item) + subLinkHtml('artist', artist, { 'artist-id': item.artist_id, provider });
     // Separator and album in one span so a narrow song row can drop both and not
     // leave a dangling " · " behind the artist name.
-    if (album) html += `<span class="sub-album"> · <span class="clickable" data-search-type="album" data-search-q="${escAttr(album)}">${esc(album)}</span></span>`;
+    if (album) {
+      html += `<span class="sub-album"> · ${subLinkHtml('album', album, {
+        'album-id': item.album_id, 'artist-id': item.artist_id, artist, provider, image: item.image,
+      })}</span>`;
+    }
     return html;
   }
   if ((type === 'album' || type === 'episode') && artist) {
-    return explicitBadge(item) + `<span class="clickable" data-search-type="artist" data-search-q="${escAttr(artist)}">${esc(artist)}</span>`;
+    const id = type === 'album' ? item.artist_id : '';
+    return explicitBadge(item) + subLinkHtml('artist', artist, { 'artist-id': id, provider });
   }
   // An artist's `artist` field repeats its own name, so the subtitle read
   // "Daft Punk / Daft Punk". The useful line there is what the card IS.
@@ -325,6 +332,54 @@ export function restoreSearch() {
   renderBrowse();
 }
 
+// ── A search opened from a link has a history entry of its own ──
+// "Show artist", "Show album" and the names under a title used to replace the query in
+// place: Back then left the search the user came from. The entry being left keeps its
+// query, type and scroll; the new one keeps its own, so Back and Forward both restore.
+// `origin` (spotify.js detailOrigin) describes the detail just closed for this search. One
+// opened from another page leaves us on THAT page's entry, and an open genre chart has its
+// own: both stay as they are and the search goes on top. Painted onto them instead, the next
+// Back found Search already on screen and did nothing. A layer's spent entry (its layer was
+// typed over long ago) becomes the entry of the results.
+export function pushSearchEntry(q, type, origin) {
+  const st = history.state;
+  if (store.currentPage !== 'search') return false;
+  const foreign = !!(origin && origin.source);
+  if (st && (st.page === 'search' || (st.layer && !foreign && !store.genreOpen))) {
+    const cur = $('#searchInput').value;
+    if (cur === q && store.searchType === type) return false;
+    const y = origin ? origin.y : Math.round(window.scrollY);
+    history.replaceState({ page: 'search', search: { q: cur, type: store.searchType, y } }, '');
+  }
+  history.pushState({ page: 'search', search: { q, type, y: 0 } }, '');
+  window.scrollTo(0, 0);   // after pushState: the entry left behind keeps its place
+  return true;
+}
+
+// The router's popstate lands on such an entry while Search is on screen.
+export async function restoreSearchEntry(s) {
+  if (!s || typeof s.q !== 'string') return;
+  const input = $('#searchInput');
+  const type = s.type || 'all';
+  const y = Number(s.y) || 0;
+  if (input.value === s.q && store.searchType === type) { window.scrollTo(0, y); return; }
+  clearTimeout(store.searchTimeout);
+  input.value = s.q;
+  $('#searchClear').style.display = s.q ? 'block' : 'none';
+  hideRecognizeResult();
+  setSearchType(type);
+  saveSearchState();
+  // The import banner belongs to a pasted link: gone for a plain query, back for the link.
+  const { refreshBanner } = await import('./playlistimport.js');
+  if (input.value !== s.q) return;
+  if (refreshBanner()) return;
+  if (!s.q.trim()) { _cancelSearch(); renderBrowse(); return; }
+  // A mix search is slow and rate-limited: Back never runs one.
+  if (type === 'mix') { _revealActiveType(); _showMixIdle(s.q); return; }
+  await doSearch();
+  if (y && input.value === s.q) window.scrollTo(0, y);
+}
+
 // ── Recent searches (localStorage, last ~8 distinct queries) ──
 // They used to be chips shown only while the box was focused, which on a phone
 // meant "only with the keyboard up". The list now belongs to the empty-state
@@ -502,9 +557,19 @@ export function closeGenre(fromPopstate) {
 function openGenre(id, name) {
   // Without an entry of its own, Back was swallowed here for good: the router's
   // anti-exit guard pushes the popped item straight back.
-  history.pushState({ layer: 'genre' }, '');
+  history.pushState({ layer: 'genre', genre: { id, name } }, '');
   window.scrollTo(0, 0);   // after pushState: the entry left behind keeps its own position
   return _loadGenre(id, name);
+}
+
+// Back from a search opened over the chart: the router landed on the chart's own entry.
+export function reopenGenre(g) {
+  clearTimeout(store.searchTimeout);
+  $('#searchInput').value = '';
+  $('#searchClear').style.display = 'none';
+  hideRecognizeResult();
+  import('./playlistimport.js').then(m => m.hideBanner());
+  return _loadGenre(g.id, g.name);
 }
 
 async function _loadGenre(id, name) {

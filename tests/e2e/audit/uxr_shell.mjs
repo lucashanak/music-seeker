@@ -138,7 +138,7 @@ async function run(vp) {
     check('SHELL-14 Edit / Reset password / Delete are labelled buttons', ['Edit', 'Reset password', 'Delete'].every((t) => um.btns.some((b) => b.t === t)), um.btns.map((b) => b.t).join(', '));
     check('SHELL-14 … of at least 40 px on a touch screen', !touch || um.btns.every((b) => b.h >= 40), `${um.btns.map((b) => b.h).join(', ')}; pointer coarse=${um.coarse}`);
     check('SHELL-14 the Admin checkbox sits by its label', um.adminBox < 40, `${um.adminBox} px wide`);
-    check('SHELL-14 Lidarr is named as such', /Lidarr \(torrents\)/.test(um.tags) && !/Torrent/.test(um.tags), um.tags.replace(/\s+/g, ' ').slice(0, 120));
+    check('SHELL-14 Lidarr is named as such', /Lidarr/.test(um.tags) && !/torrent/i.test(um.tags), um.tags.replace(/\s+/g, ' ').slice(0, 120));
     await page.evaluate(() => [...document.querySelectorAll('#usersList .user-perm-edit')].find((b) => b.textContent.trim() === 'Edit' && b.dataset.username === 'zz-uxr-shell-other').click());
     await page.waitForSelector('#epSave', { timeout: 8000 });
     const dlg = await page.evaluate(async () => {

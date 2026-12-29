@@ -976,6 +976,14 @@ async function importForBanner(url, key, gen) {
   }
 }
 
+// For a query put back by history (search.js restoreSearchEntry), which fires no `input`:
+// true when the box holds a link and the banner speaks for it, so nothing is to be searched.
+export function refreshBanner() {
+  onSearchInputChanged();
+  const el = bannerEl();
+  return !!el && el.style.display !== 'none';
+}
+
 // ── Init (called from app.js) ──
 export function init() {
   const input = $('#searchInput');
