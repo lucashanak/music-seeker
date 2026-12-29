@@ -6,6 +6,7 @@ import { apiJson } from './api.js';
 import { openModal } from './downloads.js';
 import { renderResults, checkLibrary, addCardKebabs, cardPlayBtn, cardDlBtn, cardRadioBtn, cardFavBtn, cardSubHtml } from './search.js';
 import { wasLongPress } from './contextmenu.js';
+import { errorSentence, renderErrorState } from './errorstate.js';
 
 // Curated quick-access genre chips for zouk-family discovery. A tag page is
 // served by the backend's musicmeta facade (Last.fm while it answers, mined
@@ -46,7 +47,7 @@ export async function loadTags() {
       chip.addEventListener('click', () => loadTagResults(chip.dataset.tag));
     });
   } catch (e) {
-    cloud.innerHTML = `<div class="empty-state"><p>${e.message || 'Failed to load tags'}</p></div>`;
+    renderErrorState(cloud, { what: 'genres', err: e, retry: () => loadTags() });
   }
 }
 
@@ -122,7 +123,7 @@ export async function loadTagResults(tag, type, append) {
     _waiting = store.tagHasMore && ((!!novelty && added < FILTER_ROWS) || !scrolls);
   } catch (e) {
     if (gen !== _tagGen) return;
-    error = e.message || 'Failed to load';
+    error = errorSentence(e, `“${tag}”`);
     _waiting = true;
   }
   store.tagLoading = false;

@@ -171,7 +171,8 @@ async function run(vp) {
     answer = 500;
     await page.click('.job-cancel'); await wait(500);
     check('a failed cancel says so', /could not cancel/i.test(await toast()), await toast());
-    await page.click('#clearHistory'); await wait(500);
+    await page.click('#clearHistory'); await wait(300);
+    await page.click('.confirm-ok').catch(() => {}); await wait(500);   // Clear History asks first since uxr-shell (SHELL-6)
     check('a failed clear says so', /could not clear/i.test(await toast()), await toast());
     answer = 200;
     await page.click('#panelClose'); await wait(600);
@@ -231,12 +232,19 @@ async function run(vp) {
 
     // ── feedback, with a capture that never ends ──
     await page.route('**/vendor/snapdom.mjs*', (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body: 'export const snapdom = () => new Promise(() => {});' }));
-    await page.focus('#feedbackFab');
-    await page.evaluate(() => document.querySelector('#feedbackFab').click());
-    await wait(400);
-    const lab = await page.evaluate(() => getComputedStyle(document.querySelector('#feedbackFab'), '::before').content);
-    check('the feedback button says it is preparing', /preparing/i.test(lab), lab);
-    await shot('feedback-busy');
+    // Since uxr-shell the floating button exists only on a wide mouse-driven window; elsewhere
+    // the report starts from Settings › Account and goes without a screenshot.
+    const fabShown = await page.evaluate(() => { const f = document.querySelector('#feedbackFab'); return !!f && getComputedStyle(f).display !== 'none'; });
+    if (fabShown) {
+      await page.focus('#feedbackFab');
+      await page.evaluate(() => document.querySelector('#feedbackFab').click());
+      await wait(400);
+      const lab = await page.evaluate(() => getComputedStyle(document.querySelector('#feedbackFab'), '::before').content);
+      check('the feedback button says it is preparing', /preparing/i.test(lab), lab);
+      await shot('feedback-busy');
+    } else {
+      await page.evaluate(() => { const b = document.querySelector('#accountFeedbackBtn'); b.focus(); b.click(); });
+    }
     const up = await page.waitForSelector('.fb-submit', { timeout: 9000 }).then(() => true, () => false);
     check('the form opens although the capture hangs', up);
     if (up) {
@@ -247,7 +255,7 @@ async function run(vp) {
       await page.mouse.click(5, 5); await wait(300);
       check('a tap outside keeps the draft', await page.evaluate(() => document.querySelector('input.fb-title')?.value === 'draft'));
       await page.click('.fb-cancel').catch(() => {}); await wait(500);
-      check('focus returns to the feedback button', await page.evaluate(() => document.activeElement?.id === 'feedbackFab'));
+      check('focus returns to the feedback button', await page.evaluate((id) => document.activeElement?.id === id, fabShown ? 'feedbackFab' : 'accountFeedbackBtn'));
     }
 
     // ── the admin view, faked ──
