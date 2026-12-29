@@ -175,6 +175,7 @@
 .dd-row-bpm { width: 26px; text-align: right; font-variant-numeric: tabular-nums; }
 .dd-row-key { width: 28px; font-weight: 600; }
 .dd-row-acts { flex: none; display: flex; gap: 4px; }
+.dd-row-more { display: none; }
 .dd-chip {
   display: inline-block; margin-left: 4px; padding: 1px 5px; border-radius: 4px; vertical-align: 1px;
   font-size: 9.5px; font-weight: 700; background: var(--bg-elevated); color: var(--text-muted);
@@ -252,14 +253,31 @@
   .dd-list { overflow: visible; flex: none; min-height: 0; }
   .dd-tabs { overflow-x: auto; }
   .dd-tabs button { padding: 10px 2px; font-size: 11px; }
-  .dd-row { flex-wrap: wrap; }
-  .dd-row-main { flex-basis: 55%; }
+  /* One line a row: the primary action (Next; Load in Manual), the headphones and ⋯,
+     which opens the row's other buttons on a line of their own (deskbrowser.js). The
+     row number gives way so the title keeps its room next to tempo, key and energy. */
+  .dd-row { gap: 6px; padding: 6px 4px; }
   .dd-row-acts { margin-left: auto; }
-  .dd-row-acts .dd-btn { min-height: 34px; min-width: 34px; }
+  .dd-row-acts .dd-btn { min-height: 40px; min-width: 40px; }
+  .dd-row-acts [data-act="cue"] { order: 1; }
+  .dd-row-more { display: inline-flex; order: 2; font-size: 15px; }
+  #djDesk:not(.dd-manual) .dd-row:not(.dd-row-open) .dd-row-acts [data-act="load"],
+  #djDesk.dd-manual .dd-row:not(.dd-row-open) .dd-row-acts [data-act="next"],
+  .dd-row:not(.dd-row-open) .dd-row-acts [data-act="add"] { display: none; }
+  .dd-row-open { flex-wrap: wrap; }
+  .dd-row-open .dd-row-acts { flex-basis: 100%; justify-content: flex-end; }
+  .dd-row-more[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
   .dd-rows { overflow: visible; flex: none; }
-  .dd-row { gap: 8px; padding: 6px 4px; }
-  .dd-row-meta .dd-row-key, .dd-row-meta .energy-badge { display: none; }
-  .dd-row-pos { width: 16px; }
+  .dd-row-meta { gap: 5px; }
+  .dd-row-bpm { width: 20px; }
+  .dd-row-key { width: 24px; }
+  .dd-row-meta .energy-badge { display: inline-flex; }
+  .dd-row-pos { display: none; }
+}
+/* A narrow phone: the BPM number gives way before the length (the order the track lists
+   follow), so the title keeps ~110 px. */
+@media (max-width: 380px) {
+  .dd-row-bpm { display: none; }
 }
 
 /* ── control from another device ── */

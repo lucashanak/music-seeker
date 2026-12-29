@@ -63,7 +63,7 @@
     </div>
 
     <section class="dd-list" id="ddBrowser" aria-label="Tracks">
-      <div class="dd-tabs" id="ddTabs" role="tablist"><button type="button" role="tab" data-tab="queue" aria-selected="true">Queue</button><button type="button" role="tab" data-tab="suggest" aria-selected="false">Suggestions</button><button type="button" role="tab" data-tab="playlists" aria-selected="false">Playlists</button><button type="button" role="tab" data-tab="library" aria-selected="false">Library</button><button type="button" role="tab" data-tab="search" aria-selected="false">Search</button><button type="button" role="tab" data-tab="played" aria-selected="false">Played</button></div>
+      <div class="dd-tabs" id="ddTabs" role="tablist"><button type="button" role="tab" id="ddTab-queue" aria-controls="ddQueue" data-tab="queue" aria-selected="true">Queue</button><button type="button" role="tab" id="ddTab-suggest" aria-controls="ddSuggest" data-tab="suggest" aria-selected="false">Suggestions</button><button type="button" role="tab" id="ddTab-playlists" aria-controls="ddOther" data-tab="playlists" aria-selected="false">Playlists</button><button type="button" role="tab" id="ddTab-library" aria-controls="ddOther" data-tab="library" aria-selected="false">Library</button><button type="button" role="tab" id="ddTab-search" aria-controls="ddOther" data-tab="search" aria-selected="false">Search</button><button type="button" role="tab" id="ddTab-played" aria-controls="ddOther" data-tab="played" aria-selected="false">Played</button></div>
       <div class="dd-bar" data-for="suggest" hidden>
         <label>From <select id="ddPool"><option value="queue">Queue</option><option value="playlist">This playlist</option><option value="lists">Chosen playlists</option><option value="library">Library</option></select></label>
         <label>Tempo <select id="ddFTempo"><option value="0">Any</option><option value="3">±3 %</option><option value="6">±6 %</option><option value="10">±10 %</option></select></label>
@@ -79,9 +79,9 @@
       <div class="dd-bar" data-for="library" hidden><input type="search" id="ddLibFilter" placeholder="Filter library" aria-label="Filter library"></div>
       <div class="dd-bar" data-for="search" hidden><form id="ddSearchForm"><input type="search" id="ddSearchQ" placeholder="Search tracks" aria-label="Search tracks"><button class="dd-btn dd-mini" type="submit">Search online</button></form></div>
       <div class="dd-list-sub" id="ddListSub" aria-live="polite"></div>
-      <div class="dd-rows" id="ddQueue" role="list"></div>
-      <div class="dd-rows" id="ddSuggest" role="list" hidden></div>
-      <div class="dd-rows" id="ddOther" role="list" hidden></div>
+      <div class="dd-rows" id="ddQueue" role="tabpanel" aria-labelledby="ddTab-queue"></div>
+      <div class="dd-rows" id="ddSuggest" role="tabpanel" aria-labelledby="ddTab-suggest" hidden></div>
+      <div class="dd-rows" id="ddOther" role="tabpanel" aria-labelledby="ddTab-playlists" hidden></div>
     </section>
   </div>
 

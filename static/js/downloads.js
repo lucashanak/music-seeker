@@ -347,6 +347,7 @@ export async function refreshJobs() {
   $('#jobsBadge').textContent = active.length || '';
   const mobileBadge = $('#jobsBadgeMobile');
   if (mobileBadge) mobileBadge.textContent = active.length || '';
+  $('#clearHistory').style.display = jobs.some(j => !_ACTIVE.has(j.status)) ? '' : 'none';
   if (!jobs.length) { _renderJobsEmpty(); return; }
   const finished = jobs.filter(j => !_ACTIVE.has(j.status));
   const html = _jobsGroup('In progress', active) + _jobsGroup('Finished', finished);

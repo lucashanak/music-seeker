@@ -255,6 +255,7 @@ async function closeDeskUi(page) {
 }
 async function clickRow(page, qi, act) {
   const b = page.locator(`#ddQueue .dd-row[data-qi="${qi}"] button[data-act="${act}"]`);
+  if (!(await b.isVisible())) await page.click(`#ddQueue .dd-row[data-qi="${qi}"] [data-act="more"]`);   // phone
   await b.scrollIntoViewIfNeeded();
   await b.click();
 }
@@ -512,7 +513,8 @@ const scenarios = {
           const sels = ['#ddClose', '#ddMode button[data-v="auto"]', '#ddMode button[data-v="manual"]', '#ddMixNow', '#ddMixPhrase', '#ddXfader',
             '#ddDeckA [data-act="play"]', '#ddDeckB [data-act="play"]', '#ddDeckA [data-act="pfl"]', '#ddDeckB [data-act="pfl"]',
             '#ddDeckA [data-act="sync"]', '#ddDeckA .dd-pitch-range', '#ddCueVol', '#ddCueMix',
-            '#ddQueue .dd-row [data-act="load"]', '#ddQueue .dd-row [data-act="cue"]'];
+            // A phone keeps Load behind the row's ⋯ (Next is its one action).
+            vw <= 640 ? '#ddQueue .dd-row [data-act="more"]' : '#ddQueue .dd-row [data-act="load"]', '#ddQueue .dd-row [data-act="cue"]'];
           const bad = [];
           for (const sel of sels) {
             const el = document.querySelector(sel);

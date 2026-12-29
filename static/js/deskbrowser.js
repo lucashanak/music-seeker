@@ -27,6 +27,10 @@ let libText = '', searchText = '', online = null, onlineFor = '';
 const src = new Map();       // source key → { items, error, loading, at }
 const SRC_TTL = 60 * 1000;
 let hydratedQueue = null, hydratedLen = 0;
+// Phones show one action per row (Next, or Load in Manual) plus the headphones; ⋯ opens
+// the row's other buttons on a line of their own. The open row is remembered by song so a
+// redraw keeps it open; a desk wider than a phone never shows ⋯ (CSS).
+let openKey = null;
 
 function changed() { rev++; render(); }
 
@@ -100,12 +104,14 @@ function rowHtml(item, { qi = -1, ref = null, pos = '', chips = [], info, loaded
       <button class="dd-btn dd-mini" type="button" data-act="load" title="Load onto the free deck">Load</button>
       <button class="dd-btn dd-mini dd-ic" type="button" data-act="cue" title="Listen in the headphones" aria-label="Listen in the headphones">${HP_SVG}</button>
       <button class="dd-btn dd-mini" type="button" data-act="next" title="Play this next">Next</button>${add}`;
+  const open = !!acts && openKey === `${tab}|${pool.songKey(item)}`;
+  const more = acts ? `<button class="dd-btn dd-mini dd-ic dd-row-more" type="button" data-act="more" aria-expanded="${open}" title="More actions" aria-label="More actions">&#8943;</button>` : '';
   const id = ref == null ? `data-qi="${qi}"` : `data-ref="${ref}"`;
-  return `<div class="dd-row${now ? ' is-now' : ''}${next ? ' is-next' : ''}${deck ? ' is-loaded' : ''}" role="listitem" ${id}>
+  return `<div class="dd-row${now ? ' is-now' : ''}${next ? ' is-next' : ''}${deck ? ' is-loaded' : ''}${open ? ' dd-row-open' : ''}" role="listitem" ${id}>
     <span class="dd-row-pos">${pos}</span>
     <div class="dd-row-main"><div class="dd-row-name">${esc(item.name || '')}</div><div class="dd-row-sub">${esc(item.artist || '')}${tags.length ? ' ' + tags.join('') : ''}</div></div>
     <span class="dd-row-meta">${bpm != null ? `<span class="dd-row-bpm">${Math.round(Number(bpm))}</span>` : '<span class="dd-row-bpm dd-dim">–</span>'}<span class="dd-row-key">${d && d.camelot ? esc(d.camelot) : ''}</span>${meter}<span class="track-len">${trackLength(item)}</span></span>
-    <span class="dd-row-acts">${acts}</span>
+    <span class="dd-row-acts">${acts}${more}</span>
   </div>`;
 }
 
@@ -113,7 +119,8 @@ function paint(el, rows, total, empty) {
   if (!el) return;
   const top = el.scrollTop;
   const more = total > rows.length ? `<button class="dd-btn dd-more" type="button" data-more>Show more (${total - rows.length})</button>` : '';
-  el.innerHTML = rows.length ? rows.join('') + more : `<p class="dd-empty">${esc(empty)}</p>`;
+  // The box is the tab's panel; the rows are a list inside it.
+  el.innerHTML = rows.length ? `<div class="dd-rows-list" role="list">${rows.join('')}</div>${more}` : `<p class="dd-empty">${esc(empty)}</p>`;
   el.scrollTop = top;
 }
 
@@ -280,6 +287,8 @@ function syncControls(f, kind) {
   });
   $$('#ddBrowser [data-for]').forEach((el) => { el.hidden = el.dataset.for !== tab; });
   const q = $('#ddQueue'), s = $('#ddSuggest'), o = $('#ddOther');
+  // One panel serves Playlists, Library, Search and Played: it is named by whichever is chosen.
+  if (o && tab !== 'queue' && tab !== 'suggest') o.setAttribute('aria-labelledby', `ddTab-${tab}`);
   if (q) q.hidden = tab !== 'queue';
   if (s) s.hidden = tab !== 'suggest';
   if (o) o.hidden = tab === 'queue' || tab === 'suggest';
@@ -324,7 +333,7 @@ function settingsChanged() {
 }
 
 function select(t) {
-  tab = t; shown = pool.PAGE;
+  tab = t; shown = pool.PAGE; openKey = null;
   changed();
 }
 
@@ -351,8 +360,29 @@ function onClick(e) {
   const idx = ref == null ? parseInt(row.dataset.qi, 10) : null;
   const item = ref == null ? env().queue[idx] : drawn[parseInt(ref, 10)];
   if (!item) return;
+  if (btn.dataset.act === 'more') { toggleMore(row, btn, item); return; }
+  if (openKey) closeMore(row.parentElement);
   const at = idx ?? queueIndexOf(item);
   host.act(btn.dataset.act, item, at >= 0 ? at : null);
+}
+
+function closeMore(list) {
+  openKey = null;
+  for (const r of $$('.dd-row-open', list)) {
+    r.classList.remove('dd-row-open');
+    r.querySelector('[data-act="more"]')?.setAttribute('aria-expanded', 'false');
+  }
+}
+
+/** ⋯ on a phone row: show or hide the row's other buttons. Done on the row itself (a
+ *  redraw would take the focus off the ⋯ just pressed); one row is open at a time. */
+function toggleMore(row, btn, item) {
+  const open = !row.classList.contains('dd-row-open');
+  closeMore(row.parentElement);
+  if (!open) return;
+  openKey = `${tab}|${pool.songKey(item)}`;
+  row.classList.add('dd-row-open');
+  btn.setAttribute('aria-expanded', 'true');
 }
 
 /** Something mirrored from another device changed: redraw. */
