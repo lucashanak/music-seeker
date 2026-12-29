@@ -956,6 +956,12 @@ export function updatePlayPauseIcon(playing) {
   $('#playPauseIcon').innerHTML = playing ? pausePath : playPath;
   const fpIcon = $('#fpPlayPauseIcon');
   if (fpIcon) fpIcon.innerHTML = playing ? pausePath : playPath;
+  // The button's name follows what a press does (it said "Play" while playing).
+  const label = playing ? 'Pause' : 'Play';
+  for (const sel of ['#playerPlayPause', '#fpPlayPause']) {
+    const b = $(sel);
+    if (b) { b.title = label; b.setAttribute?.('aria-label', label); }
+  }
 }
 
 // ── Resolve Item Tracks (album/artist → track list) ──
