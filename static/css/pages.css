@@ -452,8 +452,10 @@ a.mix-src:hover { color: var(--accent); border-color: var(--accent); }
   a.mix-src { position: relative; }
   a.mix-src::after { content: ''; position: absolute; inset: -9px -4px; }
   /* The DJ name in a row's meta line: taller to the finger, same line height (its own
-     overflow would clip an ::after, so padding + negative margin as .mix-linkbtn). */
-  .mix-dj-link { padding-block: 12px; margin-block: -12px; }
+     overflow would clip an ::after, so padding + negative margin as .mix-linkbtn). The
+     meta line clips too (ellipsis): it gets the same room, its layout unchanged. */
+  .mix-dj-link { padding-block: 18px 12px; margin-block: -18px -12px; }
+  .mix-row .mix-meta { padding-block: 18px 12px; margin: -16px 0 -12px; }   /* reaches up over the plain-text title */
 }
 
 @media (max-width: 640px) {
