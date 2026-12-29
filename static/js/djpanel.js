@@ -12,7 +12,7 @@
 // the device that plays, so knobs here would only change this device's profile. The
 // one live control is the energy direction, sent as a playback command.
 
-import { $, showToast } from './utils.js';
+import { $, showToast, showConfirmModal } from './utils.js';
 import { store } from './store.js';
 import { getPlayerModule, getPlayerEngine } from './player_active.js';
 import { switchPage } from './router.js';
@@ -229,12 +229,46 @@ async function _applyEngineChange() {
   if (!el || el.value === getPlayerEngine()) return;
   if (store.remoteTarget) { el.value = getPlayerEngine(); return; } // hidden under remote control
   const next = el.value;
+  // The switch reloads the app and stops the music — say so first (it used to happen
+  // on the select's change with no warning).
+  const label = next === 'dj' ? 'DJ player' : 'Classic player';
+  const ok = await showConfirmModal(`Switch to the ${label}?`,
+    'The app reloads and playback stops for a moment. Press Play afterwards to continue where it was.',
+    { okLabel: 'Switch', danger: false });
+  if (!ok) { el.value = getPlayerEngine(); return; }
+  const wasPlaying = !!store.playerPlaying;
   try { const m = await getPlayerModule(); await m.flushQueue?.(); } catch {}
   localStorage.setItem('ms_player_engine', next);
+  // Read once by the reloaded page (_offerResumeAfterSwitch). Autoplay after a
+  // navigation is blocked without a gesture, so it offers a Play button instead.
+  try { sessionStorage.setItem(ENGINE_SWITCH_KEY, JSON.stringify({ engine: next, playing: wasPlaying, at: Date.now() })); } catch {}
   showToast('Switching player…');
   const av = new URLSearchParams(window.location.search).get('app_version')
     || localStorage.getItem('app_installed_version');
   window.location.href = window.location.origin + '/?_=' + Date.now() + (av ? '&app_version=' + av : '');
+}
+
+const ENGINE_SWITCH_KEY = 'ms_engine_switched';
+
+// After an engine switch the saved position is restored by the first Play. A toast with
+// a Play button (a user gesture, so the browser lets it start) instead of a silent stop.
+function _offerResumeAfterSwitch() {
+  let info = null;
+  try { info = JSON.parse(sessionStorage.getItem(ENGINE_SWITCH_KEY) || 'null'); sessionStorage.removeItem(ENGINE_SWITCH_KEY); } catch {}
+  if (!info || Date.now() - (info.at || 0) > 120000) return;
+  const label = info.engine === 'dj' ? 'DJ player' : 'Classic player';
+  if (!info.playing) { showToast(`Switched to the ${label}`); return; }
+  let tries = 0;
+  const offer = () => {
+    // The queue is restored after login; wait for it rather than offer Play on nothing.
+    if (!(store.playerQueue && store.playerQueue.length)) { if (++tries < 40) setTimeout(offer, 500); return; }
+    if (store.playerPlaying) return;
+    showToast(`Switched to the ${label}`, false, {
+      actionLabel: 'Play', duration: 12000,
+      onAction: () => { if (!store.playerPlaying) $('#playerPlayPause')?.click(); },
+    });
+  };
+  setTimeout(offer, 300);
 }
 
 function _isDjEngine() {
@@ -406,6 +440,7 @@ export function init() {
   $('#fpDjMoreSettings')?.addEventListener('click', openSettingsDjSection);
   $('#fpDjPreloadBtn')?.addEventListener('click', (e) => { e.stopPropagation(); _togglePreload(); });
   $('#fpPlayerEngine')?.addEventListener('change', _applyEngineChange);
+  _offerResumeAfterSwitch();
 
   // Esc is owned exclusively by router.js (synchronous flag check via window.__djPanelOpen).
   // No local keydown listener here — avoids the race where djpanel's handler fires
