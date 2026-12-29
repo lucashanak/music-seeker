@@ -373,15 +373,14 @@ export function showPlaylistPicker(playlists, { multi = true } = {}) {
     // "Add" button (it could never leave its disabled state).
     const isEmpty = !playlists.length;
     const overlay = document.createElement('div');
-    overlay.className = 'modal-overlay open';
+    overlay.className = 'modal-overlay open dlg-overlay dlg-top';
     overlay.setAttribute('aria-label', 'Add to playlist');
-    overlay.style.cssText = 'position:fixed;inset:0;z-index:999;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;backdrop-filter:blur(8px);';
     const modal = document.createElement('div');
-    modal.style.cssText = 'background:var(--bg-card);border-radius:16px;padding:20px;min-width:280px;max-width:400px;max-height:70vh;display:flex;flex-direction:column;box-shadow:0 16px 48px rgba(0,0,0,.5);';
+    modal.className = 'dlg dlg-pick';
     modal.innerHTML = `
-      <div style="font-size:15px;font-weight:600;margin-bottom:${isEmpty ? '8px' : '14px'};">Add to playlist${multi && !isEmpty ? 's' : ''}</div>
-      ${isEmpty ? `<div style="font-size:12px;color:var(--text-muted);line-height:1.5;margin-bottom:10px;">You have no playlists yet — create one to add this to.</div>` : ''}
-      <div style="overflow-y:auto;flex:1;display:flex;flex-direction:column;gap:4px;">
+      <div class="dlg-title">Add to playlist${multi && !isEmpty ? 's' : ''}</div>
+      ${isEmpty ? `<div class="dlg-text">You have no playlists yet — create one to add this to.</div>` : ''}
+      <div class="dlg-list">
         <div class="pl-pick-new" style="display:flex;align-items:center;gap:10px;padding:10px 12px;border:none;background:none;color:var(--text);border-radius:10px;cursor:pointer;text-align:left;transition:background .15s;">
           <div style="width:36px;height:36px;border-radius:6px;border:2px dashed var(--border);display:flex;align-items:center;justify-content:center;font-size:20px;color:var(--text-muted);flex-shrink:0;">+</div>
           <div style="min-width:0;flex:1;"><div style="font-size:13px;font-weight:500;">New playlist</div></div>
@@ -389,16 +388,16 @@ export function showPlaylistPicker(playlists, { multi = true } = {}) {
         ${playlists.map((p, i) => `
           <label class="pl-pick-btn" data-pl-idx="${i}" style="display:flex;align-items:center;gap:10px;padding:10px 12px;border:none;background:none;color:var(--text);border-radius:10px;cursor:pointer;text-align:left;transition:background .15s;">
             ${multi ? `<input type="checkbox" data-pl-idx="${i}" style="width:16px;height:16px;accent-color:var(--accent);flex-shrink:0;">` : ''}
-            ${p.image ? `<img src="${escAttr(p.image)}" style="width:36px;height:36px;border-radius:6px;object-fit:cover;">` : `<div style="width:36px;height:36px;border-radius:6px;background:var(--bg-elevated);display:flex;align-items:center;justify-content:center;font-size:16px;">&#9835;</div>`}
+            ${p.image ? `<img src="${escAttr(p.image)}" style="width:36px;height:36px;border-radius:6px;object-fit:cover;">` : `<div style="width:36px;height:36px;border-radius:6px;background:var(--bg-input);display:flex;align-items:center;justify-content:center;font-size:16px;">&#9835;</div>`}
             <div style="min-width:0;flex:1;">
               <div style="font-size:13px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(p.name)}</div>
               <div style="font-size:11px;color:var(--text-muted);">${p.songCount || 0} tracks</div>
             </div>
           </label>`).join('')}
       </div>
-      <div style="display:flex;gap:8px;margin-top:12px;">
-        ${multi && !isEmpty ? `<button class="pl-pick-add" style="flex:1;padding:10px;border:none;background:var(--accent);color:#000;border-radius:10px;cursor:pointer;font-size:13px;font-weight:600;" disabled>Add</button>` : ''}
-        <button class="pl-pick-cancel" style="flex:1;padding:10px;border:1px solid var(--border);background:none;color:var(--text-muted);border-radius:10px;cursor:pointer;font-size:13px;">Cancel</button>
+      <div class="dlg-actions">
+        <button class="pl-pick-cancel dlg-btn">Cancel</button>
+        ${multi && !isEmpty ? `<button class="pl-pick-add dlg-btn dlg-btn-primary" disabled>Add</button>` : ''}
       </div>
     `;
     overlay.appendChild(modal);
@@ -479,17 +478,16 @@ export function showInputModal(title, defaultValue = '', { okLabel = 'OK', place
   if (dialogOpen('input')) return Promise.resolve(null);
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
-    overlay.className = 'modal-overlay open';
+    overlay.className = 'modal-overlay open dlg-overlay dlg-top';
     overlay.setAttribute('aria-label', title);
-    overlay.style.cssText = 'position:fixed;inset:0;z-index:1000;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;backdrop-filter:blur(8px);';
     const modal = document.createElement('div');
-    modal.style.cssText = 'background:var(--bg-card);border-radius:16px;padding:20px;min-width:280px;max-width:420px;display:flex;flex-direction:column;box-shadow:0 16px 48px rgba(0,0,0,.5);';
+    modal.className = 'dlg';
     modal.innerHTML = `
-      <div style="font-size:15px;font-weight:600;margin-bottom:14px;">${esc(title)}</div>
-      <input type="text" class="input-modal-field" placeholder="${esc(placeholder)}" aria-label="${escAttr(placeholder || title)}" style="padding:11px 12px;border:1px solid var(--border);background:var(--bg-elevated);color:var(--text);border-radius:10px;font-size:14px;outline:none;">
-      <div style="display:flex;gap:8px;margin-top:14px;">
-        <button class="input-modal-ok" style="flex:1;padding:10px;border:none;background:var(--accent);color:#000;border-radius:10px;cursor:pointer;font-size:13px;font-weight:600;">${esc(okLabel)}</button>
-        <button class="input-modal-cancel" style="flex:1;padding:10px;border:1px solid var(--border);background:none;color:var(--text-muted);border-radius:10px;cursor:pointer;font-size:13px;">Cancel</button>
+      <div class="dlg-title">${esc(title)}</div>
+      <input type="text" class="input-modal-field dlg-field" placeholder="${esc(placeholder)}" aria-label="${escAttr(placeholder || title)}">
+      <div class="dlg-actions">
+        <button class="input-modal-cancel dlg-btn">Cancel</button>
+        <button class="input-modal-ok dlg-btn dlg-btn-primary">${esc(okLabel)}</button>
       </div>`;
     overlay.appendChild(modal);
     document.body.appendChild(overlay);
@@ -524,18 +522,17 @@ export function showPlaylistFormModal({ title = 'Playlist', name = '', descripti
   if (dialogOpen('playlistForm')) return Promise.resolve(null);
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
-    overlay.className = 'modal-overlay open';
+    overlay.className = 'modal-overlay open dlg-overlay dlg-top';
     overlay.setAttribute('aria-label', title);
-    overlay.style.cssText = 'position:fixed;inset:0;z-index:1000;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;backdrop-filter:blur(8px);';
     const modal = document.createElement('div');
-    modal.style.cssText = 'background:var(--bg-card);border-radius:16px;padding:20px;min-width:280px;max-width:420px;display:flex;flex-direction:column;box-shadow:0 16px 48px rgba(0,0,0,.5);';
+    modal.className = 'dlg';
     modal.innerHTML = `
-      <div style="font-size:15px;font-weight:600;margin-bottom:14px;">${esc(title)}</div>
-      <input type="text" class="pl-form-name" placeholder="Playlist name" aria-label="Playlist name" style="padding:11px 12px;border:1px solid var(--border);background:var(--bg-elevated);color:var(--text);border-radius:10px;font-size:14px;outline:none;">
-      <textarea class="pl-form-desc" rows="3" placeholder="Description (optional)" aria-label="Description (optional)" style="margin-top:10px;padding:11px 12px;border:1px solid var(--border);background:var(--bg-elevated);color:var(--text);border-radius:10px;font-size:14px;outline:none;resize:vertical;font-family:inherit;"></textarea>
-      <div style="display:flex;gap:8px;margin-top:14px;">
-        <button class="pl-form-ok" style="flex:1;padding:10px;border:none;background:var(--accent);color:#000;border-radius:10px;cursor:pointer;font-size:13px;font-weight:600;">${esc(okLabel)}</button>
-        <button class="pl-form-cancel" style="flex:1;padding:10px;border:1px solid var(--border);background:none;color:var(--text-muted);border-radius:10px;cursor:pointer;font-size:13px;">Cancel</button>
+      <div class="dlg-title">${esc(title)}</div>
+      <input type="text" class="pl-form-name dlg-field" placeholder="Playlist name" aria-label="Playlist name">
+      <textarea class="pl-form-desc dlg-field" rows="3" placeholder="Description (optional)" aria-label="Description (optional)"></textarea>
+      <div class="dlg-actions">
+        <button class="pl-form-cancel dlg-btn">Cancel</button>
+        <button class="pl-form-ok dlg-btn dlg-btn-primary">${esc(okLabel)}</button>
       </div>`;
     overlay.appendChild(modal);
     document.body.appendChild(overlay);
@@ -575,19 +572,16 @@ export function showConfirmModal(title, message = '', { okLabel = 'Delete', dang
   if (dialogOpen('confirm')) return Promise.resolve(false);
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
-    overlay.className = 'modal-overlay open';
+    overlay.className = 'modal-overlay open dlg-overlay dlg-top';
     overlay.setAttribute('aria-label', title);
-    overlay.style.cssText = 'position:fixed;inset:0;z-index:1000;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;backdrop-filter:blur(8px);';
     const modal = document.createElement('div');
-    modal.style.cssText = 'background:var(--bg-card);border-radius:16px;padding:20px;min-width:280px;max-width:420px;display:flex;flex-direction:column;box-shadow:0 16px 48px rgba(0,0,0,.5);';
-    const okBg = danger ? 'var(--danger-fill)' : 'var(--accent)';
-    const okColor = danger ? '#fff' : '#000';
+    modal.className = 'dlg';
     modal.innerHTML = `
-      <div style="font-size:15px;font-weight:600;margin-bottom:${message ? '10px' : '14px'};">${esc(title)}</div>
-      ${message ? `<div style="font-size:13px;color:var(--text-muted);line-height:1.5;white-space:pre-line;">${esc(message)}</div>` : ''}
-      <div style="display:flex;gap:8px;margin-top:16px;">
-        <button class="confirm-ok" style="flex:1;padding:10px;border:none;background:${okBg};color:${okColor};border-radius:10px;cursor:pointer;font-size:13px;font-weight:600;">${esc(okLabel)}</button>
-        <button class="confirm-cancel" style="flex:1;padding:10px;border:1px solid var(--border);background:none;color:var(--text-muted);border-radius:10px;cursor:pointer;font-size:13px;">Cancel</button>
+      <div class="dlg-title">${esc(title)}</div>
+      ${message ? `<div class="dlg-text dlg-text-lines">${esc(message)}</div>` : ''}
+      <div class="dlg-actions">
+        <button class="confirm-cancel dlg-btn">Cancel</button>
+        <button class="confirm-ok dlg-btn ${danger ? 'dlg-btn-danger' : 'dlg-btn-primary'}">${esc(okLabel)}</button>
       </div>`;
     overlay.appendChild(modal);
     document.body.appendChild(overlay);

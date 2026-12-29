@@ -48,17 +48,17 @@ async function _build(resolve) {
   const modes = sup.modes.length ? [...sup.modes, 'off'] : [];
 
   const ov = document.createElement('div');
-  ov.className = 'cuesetup-ov';
+  ov.className = 'cuesetup-ov dlg-overlay dlg-top';
   ov.innerHTML = `
-    <div class="cuesetup" role="dialog" aria-modal="true" aria-labelledby="cuesetupTitle">
+    <div class="cuesetup dlg" role="dialog" aria-modal="true" aria-labelledby="cuesetupTitle">
       <div class="cuesetup-head">
-        <div class="cuesetup-title" id="cuesetupTitle">Headphone cue</div>
+        <div class="cuesetup-title dlg-title" id="cuesetupTitle">Headphone cue</div>
         <button type="button" class="cuesetup-x" data-r="x" aria-label="Close">&times;</button>
       </div>
       <div class="cuesetup-body" data-r="body"></div>
-      <div class="cuesetup-foot">
-        <button type="button" class="cuesetup-btn" data-r="cancel">Cancel</button>
-        <button type="button" class="cuesetup-btn cuesetup-primary" data-r="save">Save</button>
+      <div class="cuesetup-foot dlg-actions">
+        <button type="button" class="dlg-btn" data-r="cancel">Cancel</button>
+        <button type="button" class="cuesetup-primary dlg-btn dlg-btn-primary" data-r="save">Save</button>
       </div>
     </div>`;
   const R = {};

@@ -443,10 +443,15 @@ function _setBehindInert(on) {
   for (const sel of _BEHIND) { const el = $(sel); if (el) el.inert = on; }
 }
 
-function _focusInto(fp) {
+// The header buttons have `transition: all`, so they inherit the player's visibility only a
+// painted frame later than it is set. A desktop window whose first frame took longer than
+// the delay refused the focus, and with the page behind inert it was nowhere. So, as in
+// downloads.js _focusPlay: ask until something in the player has it.
+export function focusInto(fp, tries = 20) {
   setTimeout(() => {
     if (!_onTop() || fp.contains(document.activeElement)) return;
     $('#fpClose').focus({ preventScroll: true });
+    if (tries && !fp.contains(document.activeElement)) focusInto(fp, tries - 1);
   }, _FOCUS_DELAY_MS);
 }
 
@@ -481,7 +486,7 @@ export function openFullPlayer() {
   $('#fullPlayer').classList.add('open');
   store.fullPlayerOpen = true;
   _setBehindInert(true);
-  _focusInto($('#fullPlayer'));
+  focusInto($('#fullPlayer'));
   // Populate desktop inline queue
   if (window.innerWidth > 640) {
     renderQueueInto($('#fpQueueList'));

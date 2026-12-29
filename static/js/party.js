@@ -332,24 +332,25 @@ function clearSession() {
 function buildOverlay() {
   overlay = document.createElement('div');
   overlay.id = 'partyOverlay';
-  overlay.style.cssText = 'position:fixed;inset:0;z-index:1000;background:rgba(0,0,0,.72);display:none;align-items:center;justify-content:center;backdrop-filter:blur(8px);';
+  overlay.className = 'dlg-overlay dlg-top';   // not .modal-overlay: router.js closes those itself
+  overlay.style.display = 'none';
   overlay.innerHTML = `
-    <div class="party-modal" style="background:var(--bg-card);border-radius:18px;width:min(460px,94vw);max-height:88vh;display:flex;flex-direction:column;box-shadow:0 18px 56px rgba(0,0,0,.55);overflow:hidden;">
+    <div class="party-modal dlg dlg-flush">
       <div style="display:flex;align-items:center;gap:10px;padding:16px 18px;border-bottom:1px solid var(--border);">
         <span id="partyDot" class="party-dot"></span>
         <div style="flex:1;min-width:0;">
-          <div style="font-size:15px;font-weight:700;">Party recognition</div>
+          <div class="dlg-title">Party recognition</div>
           <div id="partyStatus" style="font-size:12px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Idle</div>
         </div>
         <span id="partyCount" style="font-size:12px;color:var(--accent);font-weight:600;"></span>
         <button id="partyClose" aria-label="Close" style="width:40px;height:40px;margin:-8px -10px -8px 0;flex-shrink:0;background:none;border:none;color:var(--text-muted);font-size:22px;cursor:pointer;line-height:1;">&times;</button>
       </div>
-      <button id="partyToggle" style="margin:14px 18px 6px;padding:12px;border:none;border-radius:12px;background:var(--accent);color:#000;font-size:14px;font-weight:700;cursor:pointer;">Start listening</button>
+      <button id="partyToggle" class="dlg-btn dlg-btn-primary" style="flex:none;margin:14px 18px 6px;">Start listening</button>
       <div id="partyHint" style="font-size:11px;color:var(--text-muted);padding:0 18px 8px;"></div>
       <div id="partyList" style="flex:1;overflow-y:auto;padding:6px 12px;display:flex;flex-direction:column;gap:4px;"></div>
-      <div style="display:flex;gap:8px;padding:12px 18px;border-top:1px solid var(--border);">
-        <button id="partySave" style="flex:1;padding:11px;border:none;border-radius:11px;font-size:13px;font-weight:700;cursor:pointer;" disabled>Save to playlist</button>
-        <button id="partyClear" style="padding:11px 14px;border:1px solid var(--border);border-radius:11px;background:none;color:var(--text-muted);font-size:13px;cursor:pointer;">Clear</button>
+      <div class="dlg-actions" style="margin:0;padding:12px 18px;border-top:1px solid var(--border);">
+        <button id="partyClear" class="dlg-btn">Clear</button>
+        <button id="partySave" class="dlg-btn dlg-btn-primary" disabled>Save to playlist</button>
       </div>
     </div>`;
   document.body.appendChild(overlay);

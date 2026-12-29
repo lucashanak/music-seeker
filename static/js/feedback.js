@@ -156,36 +156,24 @@ function _downscaleToJpeg(canvas, maxWidth, maxHeight, quality) {
 function _openModal({ captureFailed = false } = {}) {
   if (dialogOpen('feedback')) return;  // one report form at a time, one history entry
   const overlay = document.createElement('div');
-  overlay.className = 'modal-overlay open';
+  overlay.className = 'modal-overlay open dlg-overlay';
   overlay.setAttribute('aria-label', 'Feedback');
-  // position/inset/display/align-items/justify-content/backdrop-filter all
-  // match .modal-overlay's own rules already, so they're not repeated here.
-  // z-index is NOT set inline: .modal-overlay is 200 (modal.css), which sits
-  // below toasts (999, utils.js) — an inline 1000 used to invert that and hide
-  // showToast() error messages (e.g. HTTP 413/429) behind this overlay.
-  // No inline `background` here either — it used to hardcode rgba(0,0,0,.6),
-  // overriding .modal-overlay's own rgba(0,0,0,.75) and making this the one
-  // visibly-lighter modal in the app. overflow-y + padding let the card scroll
-  // within the overlay on short viewports instead of clipping.
-  overlay.style.cssText = 'overflow-y:auto;padding:16px 0;';
+  // Not .dlg-top: at 200 (modal.css) it stays under the full player (201) and under the
+  // toasts (999), whose HTTP 413/429 messages are about this form.
   const modal = document.createElement('div');
-  // max-height + overflow-y: on a short viewport (phone landscape, or portrait
-  // with the iOS soft keyboard open) the ~460px-tall card used to have no
-  // height cap, clipping the heading off the top and the Send/Cancel buttons
-  // off the bottom — with the overlay itself having no overflow, those buttons
-  // were unreachable. dvh accounts for mobile browser chrome resizing the
-  // viewport.
-  modal.style.cssText = 'background:var(--bg-card);border-radius:16px;padding:20px;min-width:280px;max-width:420px;max-height:calc(100dvh - 32px);overflow-y:auto;display:flex;flex-direction:column;box-shadow:0 16px 48px rgba(0,0,0,.5);';
+  // .dlg caps the height and scrolls: on a short viewport (landscape, or the keyboard
+  // open) the heading and the Send button used to be cut off.
+  modal.className = 'dlg';
 
   const hasThumb = !!_lastScreenshot;
   modal.innerHTML = `
-    <div class="fb-heading" style="font-size:15px;font-weight:600;margin-bottom:14px;">Report a bug</div>
+    <div class="fb-heading dlg-title">Report a bug</div>
     <div style="display:flex;gap:8px;margin-bottom:14px;">
       <button type="button" class="fb-kind-btn fb-kind-bug" data-kind="bug" style="flex:1;padding:9px;border:1px solid var(--border);border-radius:10px;cursor:pointer;font-size:13px;font-weight:600;background:var(--accent);color:#000;">&#128030; Bug</button>
       <button type="button" class="fb-kind-btn fb-kind-feature" data-kind="feature" style="flex:1;padding:9px;border:1px solid var(--border);border-radius:10px;cursor:pointer;font-size:13px;font-weight:600;background:none;color:var(--text-muted);">&#10024; Feature</button>
     </div>
-    <input type="text" class="fb-title" placeholder="Short summary" aria-label="Short summary" maxlength="120" style="padding:11px 12px;border:1px solid var(--border);background:var(--bg-elevated);color:var(--text);border-radius:10px;font-size:14px;font-family:inherit;">
-    <textarea class="fb-desc" aria-label="Description" rows="4" placeholder="What happened? What did you expect?" maxlength="5000" style="margin-top:10px;padding:11px 12px;border:1px solid var(--border);background:var(--bg-elevated);color:var(--text);border-radius:10px;font-size:14px;resize:vertical;font-family:inherit;"></textarea>
+    <input type="text" class="fb-title dlg-field" placeholder="Short summary" aria-label="Short summary" maxlength="120">
+    <textarea class="fb-desc dlg-field" aria-label="Description" rows="4" placeholder="What happened? What did you expect?" maxlength="5000"></textarea>
     <div class="fb-desc-counter" style="font-size:11px;color:var(--text-muted);text-align:right;margin-top:2px;">0 / 5000</div>
     ${hasThumb ? `
     <div style="margin-top:10px;display:flex;align-items:center;gap:10px;">
@@ -196,9 +184,9 @@ function _openModal({ captureFailed = false } = {}) {
     </div>` : `
     <div style="margin-top:10px;font-size:12px;color:var(--text-muted);">${captureFailed ? 'Screenshot could not be captured — sending without one.' : 'No screenshot attached.'}</div>`}
     <div class="fb-where" style="margin-top:10px;font-size:11px;color:var(--text-muted);line-height:1.45;">Sent to the admin of this server; it may become an issue on GitHub. ${hasThumb ? 'The screenshot shows this screen (your queue and library included) — untick it to leave it out.' : ''}</div>
-    <div style="display:flex;gap:8px;margin-top:14px;">
-      <button class="fb-submit" style="flex:1;padding:10px;border:none;background:var(--accent);color:#000;border-radius:10px;cursor:pointer;font-size:13px;font-weight:600;">Send</button>
-      <button class="fb-cancel" style="flex:1;padding:10px;border:1px solid var(--border);background:none;color:var(--text-muted);border-radius:10px;cursor:pointer;font-size:13px;">Cancel</button>
+    <div class="dlg-actions">
+      <button class="fb-cancel dlg-btn">Cancel</button>
+      <button class="fb-submit dlg-btn dlg-btn-primary">Send</button>
     </div>
   `;
   overlay.appendChild(modal);
@@ -219,7 +207,7 @@ function _openModal({ captureFailed = false } = {}) {
   const updateCounter = () => { counterEl.textContent = `${descEl.value.length} / 5000`; };
   descEl.addEventListener('input', updateCounter);
   titleEl.addEventListener('input', () => {
-    titleEl.style.borderColor = 'var(--border)';
+    titleEl.style.borderColor = '';
     titleEl.removeAttribute('aria-invalid');
   });
   updateCounter();
