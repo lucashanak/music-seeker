@@ -16,7 +16,7 @@ export function subLinkHtml(type, q, attrs = {}) {
   return `<span class="clickable" tabindex="0" role="button" data-search-type="${_attr(type)}" data-search-q="${_attr(q)}"${extra}>${_attr(q)}</span>`;
 }
 
-// What a followed link (or "Show artist" / "Show album") opens, from a link's dataset
+// What a followed link (or "Go to artist" / "Go to album") opens, from a link's dataset
 // or a track: the page by id, or a search for the name.
 export function linkTarget(type, d = {}) {
   const name = d.name || '';

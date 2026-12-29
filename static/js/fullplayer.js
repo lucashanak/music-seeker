@@ -575,7 +575,7 @@ export function init() {
   $('.player-text').addEventListener('click', openFullPlayer);
 
   // ── Now-playing navigation (clickable artist/art) ──
-  // Reuse the context-menu "Show artist" / "Show album" navigation so behavior
+  // Reuse the context-menu "Go to artist" / "Go to album" navigation so behavior
   // matches the rest of the app. stopPropagation prevents the parent handlers
   // (open-full-player / full-player swipe-to-close) from also firing.
   const _navArtist = (e) => {

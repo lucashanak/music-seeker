@@ -129,8 +129,8 @@ async function closeCtxMenu(page) {
         ok(`Queue context menu: ${labels.join(', ')}`);
         if (labels.some(l => l.includes('Remove from playlist'))) ok('Has "Remove from playlist"');
         else bad('Missing "Remove from playlist"');
-        if (labels.some(l => l.includes('Add to other playlist'))) ok('Has "Add to other playlist"');
-        else bad('Missing "Add to other playlist"');
+        if (labels.some(l => l.includes('Add to playlist'))) ok('Has "Add to playlist"');
+        else bad('Missing "Add to playlist"');
       } else {
         bad('Queue context menu did not appear');
       }

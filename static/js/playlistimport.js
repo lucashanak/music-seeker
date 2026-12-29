@@ -15,6 +15,7 @@ import { getPlayerModule } from './player_active.js';
 import { showImportedPlaylist } from './spotify.js';
 import { doSearch, setSearchType } from './search.js';
 import { parseSongLink } from './songlink.js';
+import { iconLabel } from './icons.js';
 import { parseMixLink, renderMixLoading, renderMixBanner, fetchMixInfo, addMixSearchAction } from './mixlink.js';
 
 // ── Link sniffing ──
@@ -139,7 +140,7 @@ function renderBanner(data) {
     </div>
     <div class="import-banner-actions">
       <button type="button" class="import-btn import-btn-primary" data-import-act="play">&#9654; Play all</button>
-      <button type="button" class="import-btn" data-import-act="queue">+ Add to queue</button>
+      <button type="button" class="import-btn" data-import-act="queue">${iconLabel('queueAdd', 'Add all to queue')}</button>
       <button type="button" class="import-btn" data-import-act="open">Open</button>
       <button type="button" class="import-btn" data-import-act="download">Download all</button>
     </div>`;
@@ -306,7 +307,7 @@ function buildSaveAction(data, { hint = true } = {}) {
   if (hint) {
     const why = document.createElement('span');
     why.className = 'import-save-hint';
-    why.textContent = 'Keeps it in Library and streams it. Download All still gets the files.';
+    why.textContent = 'Keeps it in Library and streams it. Download all still gets the files.';
     wrap.appendChild(why);
   }
   if (_savedKeys.has(importKey(data))) markSaveDone(btn);

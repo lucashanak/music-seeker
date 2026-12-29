@@ -16,6 +16,7 @@ import { store } from './store.js';
 import { $, esc, escAttr, showToast, keyActivate, showInputModal, showConfirmModal, formatDuration } from './utils.js';
 import { apiJson } from './api.js';
 import { showContextMenu } from './contextmenu.js';
+import { icon } from './icons.js';
 import { dropIndex, undoPlan } from './plmdrop.js';
 import { hydrateBpmByName, bpmBadgeFor, energyBadgeFor } from './bpm.js';
 
@@ -77,7 +78,7 @@ function _build() {
         <div class="plm-pane-head">
           <select class="plm-select" aria-label="Playlist ${i + 1}"></select>
           <button type="button" class="plm-play" title="Play this playlist" aria-label="Play this playlist">&#9654;</button>
-          <button type="button" class="plm-export" title="Share for Spotify…" aria-label="Share this playlist">&#8599;</button>
+          <button type="button" class="plm-export" title="Share for Spotify…" aria-label="Share for Spotify…">${icon('share')}</button>
         </div>
         <div class="plm-pane-tools">
           <input type="search" class="plm-filter" placeholder="Filter" aria-label="Filter tracks">
@@ -288,7 +289,7 @@ function _renderPane(i) {
         </div>
         <span class="plm-meta"></span>
         <span class="plm-dur">${t.duration_ms ? formatDuration(t.duration_ms) : ''}</span>
-        <button type="button" class="plm-more" aria-label="More">&#8943;</button>
+        <button type="button" class="plm-more" title="More" aria-label="More actions">${icon('more', 18)}</button>
       </div>`);
   });
   list.innerHTML = rows.join('') || `<div class="plm-note">${tracks.length ? 'No track matches the filter.' : 'Empty — drop tracks here.'}</div>`;
@@ -366,17 +367,17 @@ function _rowMenu(i, idx, x, y) {
   const otherName = other ? _plName(other) : '';
   const sid = t.id;
   const acts = [
-    { icon: '&#9654;', label: 'Play from here', onClick: () => _play(i, idx) },
-    { icon: '&#8593;', label: 'Move to top', disabled: idx === 0, onClick: () => _transfer(id, idx, sid, id, 0, 'move') },
-    { icon: '&#8595;', label: 'Move to bottom', disabled: idx === tracks.length - 1, onClick: () => _transfer(id, idx, sid, id, null, 'move') },
+    { icon: icon('play'), label: 'Play from here', onClick: () => _play(i, idx) },
+    { icon: icon('toTop'), label: 'Move to top', disabled: idx === 0, onClick: () => _transfer(id, idx, sid, id, 0, 'move') },
+    { icon: icon('toBottom'), label: 'Move to bottom', disabled: idx === tracks.length - 1, onClick: () => _transfer(id, idx, sid, id, null, 'move') },
   ];
   if (other && String(other) !== String(id)) {
     acts.push({ divider: true });
-    acts.push({ icon: '&#8594;', label: `Move to ${otherName}`, onClick: () => _transfer(id, idx, sid, other, null, 'move') });
-    acts.push({ icon: '&#10697;', label: `Copy to ${otherName}`, onClick: () => _transfer(id, idx, sid, other, null, 'copy') });
+    acts.push({ icon: icon('moveTo'), label: `Move to ${otherName}`, onClick: () => _transfer(id, idx, sid, other, null, 'move') });
+    acts.push({ icon: icon('duplicate'), label: `Copy to ${otherName}`, onClick: () => _transfer(id, idx, sid, other, null, 'copy') });
   }
   acts.push({ divider: true });
-  acts.push({ icon: '&#10005;', label: 'Remove from playlist', danger: true, onClick: () => _remove(id, idx, sid) });
+  acts.push({ icon: icon('close'), label: 'Remove from playlist', danger: true, onClick: () => _remove(id, idx, sid) });
   showContextMenu(x, y, acts, { title: `${t.artist ? t.artist + ' – ' : ''}${t.name || ''}` });
 }
 

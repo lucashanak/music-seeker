@@ -7,6 +7,7 @@ import { apiJson } from './api.js';
 import { getPlayerModule } from './player_active.js';
 import { forgetBpmUnavailable } from './bpm.js';
 import { errorSentence } from './errorstate.js';
+import { iconLabel, paintFollow } from './icons.js';
 import { methodsFor, methodHint } from './dlmethods.js';
 import { jobMeta, jobOpenTarget, jobOpenLabel } from './jobfmt.js';
 
@@ -70,7 +71,7 @@ export function openModal(item, opts = {}) {
     const showDel = item.inLibrary && (type === 'track' || type === 'album');
     delBtn.style.display = showDel ? '' : 'none';
     delBtn.disabled = false;
-    delBtn.textContent = type === 'album' ? 'Delete Album from Library' : 'Delete from Library';
+    delBtn.textContent = type === 'album' ? 'Delete album from library' : 'Delete from library';
   }
   rememberFocus($('#downloadModal'));
   // Focus left inside by the previous open (its opener was a menu item, gone by the
@@ -89,11 +90,9 @@ export function openModal(item, opts = {}) {
   // Show follow state for artists
   const isFollowed = type === 'artist' && item.id && store.favoritedArtistIds.has(item.id);
   if (isFollowed) {
-    $('#modalFavToggle').innerHTML = '&#x2665; Unfollow';
-    $('#modalFavToggle').style.color = '#ef4444';
+    paintFollow($('#modalFavToggle'), true);
   } else if (type === 'artist') {
-    $('#modalFavToggle').innerHTML = '&#x2661; Follow';
-    $('#modalFavToggle').style.color = '';
+    paintFollow($('#modalFavToggle'), false);
   } else {
     $('#modalFavToggle').style.display = 'none';
   }
@@ -181,8 +180,8 @@ async function _buildModalTrackActions() {
   _modalPlaylistBtn = document.createElement('button');
   _modalPlaylistBtn.type = 'button';
   _modalPlaylistBtn.className = 'modal-chip';
-  _modalPlaylistBtn.title = 'Add to a playlist in your library';
-  _modalPlaylistBtn.innerHTML = '&#9776; Playlist';
+  _modalPlaylistBtn.title = 'Add to playlist';
+  _modalPlaylistBtn.innerHTML = iconLabel('playlistAdd', 'Playlist');
   _modalPlaylistBtn.addEventListener('click', async () => {
     if (!store.modalItem) return;
     const item = { ...store.modalItem };
@@ -617,7 +616,7 @@ export function init() {
     const item = store.modalItem;
     const isAlbum = (item.type || 'track') === 'album';
     const btn = $('#modalDeleteTrack');
-    const resetLabel = isAlbum ? 'Delete Album from Library' : 'Delete from Library';
+    const resetLabel = isAlbum ? 'Delete album from library' : 'Delete from library';
     btn.disabled = true;
 
     if (isAlbum) {
@@ -685,14 +684,12 @@ export function init() {
       if (isFollowing) {
         await apiJson(`/api/favorites/${item.id}`, { method: 'DELETE' });
         store.favoritedArtistIds.delete(item.id);
-        $('#modalFavToggle').innerHTML = '&#x2661; Follow';
-        $('#modalFavToggle').style.color = '';
+        paintFollow($('#modalFavToggle'), false);
         showToast(`Unfollowed ${item.name}`);
       } else {
         await apiJson('/api/favorites', { method: 'POST', body: { artist_id: item.id, name: item.name, image: item.image || '' } });
         store.favoritedArtistIds.add(item.id);
-        $('#modalFavToggle').innerHTML = '&#x2665; Unfollow';
-        $('#modalFavToggle').style.color = '#ef4444';
+        paintFollow($('#modalFavToggle'), true);
         showToast(`Following ${item.name}`);
       }
     } catch (e) {

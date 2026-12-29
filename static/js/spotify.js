@@ -9,6 +9,7 @@ import { renderResults, renderSongRows, renderSongList, checkLibrary, countLabel
 import { switchPage } from './router.js';
 import { attachContextMenu, wasLongPress, makeKebabButton, addTracksToNavidromePlaylist } from './contextmenu.js';
 import { getPlayerModule } from './player_active.js';
+import { paintFollow } from './icons.js';
 import { hydrateBpmByName, addBpmBadges, initTempoFilter, removeTempoFilter } from './bpm.js';
 
 // Bulk-hydrate cached BPM for a freshly-rendered track list, then add badges and
@@ -767,15 +768,7 @@ function initArtistTopPlay() {
 }
 
 function updateFollowButton(id) {
-  const btn = $('#followArtist');
-  if (!btn) return;
-  if (store.favoritedArtistIds.has(id)) {
-    btn.innerHTML = '&#x2665; Following';
-    btn.style.color = '#ef4444';
-  } else {
-    btn.innerHTML = '&#x2661; Follow';
-    btn.style.color = '';
-  }
+  paintFollow($('#followArtist'), store.favoritedArtistIds.has(id));
 }
 
 export function closeArtistDetail(fromPopstate, toResults) {
@@ -1035,7 +1028,7 @@ export function init() {
         showToast('Download failed: ' + lastError, true);
       }
     } finally {
-      btn.disabled = false; btn.textContent = 'Download All Albums';
+      btn.disabled = false; btn.textContent = 'Download all albums';
     }
   });
 

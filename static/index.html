@@ -197,13 +197,13 @@
     <div class="mic-status" id="micStatus" role="status"></div>
     <div class="mic-level" id="micLevel"><div class="mic-level-fill" id="micLevelFill"></div></div>
     <div class="type-toggle">
-      <button class="type-btn active" data-type="all">All</button>
-      <button class="type-btn" data-type="track">Tracks</button>
-      <button class="type-btn" data-type="album">Albums</button>
-      <button class="type-btn" data-type="artist">Artists</button>
-      <button class="type-btn" data-type="playlist">Playlists</button>
-      <button class="type-btn" data-type="show">Podcasts</button>
-      <button class="type-btn" data-type="mix">Mixes</button>
+      <button class="type-btn active" data-type="all" aria-pressed="true">All</button>
+      <button class="type-btn" data-type="track" aria-pressed="false">Tracks</button>
+      <button class="type-btn" data-type="album" aria-pressed="false">Albums</button>
+      <button class="type-btn" data-type="artist" aria-pressed="false">Artists</button>
+      <button class="type-btn" data-type="playlist" aria-pressed="false">Playlists</button>
+      <button class="type-btn" data-type="show" aria-pressed="false">Podcasts</button>
+      <button class="type-btn" data-type="mix" aria-pressed="false">Mixes</button>
     </div>
     <div id="recentSearches" class="recent-searches" style="display:none;"></div>
   </div>
@@ -259,7 +259,7 @@
         <p id="showDetailCount"></p>
       </div>
       <div class="playlist-hero-actions" style="display:flex;gap:8px;">
-        <button class="btn-download" id="downloadShow" style="width:auto; padding:12px 28px;">Download All</button>
+        <button class="btn-download" id="downloadShow" style="width:auto; padding:12px 28px;">Download all</button>
         <button class="btn-check-new" id="subscribeShow" style="padding:12px 20px;font-size:14px;">Subscribe</button>
       </div>
     </div>
@@ -276,7 +276,7 @@
       <div class="playlist-hero-actions" style="display:flex; gap:8px; flex-wrap:wrap;">
         <button class="btn-download btn-hero-primary" id="playArtistTop" disabled>&#9654; Play</button>
         <button class="btn-download btn-hero-secondary" id="shuffleArtistTop" disabled><svg class="hero-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>Shuffle</button>
-        <button class="btn-download btn-hero-secondary" id="downloadArtist">Download All Albums</button>
+        <button class="btn-download btn-hero-secondary" id="downloadArtist">Download all albums</button>
       </div>
     </div>
     <!-- "Popular": the artist's most-played tracks, like Spotify's artist page.
@@ -297,11 +297,11 @@
         <p id="albumDetailCount"></p>
       </div>
       <div class="playlist-hero-actions">
-        <button class="btn-download btn-hero-primary" id="playAlbum">&#9654; Play All</button>
+        <button class="btn-download btn-hero-primary" id="playAlbum">&#9654; Play all</button>
         <button class="btn-download btn-hero-secondary" id="shuffleAlbum"><svg class="hero-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>Shuffle</button>
-        <button class="btn-download btn-hero-secondary" id="queueAlbum">+ Add All</button>
-        <button class="btn-download btn-hero-secondary" id="addAlbumToPlaylist">Add to playlist…</button>
-        <button class="btn-download btn-hero-secondary" id="downloadAlbum">Download All</button>
+        <button class="btn-download btn-hero-secondary" id="queueAlbum"><svg class="hero-ico" data-ico="queueAdd" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M16 6H3M11 12H3M16 18H3M18 9v6M21 12h-6"/></svg>Add all to queue</button>
+        <button class="btn-download btn-hero-secondary" id="addAlbumToPlaylist"><svg class="hero-ico" data-ico="playlistAdd" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/><rect x="3" y="3" width="18" height="18" rx="2"/></svg>Add to playlist…</button>
+        <button class="btn-download btn-hero-secondary" id="downloadAlbum">Download all</button>
       </div>
     </div>
     <div id="albumTracks" class="grid"></div>
@@ -370,7 +370,7 @@
       <h2 class="page-title" style="margin:0;white-space:nowrap;">My Library</h2>
       <div style="display:flex; gap:8px; align-items:center;">
         <button id="importPlaylistBtn" class="btn-check-new" aria-label="Import playlist">Import<span class="long"> playlist</span>&hellip;</button>
-        <button id="newLibPlaylist" class="btn-check-new" aria-label="New playlist">+ New<span class="long"> Playlist</span></button>
+        <button id="newLibPlaylist" class="btn-check-new" aria-label="New playlist">+ New<span class="long"> playlist</span></button>
       </div>
     </div>
     <p class="page-subtitle">Playlists saved on this server.</p>
@@ -404,7 +404,7 @@
         <p id="likedDetailCount"></p>
       </div>
       <div class="playlist-hero-actions">
-        <button class="btn-download btn-hero-primary" id="playLikedSongs">&#9654; Play All</button>
+        <button class="btn-download btn-hero-primary" id="playLikedSongs">&#9654; Play all</button>
         <button class="btn-download btn-hero-secondary" id="shuffleLikedSongs"><svg class="hero-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>Shuffle</button>
       </div>
     </div>
@@ -421,11 +421,11 @@
         <p id="libDetailCount"></p>
       </div>
       <div class="playlist-hero-actions" id="libHeroActions">
-        <button class="btn-download btn-hero-primary" id="playLibPlaylist">&#9654; Play All</button>
-        <!-- "+ Add All" keeps the second slot it has always had. The action
+        <button class="btn-download btn-hero-primary" id="playLibPlaylist">&#9654; Play all</button>
+        <!-- "Add all to queue" keeps the second slot it has always had. The action
              there is ADDITIVE; Shuffle, which throws the queue away, sits
              after it so a reached-for click cannot discard a built-up queue. -->
-        <button class="btn-download btn-hero-secondary" id="queueLibPlaylist" aria-label="Add all to queue">+ Add all<span class="hero-long"> to queue</span></button>
+        <button class="btn-download btn-hero-secondary" id="queueLibPlaylist" aria-label="Add all to queue"><svg class="hero-ico" data-ico="queueAdd" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M16 6H3M11 12H3M16 18H3M18 9v6M21 12h-6"/></svg>Add all<span class="hero-long"> to queue</span></button>
         <button class="btn-download btn-hero-secondary" id="shuffleLibPlaylist" aria-label="Shuffle"><svg class="hero-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg><span>Shuffle</span></button>
       </div>
     </div>
@@ -444,7 +444,7 @@
       <span id="libBulkCount" style="font-size:12px;color:var(--text-muted);"></span>
       <!-- Play and Add to queue act on the selection in the order shown (library.js). -->
       <button class="btn-check-new" id="libBulkPlay" style="font-size:12px;padding:6px 12px;">&#9654; Play</button>
-      <button class="btn-check-new" id="libBulkQueue" style="font-size:12px;padding:6px 12px;">+ Add to queue</button>
+      <button class="btn-check-new" id="libBulkQueue" style="font-size:12px;padding:6px 12px;"><svg class="hero-ico" data-ico="queueAdd" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M16 6H3M11 12H3M16 18H3M18 9v6M21 12h-6"/></svg>Add to queue</button>
       <button class="btn-check-new" id="libBulkCopy" style="font-size:12px;padding:6px 12px;">Copy to...</button>
       <button class="btn-delete-show" id="libBulkRemove" style="font-size:12px;padding:6px 12px;">Remove</button>
       <button class="btn-check-new lib-bulk-clear" id="libBulkClear" aria-label="Clear selection" title="Clear selection" style="font-size:14px;padding:6px 10px;">&times;</button>
@@ -492,11 +492,11 @@
         <div id="plDetailNote" class="import-note" style="display:none;"></div>
       </div>
       <div class="playlist-hero-actions">
-        <button class="btn-download btn-hero-primary" id="playPlaylist">&#9654; Play All</button>
+        <button class="btn-download btn-hero-primary" id="playPlaylist">&#9654; Play all</button>
         <button class="btn-download btn-hero-secondary" id="shufflePlaylist"><svg class="hero-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>Shuffle</button>
-        <button class="btn-download btn-hero-secondary" id="queuePlaylist">+ Add All</button>
-        <button class="btn-download btn-hero-secondary" id="addPlaylistToPlaylist">Add to playlist…</button>
-        <button class="btn-download" id="downloadPlaylist" style="width:auto; padding:12px 28px;">Download All</button>
+        <button class="btn-download btn-hero-secondary" id="queuePlaylist"><svg class="hero-ico" data-ico="queueAdd" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M16 6H3M11 12H3M16 18H3M18 9v6M21 12h-6"/></svg>Add all to queue</button>
+        <button class="btn-download btn-hero-secondary" id="addPlaylistToPlaylist"><svg class="hero-ico" data-ico="playlistAdd" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/><rect x="3" y="3" width="18" height="18" rx="2"/></svg>Add to playlist…</button>
+        <button class="btn-download" id="downloadPlaylist" style="width:auto; padding:12px 28px;">Download all</button>
         <label style="font-size: 12px; color: var(--text-muted); cursor: pointer; display: flex; align-items: center; gap: 6px;">
           <input type="checkbox" id="createPlaylistCheck" checked style="width: 14px; height: 14px; accent-color: var(--accent);">
           Create playlist in Navidrome
@@ -513,7 +513,7 @@
     <h2 class="page-title" style="margin:0;">My Podcasts</h2>
     <div style="display:flex;align-items:center;gap:10px;">
       <span id="podcastsTotalSize" style="font-size:13px; color:var(--text-muted);"></span>
-      <button id="syncPodcastsBtn" class="btn-check-new" title="Sync all subscribed podcasts">Sync All</button>
+      <button id="syncPodcastsBtn" class="btn-check-new" title="Sync all subscribed podcasts">Sync all</button>
     </div>
   </div>
   <div id="podcastSubsList" style="margin-bottom:18px;"></div>
@@ -525,7 +525,7 @@
       <h3 id="podcastShowName" style="margin:0; font-size:18px; font-weight:700;"></h3>
       <div style="display:flex; gap:8px;">
         <button id="checkNewBtn" class="btn-check-new" title="Check Spotify for new episodes">Check New</button>
-        <button id="deleteShowBtn" class="btn-delete-show" title="Delete all episodes">Delete All</button>
+        <button id="deleteShowBtn" class="btn-delete-show" title="Delete all episodes">Delete all</button>
       </div>
     </div>
     <input type="text" id="podcastEpFilter" placeholder="Filter episodes..." style="width:100%;padding:10px 14px;margin-bottom:14px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg-elevated);color:var(--text-primary);font-size:14px;outline:none;">
@@ -636,7 +636,7 @@
   <div id="pageFavorites" style="display:none">
   <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:18px;">
     <h2 class="page-title" style="margin:0;">Followed Artists</h2>
-    <button id="checkReleasesBtn" class="btn-check-new" title="Check for new releases now">Check Now</button>
+    <button id="checkReleasesBtn" class="btn-check-new" title="Check for new releases now">Check now</button>
   </div>
   <div id="favoritesGrid" class="grid"></div>
   <div id="favoritesEmpty" class="empty-state" style="display:none;">
@@ -660,7 +660,7 @@
     </div>
     <div class="mix-dj-hero-actions">
       <a id="mixDjSite" class="import-btn" target="_blank" rel="noopener noreferrer" style="display:none"></a>
-      <button type="button" id="mixDjFollow" class="import-btn import-btn-primary">+ Follow DJ</button>
+      <button type="button" id="mixDjFollow" class="import-btn import-btn-primary"><svg class="hero-ico" data-ico="follow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M20 8v6M23 11h-6"/><circle cx="8.5" cy="7" r="4"/></svg>Follow DJ</button>
     </div>
   </div>
   <div class="mix-selects mix-dj-filters">
@@ -1405,13 +1405,13 @@
     </div>
 
     <!-- Primary intent: listen now -->
-    <button class="modal-btn-primary" id="modalPlay">&#9654; Play Now</button>
+    <button class="modal-btn-primary" id="modalPlay">&#9654; Play now</button>
 
     <!-- Secondary quick actions: queue + tangential controls -->
     <div class="modal-quick-row">
-      <button class="modal-btn-outline" id="modalAddQueue">+ Add to Queue</button>
-      <button class="modal-chip" id="modalRadio" title="Start a radio based on this">&#x1f4fb; Radio</button>
-      <button class="modal-chip" id="modalFavToggle" title="Follow this artist">&#x2661; Follow</button>
+      <button class="modal-btn-outline" id="modalAddQueue"><svg class="hero-ico" data-ico="queueAdd" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M16 6H3M11 12H3M16 18H3M18 9v6M21 12h-6"/></svg>Add to queue</button>
+      <button class="modal-chip" id="modalRadio" title="Start a radio based on this"><svg class="hero-ico" data-ico="radio" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="8" width="18" height="13" rx="2"/><path d="M6 8l11-5M14 13h4M14 17h4"/><circle cx="8.5" cy="14.5" r="2.5"/></svg>Radio</button>
+      <button class="modal-chip" id="modalFavToggle" title="Follow"><svg class="hero-ico" data-ico="follow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M20 8v6M23 11h-6"/><circle cx="8.5" cy="7" r="4"/></svg>Follow</button>
     </div>
 
     <div class="modal-divider"><span>Download to library</span></div>
@@ -1437,7 +1437,7 @@
       <button class="modal-btn-outline modal-btn-download-cta" id="modalDownload">Download</button>
     </div>
 
-    <button class="modal-btn-outline modal-btn-danger" id="modalDeleteTrack" style="display:none;">Delete from Library</button>
+    <button class="modal-btn-outline modal-btn-danger" id="modalDeleteTrack" style="display:none;">Delete from library</button>
     <label id="modalAutoDownload" class="modal-auto-dl" style="display:none;">
       <input type="checkbox" id="modalAutoDownloadCb">
       <span>Auto-download new releases</span>
@@ -1554,7 +1554,7 @@
   <div class="fp-dj-panel" id="fpDjPanel" role="dialog" aria-modal="false" aria-label="DJ quick controls" aria-hidden="true">
     <div class="fp-dj-handle"></div>
     <div class="fp-dj-head">
-      <span class="fp-dj-title" id="fpDjPanelTitle">🎛 Live DJ Controls</span>
+      <span class="fp-dj-title" id="fpDjPanelTitle">Live DJ controls</span>
       <button class="fp-dj-close" id="fpDjPanelClose" title="Close" aria-label="Close DJ controls"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg></button>
     </div>
     <div class="fp-dj-body">

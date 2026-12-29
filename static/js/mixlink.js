@@ -14,6 +14,7 @@ import { $, esc, escAttr, showToast } from './utils.js';
 import { apiJson } from './api.js';
 import { openPanel } from './downloads.js';
 import { qualityClass } from './mixfilter.js';
+import { iconLabel } from './icons.js';
 
 const MIXCLOUD_RE = /^https?:\/\/(?:www\.|m\.)?mixcloud\.com\/([^/?#\s]+)\/([^/?#\s]+)\/?(?:[?#]\S*)?$/i;
 const SOUNDCLOUD_RE = /^https?:\/\/(?:www\.|m\.)?soundcloud\.com\/([^/?#\s]+)\/([^/?#\s]+)(?:\/s-[A-Za-z0-9]+)?\/?(?:[?#]\S*)?$/i;
@@ -104,7 +105,7 @@ export function renderMixBanner(el, info) {
         : `Saved as the ${esc(info.source_label)} file, in the quality ${esc(info.source_label)} serves — no conversion.${low}`}</span></div>
     </div>
     <div class="import-banner-actions">
-      <button type="button" class="import-btn import-btn-primary" data-mix-act="download"${info.in_library ? ' disabled' : ''}>&#8681; Download mix</button>
+      <button type="button" class="import-btn import-btn-primary" data-mix-act="download"${info.in_library ? ' disabled' : ''}>${iconLabel('download', 'Download mix')}</button>
     </div>`;
   const btn = el.querySelector('[data-mix-act="download"]');
   if (btn) btn.addEventListener('click', () => startMixDownload(info, btn));
@@ -122,7 +123,7 @@ async function startMixDownload(info, btn) {
     openPanel();
   } catch (e) {
     btn.disabled = false;
-    btn.innerHTML = '&#8681; Download mix';
+    btn.innerHTML = iconLabel('download', 'Download mix');
     showToast('Download failed: ' + (e.message || 'error'), true);
   }
 }

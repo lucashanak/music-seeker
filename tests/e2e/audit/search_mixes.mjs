@@ -105,7 +105,7 @@ async function onViewport(vp, real) {
       const g = r.find((x) => x.title === 'Gamma owned');
       check(`${tag} In library a vypnuté Download u vlastněného`, g && g.owned && g.dlDisabled === true);
       const a = r.find((x) => x.title === 'Alpha set');
-      check(`${tag} sledovaný DJ je „Following“, ostatní „+ Follow DJ“`, a?.follow === 'Following' && r.find((x) => x.title === 'Delta also')?.follow === '+ Follow DJ', JSON.stringify(r.map((x) => x.follow)));
+      check(`${tag} sledovaný DJ je „Following“, ostatní „Follow DJ“`, a?.follow === 'Following' && r.find((x) => x.title === 'Delta also')?.follow === 'Follow DJ', JSON.stringify(r.map((x) => x.follow)));
       check(`${tag} „Also on …“`, /Also on YouTube/.test(r.find((x) => x.title === 'Delta also')?.also || ''));
       const status = await page.$eval('#mixSearchViewStatus', (e) => ({ vis: e.offsetParent !== null, text: e.textContent }));
       check(`${tag} stavový řádek: 3 of 5 shown · hidden by quality`, status.vis && /3\s*of 5 shown/.test(status.text) && /1 hidden by quality/.test(status.text) && /1 hidden by length/.test(status.text), status.text.replace(/\s+/g, ' ').slice(0, 160));

@@ -7,6 +7,8 @@
 // Pure: the caller passes the handlers, this module only decides the order,
 // wording and icons, so a node test can read it without a DOM.
 
+import { icon } from './icons.js';
+
 /**
  * @param {object} h  handlers: play, queue, edit, cover, duplicate, merge, share, remove
  * @param {object} [opts]
@@ -17,18 +19,18 @@
 export function playlistMenuActions(h, opts = {}) {
   const out = [];
   if (!opts.inHero) {
-    out.push({ label: 'Play all', icon: '&#9654;', onClick: h.play });
-    out.push({ label: 'Add all to queue', icon: '+', onClick: h.queue });
+    out.push({ label: 'Play all', icon: icon('play'), onClick: h.play });
+    out.push({ label: 'Add all to queue', icon: icon('queueAdd'), onClick: h.queue });
     out.push({ divider: true });
   }
   out.push(
-    { label: 'Edit details…', icon: '&#9998;', onClick: h.edit },
-    { label: 'Change cover…', icon: '&#128247;', onClick: h.cover },
-    { label: 'Duplicate…', icon: '&#128203;', onClick: h.duplicate },
-    { label: 'Merge in…', icon: '&#8681;', onClick: h.merge },
-    { label: 'Share for Spotify…', icon: '&#8599;', onClick: h.share },
+    { label: 'Edit details…', icon: icon('edit'), onClick: h.edit },
+    { label: 'Change cover…', icon: icon('image'), onClick: h.cover },
+    { label: 'Duplicate…', icon: icon('duplicate'), onClick: h.duplicate },
+    { label: 'Merge in…', icon: icon('merge'), onClick: h.merge },
+    { label: 'Share for Spotify…', icon: icon('share'), onClick: h.share },
     { divider: true },
-    { label: 'Delete playlist', icon: '&#128465;', danger: true, onClick: h.remove },
+    { label: 'Delete playlist', icon: icon('trash'), danger: true, onClick: h.remove },
   );
   return out;
 }

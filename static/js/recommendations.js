@@ -6,6 +6,7 @@ import { singleAddMessage } from './pladdmsg.js';
 import { apiJson } from './api.js';
 import { attachContextMenu, wasLongPress, makeKebabButton } from './contextmenu.js';
 import { getPlayerModule } from './player_active.js';
+import { icon, iconLabel } from './icons.js';
 import { autoplayStart } from './queue.js';
 
 let recsCache = [];
@@ -446,7 +447,7 @@ function _seedLabel() {
   return seed.name || seed.artist || 'your queue';
 }
 
-const VIBE_LABELS = { calm: '\u{1F319} Calm', energy: '\u26A1 Energy' };
+const VIBE_LABELS = { calm: 'Calm', energy: 'Energy' };
 
 function _headerSubtitle() {
   const base = `Based on ${_seedLabel()}`;
@@ -479,8 +480,8 @@ function _ensureRecsIn(queueListEl) {
     </div>
     <div class="recs-moods" role="group" aria-label="Recommendation mood">
       <button class="recs-mood" data-vibe="" title="Balanced picks for this playlist">Default</button>
-      <button class="recs-mood" data-vibe="calm" title="Slower, lower-energy picks">&#127769; Calm</button>
-      <button class="recs-mood" data-vibe="energy" title="Faster, higher-energy picks">&#9889; Energy</button>
+      <button class="recs-mood" data-vibe="calm" title="Slower, lower-energy picks">${iconLabel('calm', 'Calm')}</button>
+      <button class="recs-mood" data-vibe="energy" title="Faster, higher-energy picks">${iconLabel('energy', 'Energy')}</button>
     </div>
     <div class="recs-list"></div>`;
   queueListEl.appendChild(section);
@@ -569,10 +570,8 @@ function _recsHtml() {
       </div>
       <span class="track-len">${trackLength(t)}</span>
       <div class="rec-actions">
-        <button class="rec-add-queue" title="Add to queue" data-rec-idx="${i}">+</button>
-        <button class="rec-add-playlist" title="Add to Navidrome playlist" data-rec-idx="${i}">
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
-        </button>
+        <button class="rec-add-queue" title="Add to queue" aria-label="Add to queue" data-rec-idx="${i}">${icon('queueAdd', 14)}</button>
+        <button class="rec-add-playlist" title="Add to playlist" aria-label="Add to playlist" data-rec-idx="${i}">${icon('playlistAdd', 14)}</button>
         <button class="rec-dismiss" title="Dismiss" aria-label="Dismiss recommendation" data-rec-idx="${i}">&times;</button>
       </div>
     </div>`)).join('');

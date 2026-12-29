@@ -227,15 +227,15 @@ export function searchFor(query, type) {
   hideRecognizeResult();
   $('#searchClear').style.display = 'block';
   store.searchType = type;
-  $$('.type-btn[data-type]').forEach(b => b.classList.remove('active'));
+  $$('.type-btn[data-type]').forEach(b => { b.classList.remove('active'); b.setAttribute('aria-pressed', 'false'); });
   const btn = $(`.type-btn[data-type="${type}"]`);
-  if (btn) btn.classList.add('active');
+  if (btn) { btn.classList.add('active'); btn.setAttribute('aria-pressed', 'true'); }
   doSearch();
 }
 
 // ── Clickable elements (artist/album links in cards) ──
 // The artist / album page itself when the row carries the provider's id, else a search
-// for the name with a history entry of its own (contextmenu.js, same as "Show artist").
+// for the name with a history entry of its own (contextmenu.js, same as "Go to artist").
 function followSearchLink(el) {
   if ($('#downloadModal').classList.contains('open')) closeModal();
   const d = el.dataset;

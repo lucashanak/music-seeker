@@ -4,6 +4,7 @@ import { store } from './store.js';
 import { $, $$, esc, formatSize, historyBack, showToast, showConfirmModal } from './utils.js';
 import { apiJson } from './api.js';
 import { openModal } from './downloads.js';
+import { icon } from './icons.js';
 import { attachContextMenu, wasLongPress, searchForType } from './contextmenu.js';
 
 // ── Load Podcast Subscriptions ──
@@ -102,9 +103,9 @@ export async function loadPodcasts() {
         return {
           title: showName,
           actions: [
-            { label: 'Open episodes', icon: '&#128194;', onClick: () => openPodcastShow(showName) },
+            { label: 'Open episodes', icon: icon('open'), onClick: () => openPodcastShow(showName) },
             { divider: true },
-            { label: 'Delete entire show…', icon: '&times;', danger: true, onClick: () => _deleteEntireShow(showName) },
+            { label: 'Delete entire show…', icon: icon('trash'), danger: true, onClick: () => _deleteEntireShow(showName) },
           ],
         };
       },
@@ -175,7 +176,7 @@ export async function openPodcastShow(showName) {
         return {
           title: epName,
           actions: [
-            { label: 'Delete episode', icon: '&times;', danger: true, onClick: () => _deleteEpisode(showN, fileN, epName, epList) },
+            { label: 'Delete episode', icon: icon('trash'), danger: true, onClick: () => _deleteEpisode(showN, fileN, epName, epList) },
           ],
         };
       },
@@ -320,7 +321,7 @@ export function init() {
       missing.innerHTML = `
         <div class="missing-section-header">
           <span>Missing episodes <span class="missing-count">(${missingEps.length} of ${spotifyEps.length})</span></span>
-          <button class="btn-dl-missing" id="dlAllMissing">Download All Missing</button>
+          <button class="btn-dl-missing" id="dlAllMissing">Download all missing</button>
         </div>
         ${missingEps.map(ep => `
           <div class="missing-ep-row" data-ep-id="${esc(ep.id)}" data-ep-name="${esc(ep.name)}" data-show-name="${esc(showData.name)}" data-ep-image="${esc(ep.image || showData.image || '')}" data-ep-url="${esc(ep.url || '')}">
@@ -398,10 +399,10 @@ export function init() {
     try {
       const data = await apiJson('/api/podcasts/sync', { method: 'POST' });
       btn.textContent = data.synced ? `${data.synced} new` : 'Up to date';
-      setTimeout(() => { btn.textContent = 'Sync All'; btn.disabled = false; }, 3000);
+      setTimeout(() => { btn.textContent = 'Sync all'; btn.disabled = false; }, 3000);
     } catch (e) {
       btn.textContent = 'Failed';
-      setTimeout(() => { btn.textContent = 'Sync All'; btn.disabled = false; }, 3000);
+      setTimeout(() => { btn.textContent = 'Sync all'; btn.disabled = false; }, 3000);
     }
   });
 }
