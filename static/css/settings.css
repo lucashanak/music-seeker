@@ -31,7 +31,7 @@
   padding: 0 20px 18px;
 }
 
-/* Groups settings sections into labeled categories (Playback & Sound,
+/* Groups settings sections into labeled categories (Playback & Devices,
    Library & Downloads, Account & App, Admin) so ~11 flat accordions read as
    a structured page instead of one undifferentiated list. Pure presentation
    — sections keep their own IDs/JS untouched inside each group. */
@@ -47,6 +47,17 @@
   padding-top: 0; border-top: none;
 }
 .settings-group .setting-section:last-child { margin-bottom: 0; }
+/* SHELL-16: on a tablet or desktop the 540 px column left half the screen empty. Two
+   columns of groups there; a grid (not CSS columns), so opening a section never moves a
+   group into the other column. */
+@media (min-width: 960px) {
+  .settings-form {
+    max-width: 1160px;
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 28px; align-items: start;
+  }
+  .settings-group:nth-child(2) .settings-group-label { padding-top: 0; border-top: none; }
+}
 
 /* Admin group: auth.js toggles #usersSection/#diskUsageSection display via
    inline style for non-admins. Both are set together from the same
@@ -91,6 +102,8 @@
 .btn-save-outline { background: none; color: var(--text); box-shadow: inset 0 0 0 1px var(--border-hover); }
 .setting-input:disabled, .setting-select:disabled { opacity: .6; cursor: not-allowed; }
 .setting-help.setting-admin-note { margin: -12px 0 14px; font-size: 12px; }
+.setting-section.read-only .setting-group { display: none; }
+.setting-section.read-only .setting-admin-note { margin: 0; font-size: 13px; line-height: 1.5; }
 .save-status { display: inline-block; margin-left: 12px; font-size: 13px; color: var(--accent); font-weight: 500; }
 
 /* ── User Management ── */

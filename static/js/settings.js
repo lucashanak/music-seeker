@@ -1,5 +1,6 @@
 // settings.js — Settings page, user management, disk usage
 
+import { downloadsSummary } from './jobfmt.js';
 import { store } from './store.js';
 import { $, $$, esc, escAttr, formatSize, showToast, showConfirmModal, showInputModal, autoFocus, trapFocus, searchPlaceholder, pushDialog, popDialog, isTopDialog } from './utils.js';
 import { apiJson, apiFetch } from './api.js';
@@ -34,6 +35,7 @@ export async function loadSettings() {
     $('#settingFormat').value = data.default_format || 'flac';
     $('#settingMaxConcurrent').value = data.max_concurrent || 10;
     $('#settingRecommendation').value = data.recommendation_source || 'combined';
+    if (store.currentUser && !store.currentUser.is_admin) $('#downloadsSection .setting-admin-note').textContent = downloadsSummary(data);
     $('#settingSlskdUrl').value = data.slskd_url || '';
     $('#settingSlskdKey').value = '';
     $('#settingSlskdKey').placeholder = data.slskd_api_key ? '(set) Enter new...' : 'Enter API key...';
@@ -212,7 +214,8 @@ async function _applyEngineChange() {
   const av = new URLSearchParams(window.location.search).get('app_version')
     || localStorage.getItem('app_installed_version');
   const params = '_=' + Date.now() + (av ? '&app_version=' + av : '');
-  window.location.href = window.location.origin + '/?' + params;
+  // The hash keeps the user on this page across the reload (SHELL-2).
+  window.location.href = window.location.origin + '/?' + params + window.location.hash;
 }
 
 // ── DJ Mode Settings ──
@@ -1162,7 +1165,7 @@ export function init() {
     } catch(e) {}
     const av = new URLSearchParams(window.location.search).get('app_version') || localStorage.getItem('app_installed_version');
     const params = '_=' + Date.now() + (av ? '&app_version=' + av : '');
-    window.location.href = window.location.origin + '/?' + params;
+    window.location.href = window.location.origin + '/?' + params + window.location.hash;
   });
 
   // Reset device & log out — preserve app installed version
@@ -1263,14 +1266,14 @@ export function syncRemoteSettingsNote() {
 function checkSpotifyCallback() {
   const params = new URLSearchParams(window.location.search);
   if (params.get('spotify_connected') === '1') {
-    history.replaceState(null, '', '/');
+    history.replaceState(history.state, '', '/');
     setTimeout(() => {
       switchPage('settings');
       showToast('Spotify connected successfully!');
     }, 500);
   } else if (params.get('spotify_error')) {
     const err = params.get('spotify_error');
-    history.replaceState(null, '', '/');
+    history.replaceState(history.state, '', '/');
     setTimeout(() => {
       switchPage('settings');
       showToast('Spotify connection failed: ' + err, true);

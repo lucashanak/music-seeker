@@ -160,7 +160,7 @@ the same truth, and would drift from the other two.
 | Search | `search.js` | Multi-provider search with aggregated "All" tab and per-type tabs (tracks/albums/artists/playlists/podcasts) |
 | Discover | `discover.js` | Last.fm genre tags with content filtering |
 | Library | `library.js` | Tabbed interface: Downloaded (Navidrome playlists + Liked Songs), Spotify (read-only mirror with Playlists/Albums/Artists/Shows segmented control), Podcasts, Favorites |
-| Settings | `settings.js` | App config grouped into "Playback & Sound", "Library & Downloads", "Account & App", "Admin", user management, native app downloads |
+| Settings | `settings.js` | App config grouped into "Playback & Devices", "Library & Downloads", "Account & App", "Admin", user management, native app downloads |
 
 ### Shared components
 

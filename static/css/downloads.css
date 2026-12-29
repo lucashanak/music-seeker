@@ -10,6 +10,15 @@
   box-shadow: -8px 0 40px rgba(0,0,0,.4);
 }
 .downloads-panel.open { transform: translateX(0); visibility: visible; transition-delay: 0s; }
+/* SHELL-11: beside the page the panel stands between the top bar and the player bar, so
+   its own toggle, Log out and the player's controls stay in reach. The phone keeps the
+   full-screen sheet (responsive.css). --player-height is 0 without a player bar. */
+@media (min-width: 641px) {
+  .downloads-panel {
+    top: calc(var(--nav-height) + env(safe-area-inset-top, 0px));
+    bottom: var(--player-height, 0px);
+  }
+}
 
 .panel-header {
   padding: 20px 24px; border-bottom: 1px solid var(--border);
@@ -33,7 +42,11 @@
   transition: border-color var(--transition);
 }
 .job-item:hover { border-color: var(--border-hover); }
-.job-title { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.job-title {
+  font-size: 13px; font-weight: 600; overflow: hidden; overflow-wrap: anywhere;
+  /* Two lines before the cut (SHELL-10): three rows of one set differed only past it. */
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+}
 .job-meta { font-size: 11px; color: var(--text-muted); margin-top: 6px; display: flex; justify-content: space-between; align-items: center; }
 .job-progress-bar { height: 6px; background: rgba(255,255,255,.12); border-radius: 3px; margin-top: 10px; overflow: hidden; }
 .job-progress-fill { height: 100%; background: var(--accent); border-radius: 2px; transition: width .5s; box-shadow: 0 0 8px var(--accent-glow); }
@@ -64,6 +77,13 @@
   font-family: inherit; transition: all var(--transition);
 }
 .job-retry:hover { background: var(--accent); color: #000; }
+.job-when { flex: 1; min-width: 0; }
+.job-open {
+  background: none; border: 1px solid var(--border-hover); color: var(--text); cursor: pointer;
+  font-size: 12px; min-height: 40px; padding: 0 14px; border-radius: 20px; margin-left: 8px;
+  font-family: inherit; white-space: nowrap; transition: all var(--transition);
+}
+.job-open:hover { border-color: var(--accent); color: var(--accent); }
 
 /* K4: a single-track download reports 0 % for its whole life (the backend's
    (i-1)/total is 0 for total == 1), so an empty bar there is not "no progress"

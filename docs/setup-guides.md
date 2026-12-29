@@ -137,7 +137,7 @@ For torrent-based downloads with artist monitoring.
 MusicSeeker auto-discovers DLNA renderers on your LAN via SSDP.
 
 - Renderers appear in the cast menu in the player bar
-- For renderers that don't respond to SSDP, configure the description URL manually in Settings → Playback & Sound
+- For renderers that don't respond to SSDP, configure the description URL manually in Settings → Playback & Devices
 - The server URL for stream metadata is auto-detected, or set `DLNA_SERVER_URL` if behind a proxy
 
 ## YAMS Integration
