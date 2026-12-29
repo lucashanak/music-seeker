@@ -156,6 +156,30 @@ async function run(vp) {
     await page.focus('.plm-filter');
     check('VISUAL-4 the manager filter is marked', await page.evaluate(() => getComputedStyle(document.querySelector('.plm-filter')).boxShadow !== 'none'));
     await page.screenshot({ path: `${SHOT_DIR}/uxr3-styles-manager-${vp}.png` });
+
+    // Rows of an owned playlist: every trailing button in its own slot (the class in-library shifts a card's heart).
+    await page.evaluate(() => document.querySelector('#libraryTabs [data-lib-tab="downloaded"]').click());
+    await page.locator('#libraryGrid :text("zz-audit-fixture")').first().click();
+    await page.waitForSelector('#libraryTracks .song-row.in-library', { timeout: 20000 });
+    await page.waitForTimeout(1000);
+    const slots = await page.evaluate(() => {
+      const out = { hearts: 0, bad: [] }, box = (e) => e.getBoundingClientRect();
+      for (const row of document.querySelectorAll('#libraryTracks .song-row.in-library')) {
+        for (const b of row.querySelectorAll('.like-btn, .card-play-btn, .card-addpl-btn')) {
+          const r = box(b);
+          if (!r.width) continue;
+          if (b.matches('.like-btn')) out.hearts++;
+          for (const e of row.children) {
+            const q = box(e);
+            if (e === b || e.contains(b) || !q.width || getComputedStyle(e).position === 'absolute') continue;
+            if (Math.min(r.right, q.right) - Math.max(r.left, q.left) > 1 && Math.min(r.bottom, q.bottom) - Math.max(r.top, q.top) > 1) out.bad.push(`${b.className} over ${e.className}`);
+          }
+        }
+      }
+      return out;
+    });
+    check('VISUAL-3 owned rows: no button lies over its neighbour', !slots.bad.length && (phone || slots.hearts > 0), slots);
+    await page.screenshot({ path: `${SHOT_DIR}/uxr3-styles-playlist-${vp}.png` });
     check('no page error', !s.errors.length, s.errors);
   } catch (e) {
     check('the run got to its end', false, String(e.message || e));

@@ -293,7 +293,9 @@
    grew by, so the title keeps its width. */
 @media (hover: none), (max-width: 640px) {
   .song-list .song-row .kebab-btn, .coll-row .kebab-btn { width: 40px; height: 40px; margin: 0 -4px; }
-  .song-list .song-row :is(.card-play-btn, .card-addpl-btn, .like-btn) { position: relative; inset: auto; }   /* the card's top/right would move it now */
+  /* Relative, so the card's own top/right/left would move them now. `.card` is here for its
+     weight: `.card.in-library .like-btn { right: 100px }` comes later, in index.html. */
+  .song-list .song-row.card :is(.card-play-btn, .card-addpl-btn, .like-btn) { position: relative; inset: auto; }
   .song-list .song-row .like-btn::after,
   .card-play-btn::after, .card-dl-btn::after, .card-radio-btn::after, .card-addpl-btn::after { content: ''; position: absolute; inset: -4px; }
   /* The same for two text buttons that are lower than a finger. */

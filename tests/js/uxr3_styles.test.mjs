@@ -59,6 +59,15 @@ test('no text is smaller than 11 px', () => {
   assert.deepEqual(small, []);
 });
 
+test('a row button keeps its slot when the row is in the library', () => {
+  // Both are plain class selectors (:is() of single classes weighs one), so the weight is the class count.
+  const weight = (sel) => (sel.replace(/:is\([^)]*\)/g, '.x').match(/\.[\w-]+/g) || []).length;
+  const reset = /([^{}]*:is\([^)]*\.like-btn\)) \{[^}]*position: relative; inset: auto/.exec(css['responsive.css']);
+  assert.ok(reset, 'the reset is gone');
+  const shift = /(\.card\.in-library \.like-btn) \{ right: 100px/.exec(read('frontend/partials/00-head.html'));
+  assert.ok(shift && weight(reset[1]) > weight(shift[1]), `${reset[1].trim()} loses to ${shift?.[1]}`);
+});
+
 test('the page is declared dark, and a preset tag is not overruled by the plain chip', () => {
   assert.match(css['variables.css'], /color-scheme: dark/);
   assert.match(css['variables.css'], /accent-color: var\(--accent\)/);
