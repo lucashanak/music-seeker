@@ -171,7 +171,8 @@ let _tagGen = 0;          // a newer tag, type or filter: an older answer is nob
 let _waiting = false;     // stopped with more to come: only the button goes on
 let _cloudScroll = 0;
 
-export async function loadTagResults(tag, type, append) {
+// `inPlace`: reopened by the router on the entry it had before a reload.
+export async function loadTagResults(tag, type, append, inPlace) {
   if (!append) {
     const switchingTag = tag !== store.currentTag;
     store.currentTag = tag;
@@ -191,7 +192,8 @@ export async function loadTagResults(tag, type, append) {
     $('#tagCloudView').style.display = 'none';
     $('#tagDetailView').style.display = '';
     if (opening) {
-      history.pushState({ layer: 'tagDetail' }, '');
+      const entry = { layer: 'tagDetail', open: { kind: 'tag', tag, type: store.discoverTagType } };
+      if (inPlace) history.replaceState(entry, ''); else history.pushState(entry, '');
       window.scrollTo(0, 0);
     }
     $('#tagDetailName').textContent = tag;

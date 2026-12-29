@@ -7,7 +7,7 @@ import { apiJson } from './api.js';
 import { getPlayerModule } from './player_active.js';
 import { forgetBpmUnavailable } from './bpm.js';
 import { errorSentence } from './errorstate.js';
-import { methodsFor, methodHint } from './dlmethods.js';
+import { methodsFor, methodHint, downloadDefaults, lidarrConfirm, NO_METHOD } from './dlmethods.js';
 import { jobMeta, jobOpenTarget, jobOpenLabel } from './jobfmt.js';
 
 // ── Download Modal ──
@@ -36,17 +36,14 @@ export function openModal(item, opts = {}) {
   } else {
     artistEl.textContent = artist;
   }
-  const allowedMethods = methodsFor(type, store.currentUser?.allowed_methods);
-  const allowedFormats = store.currentUser?.allowed_formats || ['mp3', 'flac'];
-  const defMethod = store.appSettings.default_method || 'yt-dlp';
-  const defFormat = store.appSettings.default_format || 'flac';
+  const start = downloadDefaults(type, store.currentUser, store.appSettings);
   const isPodcast = item.type === 'episode' || item.type === 'show';
   if (isPodcast) {
     store.selectedMethod = 'yt-dlp';
     store.selectedFormat = 'mp3';
   } else {
-    store.selectedMethod = allowedMethods.includes(defMethod) ? defMethod : allowedMethods[0];
-    store.selectedFormat = allowedFormats.includes(defFormat) ? defFormat : allowedFormats[0];
+    store.selectedMethod = start.method;
+    store.selectedFormat = start.format;
   }
   updateOptionGroups();
   // Hide the whole download-options panel for podcasts (always yt-dlp + mp3).
@@ -60,7 +57,7 @@ export function openModal(item, opts = {}) {
   $('#downloadModal .modal-download-panel').style.display = item.inLibrary ? 'none' : '';
   const dlBtn = $('#modalDownload');
   // An account whose only method is Lidarr has nothing that can fetch one track.
-  const noMethod = !isPodcast && !allowedMethods.length;
+  const noMethod = !isPodcast && !start.method;
   dlBtn.disabled = !!item.inLibrary || noMethod;
   dlBtn.textContent = item.inLibrary ? 'Already in library' : 'Download';
   $('#downloadModal').classList.toggle('modal-intent-download', opts.intent === 'download' && !item.inLibrary);
@@ -221,7 +218,7 @@ function updateOptionGroups() {
   const hintEl = $('#modalMethodHint');
   if (hintEl) {
     hintEl.textContent = allowedMethods.length ? methodHint(store.selectedMethod, store.modalItem)
-      : 'Your account can only download with Lidarr, which takes whole artists — not a single track.';
+      : NO_METHOD;
   }
 }
 
@@ -530,16 +527,17 @@ export function init() {
   $('#modalDownload').addEventListener('click', async () => {
     if (!store.modalItem) return;
     const btn = $('#modalDownload');
-    if (store.selectedMethod === 'lidarr' && store.modalItem.type === 'album') {
+    if (store.selectedMethod === 'lidarr') {
       const it = store.modalItem;
-      const ok = await showConfirmModal('Add the whole artist to Lidarr?',
-        `Lidarr can't fetch one album. It adds ${it.artist || 'the artist'}, keeps the artist monitored and downloads every missing album — not only "${it.name}".`,
-        { okLabel: 'Add artist to Lidarr', danger: false });
+      const ask = lidarrConfirm(it);
+      const ok = await showConfirmModal(ask.title, ask.message, { okLabel: 'Add artist to Lidarr', danger: false });
       if (!ok || store.modalItem !== it) return;
     }
     btn.disabled = true; btn.textContent = 'Starting...';
     try {
-      const dlBody = { url: store.modalItem.url, title: `${store.modalItem.artist} - ${store.modalItem.name}`, method: store.selectedMethod, format: store.selectedFormat, type: store.modalItem.type || 'track' };
+      // Lidarr looks the artist up by what stands before " - " in the title.
+      const jobTitle = (it, method) => method === 'lidarr' && it.type === 'artist' ? it.name : `${it.artist} - ${it.name}`;
+      const dlBody = { url: store.modalItem.url, title: jobTitle(store.modalItem, store.selectedMethod), method: store.selectedMethod, format: store.selectedFormat, type: store.modalItem.type || 'track' };
       if (store.modalItem.type === 'playlist' && store.currentPlaylistTracks.length) {
         dlBody.playlist_tracks = store.currentPlaylistTracks;
         if ($('#createPlaylistCheck').checked) {

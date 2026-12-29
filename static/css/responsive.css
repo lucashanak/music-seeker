@@ -291,4 +291,7 @@
   .song-list .song-row .kebab-btn, .coll-row .kebab-btn { width: 40px; height: 40px; margin: 0 -4px; }
   .song-list .song-row .card-play-btn { position: relative; inset: auto; }   /* the card's top/right would move it now */
   .song-list .song-row .card-play-btn::after { content: ''; position: absolute; inset: -4px; }
+  /* The same reach for the row's "+" and the round buttons of a card (SEARCH-10); drawn size stays. */
+  .song-list .song-row .card-addpl-btn { position: relative; inset: auto; }
+  .card-addpl-btn::after, .card-dl-btn::after, .card-radio-btn::after, .card > .card-play-btn::after { content: ''; position: absolute; inset: -4px; }
 }

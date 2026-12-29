@@ -5,6 +5,7 @@ import { $, $$, fmtTime, showToast, setArt} from './utils.js';
 import { apiJson, mixPlayUrl, freshStreamToken, freshStreamTokenWithin, MIX_TOKEN_MAX_AGE_MS } from './api.js';
 import { mixLog, watchMixSrc, watchMixEvents } from './mixlog.js';
 import { isMixStreamSrc, isPrematureMixEnd, mixKnownDuration, mixStatus, awaitFinished, keepMixAlive, planMixSeek, toastSeekBeyondBuilt, explainMixFailure, resumeWhenBuilt, streamTokenExpired, streamTokenExp, tokenExpired, withStreamToken, finishedMixSrc, isHlsSrc, downloadFields, mixSourceLabel } from './mixstream.js';
+import { downloadDefaults, NO_METHOD } from './dlmethods.js';
 import { openModal } from './downloads.js';
 import { renderQueue, shuffleNext, shufflePrev, peekShuffleNext, adoptShuffleIndex, resetShuffleOrder, serializeShuffleOrder, restoreShuffleOrder, autoplayStart, markAutoplayStart, appendAutoplayRows, capAutoplayTail, snapshotPlayingPlaylist, playlistIndex, tempMirrorBusy } from './queue.js';
 import { syncFullPlayer, syncMuteUI, syncSourceLabel } from './fullplayer.js';
@@ -1517,12 +1518,14 @@ export function init() {
     const item = store.remoteTarget ? _remoteTrack()
       : store.playerIndex >= 0 ? store.playerQueue[store.playerIndex] : null;
     if (!item) return;
+    const dl = downloadDefaults(item.type, store.currentUser, store.appSettings);
+    if (!dl.method) { showToast(NO_METHOD, true); return; }
     const btn = $('#playerDownloadBtn');
     btn.style.color = 'var(--accent)';
     try {
       await apiJson('/api/download', { method: 'POST', body: {
         url: item.url || '', title: `${item.artist || ''} - ${item.name || ''}`,
-        method: store.appSettings.default_method || 'yt-dlp', format: store.appSettings.default_format || 'flac',
+        method: dl.method, format: dl.format,
         type: item.type || 'track',
         ...downloadFields(item),
       }});

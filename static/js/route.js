@@ -39,6 +39,18 @@ export function isNativeShell(win, search) {
   try { return new URLSearchParams(search || '').has('app_version'); } catch { return false; }
 }
 
+// The detail a history entry stands for, when it can be opened again on `page` — else
+// null. `user`: whose playlist it was; given, another account does not get it.
+const DETAIL_PAGE = { artist: ['artistDetail', 'search'], album: ['albumDetail', 'search'], playlist: ['libraryDetail', 'library'], tag: ['tagDetail', 'discover'] };
+export function reopenable(state, page, user) {
+  const open = state && state.open;
+  const home = open && Object.hasOwn(DETAIL_PAGE, open.kind) && DETAIL_PAGE[open.kind];
+  if (!home || state.layer !== home[0] || page !== home[1]) return null;
+  if (user !== undefined && open.user && open.user !== user) return null;
+  const has = open.kind === 'album' ? open.album && open.album.id : open.kind === 'tag' ? open.tag : open.id;
+  return has ? open : null;
+}
+
 // Which route to open at start: the URL's own first (a reload, a bookmark); with none, the
 // native shells reopen where the user was (they always load the root URL), a browser tab
 // starts on Search as before.

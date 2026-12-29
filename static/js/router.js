@@ -2,7 +2,7 @@
 
 import { store } from './store.js';
 import { $, $$, ownPopstate, showToast } from './utils.js';
-import { routeHash, parseRoute, pageTitle, isNativeShell, startRoute } from './route.js';
+import { routeHash, parseRoute, pageTitle, isNativeShell, startRoute, reopenable } from './route.js';
 import { closeModal, closePanel, openPanel } from './downloads.js';
 import { closeFullPlayer } from './fullplayer.js';
 import { closeQueuePanel, closeFpQueuePanel } from './queue.js';
@@ -177,11 +177,12 @@ function syncTitle() {
 }
 
 // Open a route (start-up, a hash typed into the address bar). The sub-tab first, so the
-// page loader finds it chosen and does not load Downloaded on the way.
-function openRoute(r, fromPopstate) {
+// page loader finds it chosen and does not load Downloaded on the way. Resolves once the
+// page is on screen.
+async function openRoute(r, fromPopstate) {
   if (!r) return;
   if (r.page === 'library' && r.sub) {
-    import('./library.js').then(m => {
+    await import('./library.js').then(m => {
       if (m.switchLibraryTab) m.switchLibraryTab(r.sub);
       if (store.currentPage === 'library') syncRoute();
       else switchPage('library', fromPopstate);
@@ -195,19 +196,53 @@ function openRoute(r, fromPopstate) {
 // The route the page was opened with; applied once, when the app is shown (auth.js
 // initApp). A user who has already gone somewhere is not pulled back.
 let _startRoute = null;
+let _startOpen = null;   // the playlist / artist / album that was open on it (history.state.open)
 let _userMoved = false;
 export function applyStartRoute() {
   const r = _startRoute;
   _startRoute = null;
   if (!r) return;
   const st = history.state;
-  if (!_userMoved && !(st && st.layer)) { openRoute(r, true); return; }
+  const open = _startOpen;
+  _startOpen = null;
+  // Still on the detail's own entry, kept by init(): open the page, then the detail on it.
+  const onIt = !!(open && st && st.layer && JSON.stringify(st.open) === JSON.stringify(open));
+  if (!_userMoved && (onIt || !(st && st.layer))) {
+    openRoute(r, true).then(() => { if (onIt && !reopenDetail()) _dropLayerEntry(); }).catch(() => {});
+    return;
+  }
+  if (onIt) { _dropLayerEntry(); return; }
   // The user stayed on the page shown meanwhile and used it: init() named the entry after
   // the route that is now not opened, so make it say what is on screen.
   if (st && st.page && st.page !== store.currentPage) {
     history.replaceState({ page: store.currentPage }, '');
     syncRoute();
   }
+}
+
+// The entry stands for a detail that is not opened after all: it becomes the page's.
+function _dropLayerEntry() {
+  if (!history.state || !history.state.open) return;   // not an overlay opened meanwhile
+  history.replaceState({ page: store.currentPage }, '');
+  syncRoute();
+}
+
+// Open the detail the current history entry stands for, on that entry — nothing is pushed
+// (SHELL-2). After a reload, and when Back from a page reopened this way lands on the one
+// it was opened over. False when the entry names none that belongs on the page on screen.
+export function reopenDetail() {
+  const open = reopenable(history.state, store.currentPage, store.currentUser?.username || '');
+  if (!open || LAYER_IDS.some(onScreen)) return false;
+  const mark = JSON.stringify(open);   // the module may arrive after the user has moved on
+  const still = () => history.state && JSON.stringify(history.state.open) === mark && !LAYER_IDS.some(onScreen);
+  const run = {
+    artist: () => import('./spotify.js').then(m => still() && m.loadArtistDetail(open.id, open.from, { name: open.name, image: open.image, provider: open.provider, inPlace: true })),
+    album: () => import('./spotify.js').then(m => still() && m.loadAlbumDetail(open.album, open.from, true)),
+    playlist: () => import('./library.js').then(m => still() && m.loadLibraryDetail(open.id, { name: open.name })),
+    tag: () => import('./discover.js').then(m => still() && m.loadTagResults(open.tag, open.type, false, true)),
+  };
+  run[open.kind]().catch(() => {});
+  return true;
 }
 
 // ── Search For (used by clickable elements) ──
@@ -453,7 +488,11 @@ export function init() {
   // A reload keeps its entry's state, and the guard is already below it: another one per
   // reload would take one more Back each to get out of the tab.
   const first = [{ page: _startRoute.page }, '', routeHash(_startRoute.page, _startRoute.sub)];
-  if (history.state && !history.state.guard && (history.state.page || history.state.layer)) history.replaceState(...first);
+  // An open playlist, artist, album or genre page keeps its entry as well: it is opened
+  // again on it (applyStartRoute), so Back does what it did before the reload.
+  const st = history.state;
+  if (reopenable(st, _startRoute.page)) _startOpen = st.open;
+  else if (st && !st.guard && (st.page || st.layer)) history.replaceState(...first);
   else { history.replaceState({ guard: true }, ''); history.pushState(...first); }
 
   // After "Press Back again to leave" the user stands on the guard entry. A press in the

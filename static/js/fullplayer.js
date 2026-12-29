@@ -1,6 +1,7 @@
 // fullplayer.js — Full player UI, open/close, sync, volume, desktop split
 
 import { downloadFields } from './mixstream.js';
+import { downloadDefaults, NO_METHOD } from './dlmethods.js';
 import { store, remoteTrack } from './store.js';
 import { $, fmtTime, showToast, historyBack, setArt, rememberFocus, returnFocus, trapFocus, keyActivate } from './utils.js';
 import { apiJson } from './api.js';
@@ -751,12 +752,14 @@ export function init() {
   $('#fpDownload').addEventListener('click', async () => {
     const item = _currentItem();
     if (!item) return;
+    const dl = downloadDefaults(item.type, store.currentUser, store.appSettings);
+    if (!dl.method) { showToast(NO_METHOD, true); return; }
     const btn = $('#fpDownload');
     btn.style.color = 'var(--accent)';
     try {
       await apiJson('/api/download', { method: 'POST', body: {
         url: item.url || '', title: `${item.artist || ''} - ${item.name || ''}`,
-        method: store.appSettings.default_method || 'yt-dlp', format: store.appSettings.default_format || 'flac',
+        method: dl.method, format: dl.format,
         type: item.type || 'track',
         ...downloadFields(item),
       }});

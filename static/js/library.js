@@ -546,18 +546,21 @@ function _restoreLibraryGrid() {
 }
 
 // ── Playlist Detail ──
-async function loadLibraryDetail(id) {
+// `again` = { name }: opened by the router on the entry it had before a reload.
+export async function loadLibraryDetail(id, again) {
   currentLibPlaylistId = id;
   // A reload of the open detail keeps its history entry: a second one is a dead Back.
   const reload = _visible('#libraryDetail');
   $('#libraryList').style.display = 'none';
   $('#libraryDetail').style.display = '';
   if (!reload) {
-    history.pushState({ layer: 'libraryDetail' }, '');
+    const known = (Array.isArray(libraryCache) && libraryCache.find(p => p.id === id)) || again || {};
+    const entry = { layer: 'libraryDetail', open: { kind: 'playlist', id, name: known.name || '', user: store.currentUser?.username || '' } };
+    if (again) history.replaceState(entry, ''); else history.pushState(entry, '');
     _openLibTools(false);
     // The header and the hero's ⋯ act on THIS playlist while it loads and if that
     // fails: never the one that was open before, under this one's id.
-    const pl = (Array.isArray(libraryCache) && libraryCache.find(p => p.id === id)) || {};
+    const pl = known;
     currentLibPlaylistTracks = [];
     currentLibPlaylistName = pl.name || '';
     currentLibPlaylistDesc = '';
