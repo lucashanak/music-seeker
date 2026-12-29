@@ -5,7 +5,7 @@
 //   phone   width <= 640: one column, the queue in its own sheet
 //   tabs    landscape: player | side panel
 //   three   landscape, >= 1500 px: player | queue | finder (both inside #fpQueueSide)
-//   stack   portrait: player on top, the side panel under it
+//   stack   portrait: the side panel on top, the player under it
 
 import { store } from './store.js';
 import { closeFpQueuePanel } from './queue.js';
@@ -54,6 +54,7 @@ export function updateLayout() {
 }
 
 export function initLayout() {
+  if (window.__TAURI__ && /Mac/.test(navigator.platform || '')) document.getElementById('fullPlayer')?.classList.add('mac-app');
   updateLayout();
   window.addEventListener('resize', updateLayout);
   document.getElementById('fullPlayer')

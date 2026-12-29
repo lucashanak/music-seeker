@@ -59,7 +59,7 @@ async function start(viewport, tree = worktree) {
   await context.route('**/api/bpm/lookup-by-name', (r) => { hydrates.push(1); return json(r, { tracks: [] }); });
   await context.route('**/api/remote/**', (r) => (/events|token/.test(r.request().url()) ? r.abort() : json(r, { devices: [] })));
   // Part C's module stands in: supported, on, and what it was told.
-  if (tree) await context.route('**/static/js/keepawake.js**', (r) => r.fulfill({ contentType: 'text/javascript', body: 'let on = false; export const supported = () => true, isOn = () => on, setOn = (v) => { on = v; }, update = (w) => { (window.__awake ||= []).push(w); };' }));
+  await context.route('**/static/js/keepawake.js**', (r) => r.fulfill({ contentType: 'text/javascript', body: 'let on = false; export const supported = () => true, isOn = () => on, setOn = (v) => { on = v; }, update = (w) => { (window.__awake ||= []).push(w); };' }));
   await context.route('**/zz-cover/**', (r) => r.fulfill({ contentType: 'image/svg+xml', body: COVERS[/zz-cover\/(\w+)/.exec(r.request().url())[1]] }));
   await context.route('**/api/desk/waveform?**', (r) => {
     const name = new URL(r.request().url()).searchParams.get('name');
@@ -155,7 +155,7 @@ if (does('looks')) {
         const e = document.querySelector(q), r = e.getBoundingClientRect(); return { q, color: getComputedStyle(e).color, x: r.x, y: r.y, w: r.width, h: r.height };
       }));
       if (process.env.MS_SHOTS) await page.screenshot({ path: `${process.env.MS_SHOTS}/fp-cover-${cover}.png` });
-      const style = await page.addStyleTag({ content: '#fullPlayer *{color:transparent!important;stroke:transparent!important}' });
+      const style = await page.addStyleTag({ content: '#fullPlayer *,#fullPlayer *::before,#fullPlayer *::after{color:transparent!important;stroke:transparent!important}' });
       await wait(300);
       const png = (await page.screenshot()).toString('base64');
       await style.evaluate((e) => e.remove());
