@@ -26,6 +26,7 @@ import { songKey as browserKey, parseFilters } from './deskpool.js';
 import * as deskdata from './deskdata.js';
 import { createController, createHost } from './deskremote.js';
 import { playOrder } from './queue.js';
+import { deviceName } from './cuesignal.js';
 
 const KEYS = ['A', 'B'];
 const other = (k) => (k === 'A' ? 'B' : 'A');
@@ -402,7 +403,7 @@ function _remoteNote(s) {
     inviting: ' — calling…', ringing: ' — tap Listen there', connecting: ' — connecting…',
     live: '', reconnecting: ' — reconnecting…',
   }[peer && peer.phase] ?? ' — not connected';
-  return `Cue: ${(peer && peer.name) || s.remoteName || 'another device'}${tail}`;
+  return `Cue: ${s.remoteId ? deviceName(s.remoteId, (peer && peer.name) || s.remoteName) : 'another device'}${tail}`;
 }
 
 // ───────────────────────── state refresh ─────────────────────────
@@ -1310,7 +1311,7 @@ function _cmd(name, args = {}) {
 
 // ───────────────────────── controlling another device ─────────────────────────
 
-const _devName = (id) => store.remoteDevices?.[id]?.name || `Device ${String(id).slice(0, 6)}`;
+const _devName = (id) => deviceName(id);
 
 /** A device of this user whose desk can be controlled: the one being remote controlled,
  *  else one that is playing. */
@@ -1794,6 +1795,7 @@ function _moveRemote(control, v) {
 function _ensureHost() {
   return (_host ||= createHost({
     post: _postDesk, snapshot: _snapshot, apply: _applyRemote, move: _moveRemote,
+    nameOf: deviceName,
     onControllers: (names) => {
       const b = $('#ddRemoteBadge');
       if (!b) return;
@@ -1816,7 +1818,7 @@ async function _onDeskMessage(msg) {
       if (msg.host_sid) { refuse('closed'); return; }
       await openDesk({ here: true });
       if (!store.deskOpen) return;
-      _status(`Opened by ${msg.from_name || 'another device'}`, 5000);
+      _status(`Opened by ${msg.from ? deviceName(msg.from, msg.from_name) : 'another device'}`, 5000);
     } else if (!_eng) await _attach();
   } else if (!store.deskOpen) {
     if (msg.kind === 'ping' || msg.kind === 'sync') refuse('closed');
@@ -1854,12 +1856,30 @@ function _typing(el) {
   return false;
 }
 
-function _toggleHelp(on) {
+let _helpBack = null;   // what had focus when the help opened
+
+/** `from`: the button that opened the sheet (WebKit does not focus a clicked button). */
+function _toggleHelp(on, from) {
   const h = $('#ddHelp');
   if (!h) return;
   const show = on == null ? h.hidden : !!on;
+  const was = !h.hidden;
+  if (show && !was) _helpBack = from || document.activeElement;
   h.hidden = !show;
+  const shade = $('#ddHelpShade');
+  if (shade) shade.hidden = !show;
   $('#ddHelpBtn')?.setAttribute('aria-expanded', show ? 'true' : 'false');
+  // Focus goes to the sheet itself, not to a button in it: Enter and Space keep meaning
+  // Mix now and play / pause while it is read. Closing puts focus back where it was — on
+  // Mix now, the desk's own default, when that place is gone.
+  if (show && !was) { h.scrollTop = 0; h.focus({ preventScroll: true }); }
+  else if (!show && was) {
+    const at = document.activeElement, back = _helpBack;
+    _helpBack = null;
+    if (at && at !== document.body && !h.contains(at)) return;   // focus was moved on meanwhile
+    const ok = back && back !== document.body && back.isConnected && !back.disabled && back.getClientRects().length > 0;
+    (ok ? back : $('#ddMixNow'))?.focus({ preventScroll: true });
+  }
 }
 
 const KEYMAP = {
@@ -1996,8 +2016,12 @@ export function init() {
   trapFocus(root, () => !!store.deskOpen && !(store.dialogStack && store.dialogStack.length));
 
   $('#ddClose')?.addEventListener('click', () => closeDesk());
-  $('#ddHelpBtn')?.addEventListener('click', () => _toggleHelp());
+  $('#ddHelpBtn')?.addEventListener('click', () => _toggleHelp(null, $('#ddHelpBtn')));
   $('#ddHelpClose')?.addEventListener('click', () => _toggleHelp(false));
+  // A tap anywhere else puts the sheet away (a phone has no Esc). The shade takes that tap:
+  // it must not seek the live deck or start a mix under it. On click, not pointerdown — a
+  // shade gone by the time the finger lifts would let the click through.
+  $('#ddHelpShade')?.addEventListener('click', () => _toggleHelp(false));
   $('#ddCueSetupBtn')?.addEventListener('click', () => _openCueSetup());
   $('#ddCueOffSetup')?.addEventListener('click', () => _openCueSetup());
   $('#ddMixNow')?.addEventListener('click', () => _cmd('mixNow'));

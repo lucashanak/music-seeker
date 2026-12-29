@@ -212,21 +212,42 @@
 .dd-list > .dd-list-sub { flex: none; margin: 0; padding: 4px 12px 0; font-size: 11px; }
 .dd-more { display: block; margin: 8px auto; }
 
-/* ── shortcuts popover ── */
+/* ── help sheet: what the words mean (every device) + keyboard shortcuts (not on touch) ── */
+/* Above the phone's sticky mix bar (3), so no tap meant for the shade reaches a control. */
+.dd-help-shade { position: absolute; inset: 0; z-index: 4; }
+.dd-help-shade[hidden] { display: none; }
 .dd-help {
-  position: absolute; z-index: 2; right: 16px; top: calc(56px + env(safe-area-inset-top, 0px));
-  width: min(400px, calc(100vw - 32px)); padding: 12px 14px; font-size: 12px;
+  position: absolute; z-index: 5; outline: none; right: 16px; top: calc(56px + env(safe-area-inset-top, 0px));
+  width: min(440px, calc(100vw - 32px)); padding: 12px 14px; font-size: 12px;
+  max-height: calc(100% - 72px - env(safe-area-inset-top, 0px)); overflow-y: auto; overscroll-behavior: contain;
   background: var(--bg-elevated); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-card);
 }
+.dd-help h3 { margin: 10px 0 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-dim); }
+.dd-help dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; }
+.dd-help dt { font-weight: 700; color: var(--text); white-space: nowrap; }
+.dd-help dd { margin: 0; color: var(--text-muted); line-height: 1.4; }
+.dd-help-ok { color: var(--accent); }
+.dd-help-mid { color: #d0b23c; }
+.dd-help-bad { color: var(--red); }
+.dd-help-head #ddHelpClose { min-width: 40px; min-height: 40px; }
 .dd-help[hidden] { display: none; }
-.dd-help-head { display: flex; align-items: center; justify-content: space-between; font-weight: 700; font-size: 13px; margin-bottom: 4px; }
+/* Stays while the text scrolls: on a phone the sheet covers the desk, so its × is the way out. */
+.dd-help-head {
+  position: sticky; top: -12px; z-index: 1; margin: -12px -14px 4px; padding: 8px 14px 4px; background: var(--bg-elevated);
+  display: flex; align-items: center; justify-content: space-between; font-weight: 700; font-size: 13px;
+}
 .dd-help table { width: 100%; border-collapse: collapse; }
 .dd-help th { text-align: left; white-space: nowrap; padding: 3px 12px 3px 0; font-weight: 700; color: var(--text); }
 .dd-help td { padding: 3px 0; color: var(--text-muted); }
 .dd-help p { margin-top: 8px; color: var(--text-dim); }
 
-/* Touch screens get no keyboard help. */
-@media (hover: none) and (pointer: coarse) { #ddHelpBtn { display: none; } }
+/* Touch screens get the words, not the keyboard shortcuts. */
+@media (hover: none) and (pointer: coarse) { .dd-help-keys { display: none; } }
+@media (max-width: 640px) {
+  .dd-help { left: 8px; right: 8px; width: auto; font-size: 13px; }
+  .dd-help dl { grid-template-columns: 1fr; gap: 0; }
+  .dd-help dd { margin-bottom: 6px; }
+}
 
 /* ── tablet landscape and small laptops ── */
 @media (max-width: 1100px) {

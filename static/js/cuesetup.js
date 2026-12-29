@@ -14,6 +14,7 @@ import {
 } from './cuebus.js';
 import { isExplicitDevice, sameAsMainOutput } from './cuemath.js';
 import { deviceName } from './cuesignal.js';
+import { distinctNames } from './devname.js';
 
 const MODE_TEXT = {
   devices: ['Separate output', 'Headphones on a second audio device; the main output keeps playing.'],
@@ -151,8 +152,11 @@ async function _build(resolve) {
       // The saved device stays listed while it is away, or nothing here could be saved.
       const away = orig.remoteId && !ids.includes(orig.remoteId) ? orig.remoteId : '';
       if (away) ids.push(away);
+      // Two devices may read the same ("Chrome on Android" twice): distinctNames adds what
+      // each plays now, else the id's first characters.
+      const names = distinctNames(ids, all, (id) => deviceName(id, all[id] ? '' : orig.remoteName));
       const label = (id) => {
-        const name = (all[id] && all[id].name) || deviceName(id, id === orig.remoteId ? orig.remoteName : '');
+        const name = names.get(id);
         return id === away ? `${name} (offline)` : name;
       };
       const sig = ids.map((id) => `${id}=${label(id)}`).join('|');
@@ -194,7 +198,7 @@ async function _build(resolve) {
         const id = R.remote.value;
         if (!id) { showRemErr('Choose a device first.'); R.remote.focus(); return; }
         patch.remoteId = id;
-        patch.remoteName = ((store.remoteDevices || {})[id] || {}).name || (id === orig.remoteId ? orig.remoteName : '') || deviceName(id);
+        patch.remoteName = deviceName(id, ((store.remoteDevices || {})[id] || id !== orig.remoteId) ? '' : orig.remoteName);
       }
       if (m === 'devices') {
         const id = R.device.value;

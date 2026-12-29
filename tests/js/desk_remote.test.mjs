@@ -283,14 +283,14 @@ const relay = {
     return this.answer({ sent: body.to.length });
   },
   deliver(msg) { document.dispatchEvent(new CustomEvent('remote:desk', { detail: msg })); },
-  add(device) {
+  add(device, name = device) {
     const rec = { sent: [], states: [], status: [], fails: [], mirror: null };
     rec.link = L.createController({
       hostId: HOST,
       post: async (body) => {
         if (this.down.has(device)) throw new TypeError('network');
         if (this.hostGone) throw Object.assign(new Error('Device offline'), { status: 404 });
-        const msg = JSON.parse(JSON.stringify({ ...body, from: device, from_tab: 'tab-' + device, from_name: device }));
+        const msg = JSON.parse(JSON.stringify({ ...body, from: device, from_tab: 'tab-' + device, from_name: name }));
         if (body.kind === 'ctl') msg.expires = body.t + 0.3;
         if (body.kind === 'act') msg.expires = body.t + 2;
         rec.sent.push(msg);
@@ -391,6 +391,19 @@ test('attach opens the desk on the host and mirrors both decks', async () => {
   assert.equal(m.decks[m.info.active].item.name, store.playerQueue[0].name);
   assert.equal(m.pos[m.info.active].paused, false);
   assert.equal(m.queue.rows.length, 5);
+});
+
+test('the host names an unnamed controller by its reported label, never the raw id (DJMIX-11)', async () => {
+  await fresh();
+  const id = 'c0ffee12-3456-7890-abcd-ef0123456789';
+  store.remoteDevices = { [id]: { name: '', label: 'Chrome on Android', online: true } };
+  try {
+    const c = relay.add(id, '');
+    await flush(); await run(400);
+    assert.equal(c.link.status, 'live');
+    assert.equal(document.getElementById('ddRemoteBadge').textContent, 'Controlled by Chrome on Android');
+    c.link.stop();
+  } finally { store.remoteDevices = {}; }
 });
 
 test('a load is applied once, however often it arrives', async () => {
@@ -719,6 +732,58 @@ test('a controller that was playing is silent, and nothing starts it until it le
 test('Space on the controller does not reach its own player', async () => {
   await control();
   assert.equal(ev(window, 'keydown', { key: ' ', code: 'Space' }).defaultPrevented, true);
+});
+
+test('the help sheet leaves Enter and Space to the desk and gives focus back where it was (DJMIX-8)', async () => {
+  await fresh();
+  const ids = ['ddHelp', 'ddHelpShade', 'ddHelpBtn', 'ddHelpClose', 'ddMixNow', 'ddMixPhrase'];
+  const [help, shade, helpBtn, , mixNow, phrase] = ids.map(elById);
+  const desk = elById('djDesk');
+  for (const id of ids) {
+    const e = elById(id);
+    Object.assign(e, { isConnected: true, getClientRects: () => [{}], focus() { document.activeElement = e; } });
+    if (id !== 'ddHelp' && id !== 'ddHelpShade') e.tagName = 'BUTTON';
+  }
+  help.contains = (e) => e === help || e === elById('ddHelpClose');
+  desk.contains = (e) => ids.some((id) => elById(id) === e);
+  help.hidden = shade.hidden = true;
+  const key = (k, code = k) => ev(window, 'keydown', { key: k, code });
+  const click = (e) => ev(e, 'click');
+  try {
+    await D.openDesk({ here: true }); await run(200);
+    assert.equal(document.activeElement, mixNow, 'the desk opens on Mix now');
+
+    key('?', 'Slash');
+    assert.deepEqual([help.hidden, shade.hidden], [false, false]);
+    assert.equal(document.activeElement, help, 'no button takes Enter while the sheet is read');
+    key('Escape');
+    assert.deepEqual([help.hidden, shade.hidden, D.isDeskOpen()], [true, true, true]);
+    assert.equal(document.activeElement, mixNow, '? then Esc: Enter still means Mix now');
+
+    phrase.focus(); key('?', 'Slash'); key('Escape');
+    assert.equal(document.activeElement, phrase);
+
+    document.activeElement = document.body;   // WebKit: a clicked button is not focused
+    click(helpBtn); key('Escape');
+    assert.equal(document.activeElement, helpBtn, 'opened by its button, focus goes back to it');
+
+    phrase.focus(); key('?', 'Slash'); phrase.isConnected = false;
+    document.activeElement = document.body;   // the tap on the shade took focus off the sheet
+    click(shade);
+    assert.equal(help.hidden, true);
+    assert.equal(document.activeElement, mixNow, 'the old place is gone: the default');
+
+    key('?', 'Slash');
+    const at = store.playerIndex;
+    const enter = key('Enter'); await flush();
+    assert.equal(help.hidden, false, 'Enter does not close the sheet');
+    assert.equal(enter.defaultPrevented, true, 'the desk took Enter');
+    assert.equal(store.playerIndex, at + 1, 'and it mixed');
+  } finally {
+    D.closeDesk();
+    document.activeElement = document.body;
+    await flush();
+  }
 });
 
 // ── Host guards ──
