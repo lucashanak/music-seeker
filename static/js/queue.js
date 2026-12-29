@@ -789,7 +789,8 @@ export function queueTotal(rows, from) {
   const known = ahead.filter((t) => t && t.duration_ms > 0);
   const unknown = ahead.length - known.length;
   if (unknown > 3 || unknown * 5 > ahead.length) return count;
-  const total = fmtTotal(known.reduce((sum, t) => sum + Number(t.duration_ms), 0) / 1000);
+  const seconds = known.reduce((sum, t) => sum + Number(t.duration_ms), 0) / 1000;
+  const total = seconds > 0 && seconds < 60 ? 'under 1 min' : fmtTotal(seconds);
   return total ? `${count} \u00b7 ${total} left` : count;
 }
 
@@ -934,6 +935,7 @@ export function playNextItems(items) {
   if (!items || !items.length) return false;
   const playing = store.playerIndex >= 0;
   const idx = (playing ? store.playerIndex : -1) + 1;
+  items = items.map((it) => ({ ...it }));   // the mark is the queue row's, not the caller's list's
   _markOutsidePlaylist(items);
   store.playerQueue.splice(idx, 0, ...items);
   if (!playing) store.playerIndex = idx;
@@ -949,6 +951,18 @@ export function playNextItems(items) {
 // it their ✕ would remove the playlist's own copy of the track, or a neighbour of it.
 function _markOutsidePlaylist(items) {
   if (store.playlistMode && !_activeTempId()) for (const it of items) it.desk = true;
+}
+
+/** Append rows to the queue only, while a named playlist plays: the playlist is not
+ *  written. False when there is no such playlist here (addToQueue does it then). */
+export function addOutsidePlaylist(items) {
+  if (store.remoteTarget || !store.playlistMode || _activeTempId()) return false;
+  if (store.playerIndex < 0) { playNextItems(items); return true; }   // nothing plays: start them
+  _markOutsidePlaylist(items);
+  store.playerQueue.push(...items);
+  renderQueue();
+  saveQueueDebounced();
+  return true;
 }
 
 /** The queue as drawn, for dropping rows into it: how many rows there are and the place

@@ -59,6 +59,12 @@
 .fpp-btn:hover { border-color: var(--accent); }
 .fpp-btn.fpp-done { border-color: var(--accent); color: var(--accent); }
 .fpp-add { padding: 0; font-size: 17px; }
+.fpp-retry { display: block; margin: 8px auto; }
+/* A long playlist name gives way, the buttons beside it do not. */
+.fpp-queue .panel-header { gap: 8px; }
+.fpp-queue .panel-header > div { flex-shrink: 0; }
+.fpp-queue .panel-header .btn-logout { white-space: nowrap; }
+.fpp-queue .playlist-mode-badge { min-width: 0; }
 
 /* Dragging into the queue exists only where both are on screen. A mouse takes the whole row,
    a finger needs the handle (the row itself scrolls the list). */
@@ -67,6 +73,12 @@
   #fullPlayer[data-fp-layout="three"] .fpp-grip { display: block; }
   .fpp-btn, .fpp-chip { min-width: 40px; min-height: 40px; }
   .fpp-btn { height: 40px; border-radius: 20px; }
+  /* Room for a finger comes from the gaps and the picture, not from the title. */
+  .fpp-finder .fpp-row { gap: 4px; }
+  .fpp-finder .fpp-row .fpp-art { width: 36px; height: 36px; }
+  .fpp-finder .fpp-row .fpp-info { margin-left: 4px; }
+  .fpp-finder .fpp-row .kebab-btn { width: 40px; min-height: 40px; margin: 0 -8px 0 0; }
+  .fpp-grip { width: 28px; margin: 0 -2px 0 -8px; }
 }
 .fpp-ghost {
   position: fixed; left: 0; top: 0; z-index: 300; max-width: 240px; padding: 9px 14px; border-radius: var(--radius-sm); pointer-events: none;

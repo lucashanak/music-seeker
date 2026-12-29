@@ -1,5 +1,7 @@
 """GET /api/library/tracks — search and paging over the caller's own folder only."""
 
+import asyncio
+
 import httpx
 import pytest
 from fastapi import FastAPI
@@ -16,8 +18,8 @@ def song(i, title, artist, created="2026-01-01T00:00:00Z", **over):
             "coverArt": f"c{i}", "created": created, "path": f"{artist}/Alb/01-01 - {title}.flac", **over}
 
 
-def put(root, user, artist, title, ext="flac"):
-    p = root / user / artist / "Alb" / f"{title}.{ext}"
+def put(root, user, artist, title, ext="flac", album="Alb"):
+    p = root / user / artist / album / f"{title}.{ext}"
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_bytes(b"x")
 
@@ -45,6 +47,8 @@ def world(tmp_path, monkeypatch):
     desklib._walks.clear()
     ownlib._lists.clear()
     ownlib._locks.clear()
+    monkeypatch.setattr(ownlib, "_settled_at", 0.0)
+    monkeypatch.setattr(downloader, "NAVIDROME_PASSWORD", "")   # no real scan request
     monkeypatch.setattr(mixes, "_registry", {})
     monkeypatch.setattr(downloader, "MUSIC_DIR", str(tmp_path))
     nd = Navidrome([])
@@ -96,6 +100,57 @@ def test_a_song_two_users_own_is_one_row(world):
     world.nd.songs = [song(1, "Both", "Kygo"), song(2, "Both", "Kygo")]
     put(world.root, "me", "Kygo", "Both")
     assert names(world()) == ["Both"]
+
+
+def test_one_title_on_two_own_albums_is_two_rows(world):
+    world.nd.songs = [song(1, "Song", "A", album="X"), song(2, "Song", "A", album="Y"),
+                      song(3, "Song", "A", album="X", created="2025-01-01T00:00:00Z")]   # another user's X
+    put(world.root, "me", "A", "Song", album="X")
+    put(world.root, "me", "A", "Song", album="Y")
+    r = world().json()
+    assert sorted(t["album"] for t in r["tracks"]) == ["X", "Y"] and r["total"] == 2
+    put(world.root, "you", "A", "Song", album="X")
+    assert len(names(world("you"))) == 1
+
+
+def test_a_deleted_track_is_gone_from_the_next_list(world):
+    world.nd.songs = [song(1, "Stay", "A"), song(2, "Go", "A")]
+    put(world.root, "me", "A", "Stay")
+    put(world.root, "me", "A", "Go")
+    assert sorted(names(world())) == ["Go", "Stay"]
+    (world.root / "me" / "A" / "Alb" / "Go.flac").unlink()
+    asyncio.run(downloader._trigger_navidrome_scan())      # Navidrome still lists it
+    assert names(world()) == ["Stay"]
+
+
+def test_a_new_file_shows_once_navidrome_indexed_it(world, monkeypatch):
+    world.nd.songs = [song(1, "Old", "A")]
+    put(world.root, "me", "A", "Old")
+    assert names(world()) == ["Old"]
+    put(world.root, "me", "A", "New")
+    asyncio.run(downloader._trigger_navidrome_scan())
+    now = ownlib.time.monotonic()
+    monkeypatch.setattr(ownlib.time, "monotonic", lambda: now)
+    assert names(world()) == ["Old"]                       # not indexed yet
+    world.nd.songs.append(song(2, "New", "A"))
+    now += ownlib.SETTLE_TTL + 1                           # far sooner than TTL
+    assert sorted(names(world())) == ["New", "Old"]
+
+
+def test_a_list_under_way_during_a_change_is_not_kept(world, monkeypatch):
+    world.nd.songs = [song(1, "Go", "A")]
+    put(world.root, "me", "A", "Go")
+    real = desklib._own_files
+
+    def walk_then_delete(root):
+        files = real(root)
+        (world.root / "me" / "A" / "Alb" / "Go.flac").unlink(missing_ok=True)
+        ownlib.forget()
+        return files
+    monkeypatch.setattr(desklib, "_own_files", walk_then_delete)
+    world()
+    monkeypatch.setattr(desklib, "_own_files", real)
+    assert names(world()) == []
 
 
 def test_pages_are_cut_after_the_ownership_filter(world):

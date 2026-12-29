@@ -106,3 +106,31 @@ test('another device\'s queue is never edited here', () => {
   assert.equal(Q.insertAt([T('N')], 3), -1);
   assert.equal(names(), 'abcde');
 });
+
+test('a collection added while a named playlist plays stays out of that playlist', async () => {
+  store.playlistMode = { id: 'P', name: 'My list' };
+  assert.equal(Q.addOutsidePlaylist([T('a'), T('b')]), true);
+  await settle();
+  assert.equal(names(), 'abcdeab');
+  assert.deepEqual(calls, []);
+  Q.removeQueueIndex(5, { mirror: true });       // its own "a" stays in the playlist
+  await settle();
+  assert.deepEqual(calls, []);
+  for (const mode of [null, { id: 'U', name: 'Up Next' }]) {
+    store.playlistMode = mode;
+    assert.equal(Q.addOutsidePlaylist([T('z')]), false, 'nothing to protect: the engine adds it');
+  }
+  assert.equal(names(), 'abcdeb');
+});
+
+test('Next marks the row in the queue, not the caller\'s own object', () => {
+  store.playlistMode = { id: 'P', name: 'My list' };
+  const rec = T('R');                            // a Recommended row, still shown there
+  Q.playNextItems([rec]);
+  assert.equal(names(), 'abRcde');
+  assert.equal(store.playerQueue[2].desk, true);
+  assert.equal('desk' in rec, false);
+  store.shuffleEnabled = true;
+  Q.playNextItems([rec]);
+  assert.equal(Q.playOrder()[Q.playOrder().indexOf(1) + 1], 2, 'and it plays next under shuffle too');
+});

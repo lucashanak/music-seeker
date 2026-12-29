@@ -10,6 +10,7 @@ import { apiJson } from './api.js';
 export const WAVE_SETTLE_MS = 1500;
 const ASK_TIMEOUT_MS = 90000;      // the proxy gives up after 60 s; the build goes on without us
 const NOT_OWNED_MS = 10 * 60000;   // "owned: false" is asked again after this: it may be downloaded by then
+const FAILED_MS = 5 * 60000;       // a network blip, a redeploy, the proxy's cut: the wave may be built by then
 const MEMORY = 30;
 const BAR_PX = 4, GAP_PX = 1.5;
 
@@ -24,7 +25,7 @@ export function lengthMatches(waveSec, playingSec) {
  *  only for a track that has settled, one request at a time, never twice for one track. */
 export function createWaveSource(ask, now = Date.now) {
   const memory = new Map();        // key -> { wave | null, at }
-  const failed = new Set();        // never asked again while this page lives
+  const failed = new Map();        // key -> when it may be asked again; a refusal (4xx) never
   let cur = null, since = 0, busy = false;
 
   function known(key) {
@@ -39,12 +40,12 @@ export function createWaveSource(ask, now = Date.now) {
       if (!key) return null;
       const m = known(key);
       if (m) return m.wave;
-      if (!eligible || busy || failed.has(key) || now() - since < WAVE_SETTLE_MS) return null;
+      if (!eligible || busy || now() < (failed.get(key) || 0) || now() - since < WAVE_SETTLE_MS) return null;
       busy = true;
       ask(item).then((wave) => {
         if (memory.size >= MEMORY) memory.delete(memory.keys().next().value);
         memory.set(key, { wave, at: now() });
-      }, () => { failed.add(key); }).finally(() => { busy = false; });
+      }, (e) => { failed.set(key, e?.status >= 400 && e.status < 500 ? Infinity : now() + FAILED_MS); }).finally(() => { busy = false; });
       return null;
     },
   };

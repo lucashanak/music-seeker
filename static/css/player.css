@@ -106,6 +106,7 @@ body.player-active .player-bar { display: flex; }
 .fp-progress.has-wave .fp-wave { display: block; }
 .fp-progress.has-wave .fp-progress-bar::after { display: none; }
 .fp-progress.has-wave .fp-progress-fill { height: 100%; background: none; border-radius: 0; overflow: hidden; }
+.fp-progress.has-wave.dragging #fpProgressDrag { height: 100%; }   /* over the 6px of the thin line */
 .fp-progress.has-wave #fpProgressDrag::after { right: 0; top: 0; width: 2px; height: 100%; border-radius: 0; transform: none; box-shadow: none; background: var(--text); }
 .fp-times { display: flex; justify-content: space-between; margin-top: 8px; font-size: 11px; color: var(--text-dim); }
 .fp-controls { display: flex; align-items: center; justify-content: center; gap: 24px; padding: 20px 0; flex-shrink: 0; }

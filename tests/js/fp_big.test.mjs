@@ -3,6 +3,7 @@
 //   node --test tests/js/fp_big.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 // ── A browser just big enough for the modules and their imports ──
 const mkEl = () => ({ style: { setProperty() {} }, dataset: {}, classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
@@ -100,12 +101,16 @@ test('no request for a paused track, a second one at a time, or an answer known 
   assert.deepEqual(r.asked, ['a', 'b']);
 });
 
-test('a failed build is never asked for again', async () => {
-  const r = rig();
-  r.src.get('a', 'a', true); r.pass(2000); r.src.get('a', 'a', true);
-  r.answers[0].no(new Error('504')); await r.flush();
-  r.pass(3600e3); r.src.get('a', 'a', true);
-  assert.equal(r.asked.length, 1);
+test('a failed request is repeated after five minutes, a refusal never', async () => {
+  for (const [status, after] of [[undefined, 2], [502, 2], [504, 2], [404, 1], [422, 1]]) {
+    const r = rig();
+    r.src.get('a', 'a', true); r.pass(2000); r.src.get('a', 'a', true);
+    r.answers[0].no(Object.assign(new Error('x'), { status })); await r.flush();
+    r.pass(4 * 60000); r.src.get('a', 'a', true);
+    assert.equal(r.asked.length, 1, `${status}: not at once`);
+    r.pass(2 * 60000); r.src.get('a', 'a', true);
+    assert.equal(r.asked.length, after, `${status}: after five minutes`);
+  }
 });
 
 test('a wave of another length is another recording', () => {
@@ -131,4 +136,11 @@ test('the Next chip says what will really play', () => {
 test('a Next value is shown after two equal reads', () => {
   const s = I.createSteady();
   assert.deepEqual(['a', 'b', 'b', 'c', 'b', 'b'].map((v) => s.read(v)), ['', '', 'b', 'b', 'b', 'b']);
+});
+
+test('the styles: the dragged wave is as high as the bar, the texts never run over it', () => {
+  const css = (f) => readFileSync(new URL(`../../static/css/${f}.css`, import.meta.url), 'utf8');
+  assert.match(css('player'), /\.has-wave\.dragging #fpProgressDrag \{ height: 100%; \}/, 'outranks the 6px of the thin line');
+  const rows = [...css('responsive').matchAll(/"art info" (\S+ ?\S+)/g)].map((m) => m[1]);
+  assert.deepEqual(rows, ['minmax(max-content, 1fr)', 'minmax(max-content, 1fr)']);
 });

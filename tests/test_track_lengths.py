@@ -86,4 +86,53 @@ def test_a_navidrome_that_is_down_or_slow_costs_only_the_lengths(tmp_path, monke
     for songs in (down, slow):
         monkeypatch.setattr(ownlib, "_locks", {})
         monkeypatch.setattr(ownlib, "_all_songs", songs)
+        monkeypatch.setattr(ownlib, "_lengths_retry_at", {})
         assert asyncio.run(ownlib.lengths(str(tmp_path), "me")) == {}
+
+
+def test_a_slow_listing_is_finished_for_the_next_call(tmp_path, monkeypatch):
+    monkeypatch.setattr(ownlib, "_lists", {})
+    monkeypatch.setattr(ownlib, "_locks", {})
+    monkeypatch.setattr(ownlib, "_lengths_retry_at", {})
+    monkeypatch.setattr(ownlib, "LENGTHS_TIMEOUT", 0.02)
+    put = tmp_path / "me" / "A" / "Alb" / "T.mp3"
+    put.parent.mkdir(parents=True)
+    put.write_bytes(b"x")
+    monkeypatch.setattr(mixes, "_registry", {})
+    desklib._walks.clear()
+    calls = []
+
+    async def go():
+        gate = asyncio.Event()
+
+        async def songs():
+            calls.append(1)
+            await gate.wait()
+            return [{"id": "1", "title": "T", "artist": "A", "duration": 200}]
+        monkeypatch.setattr(ownlib, "_all_songs", songs)
+        first = await ownlib.lengths(str(tmp_path), "me")
+        second = await ownlib.lengths(str(tmp_path), "me")      # still building: joins it
+        gate.set()
+        await asyncio.wait({ownlib._builds["me"]})
+        return first, second, await ownlib.lengths(str(tmp_path), "me")
+    assert asyncio.run(go()) == ({}, {}, {("a", "t"): 200000})
+    assert len(calls) == 1
+
+
+def test_a_navidrome_that_is_down_is_not_asked_on_every_desk_load(tmp_path, monkeypatch):
+    for name in ("_lists", "_locks", "_lengths_retry_at"):
+        monkeypatch.setattr(ownlib, name, {})
+    calls = []
+
+    async def down():
+        calls.append(1)
+        raise ownlib.LibraryUnavailable("no")
+    monkeypatch.setattr(ownlib, "_all_songs", down)
+
+    async def go():
+        return [await ownlib.lengths(str(tmp_path), "me") for _ in range(3)]
+    assert asyncio.run(go()) == [{}, {}, {}]
+    assert len(calls) == 1
+    ownlib._lengths_retry_at["me"] = 0.0
+    asyncio.run(go())
+    assert len(calls) == 2

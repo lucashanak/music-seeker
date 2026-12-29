@@ -21,7 +21,16 @@ TRACK_NUMBER = re.compile(r"^\d{1,3}(\s*[.\-_]\s+|\s+-\s*)")   # "03 - Title", "
 FIELDS = ["name", "artist", "bpm", "tempo_feel", "camelot", "energy", "feature_version",
           "confidence", "key_confidence", "duration_ms"]
 
-_walks: dict[str, tuple[float, list]] = {}
+_walks: dict[str, tuple[int, float, list]] = {}
+# Which state of the folders a walk (and ownlib's list) belongs to. A walk that was under
+# way when a file came or went is stored under the old number, so it is never served.
+_generation = 0
+
+
+def forget() -> None:
+    """A file was added to or removed from some user's folder: the next walk is a real one."""
+    global _generation
+    _generation += 1
 
 
 def _key(artist: str, title: str) -> tuple[str, str]:
@@ -32,8 +41,9 @@ def _own_files(root: str) -> list:
     """Per audio file under the user's folder, the (artist folder, title) keys it answers to:
     the file name, and the file name without a leading track number."""
     hit = _walks.get(root)
-    if hit and hit[0] > time.monotonic():
-        return hit[1]
+    generation = _generation
+    if hit and hit[0] == generation and hit[1] > time.monotonic():
+        return hit[2]
     files = []
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if not d.startswith(".") and d != mixes.MIX_ALBUM]
@@ -45,7 +55,7 @@ def _own_files(root: str) -> list:
             stem, _, ext = fn.rpartition(".")
             if stem and not fn.startswith(".") and ext.lower() in AUDIO_EXTS:
                 files.append({_key(artist, stem), _key(artist, TRACK_NUMBER.sub("", stem))})
-    _walks[root] = (time.monotonic() + WALK_TTL, files)
+    _walks[root] = (generation, time.monotonic() + WALK_TTL, files)
     return files
 
 

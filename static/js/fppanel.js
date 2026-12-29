@@ -13,7 +13,7 @@ import { songKey } from './deskpool.js';
 import { hydrateBpmByName, getDjData, energyBadgeFor, bpmBadgeFor } from './bpm.js';
 import { makeKebabButton, buildActionsFor, playNext } from './contextmenu.js';
 import { getPlayerModule, getPlayerEngine, playerModuleNow } from './player_active.js';
-import { renderQueueInto, scrollToNowPlaying, dropModel, insertAt, remoteDeviceName } from './queue.js';
+import { renderQueueInto, scrollToNowPlaying, dropModel, insertAt, addOutsidePlaylist, remoteDeviceName } from './queue.js';
 import { loadLikes, getLikedTracks } from './likes.js';
 
 const PAGE = 50;              // rows drawn (and tracks asked for) at a time
@@ -97,26 +97,26 @@ function _onLayout() {
 // count as a single track.
 const copyOf = (item) => ({ ...item });
 
-/** Run `fn` unless this button was pressed a moment ago. */
+/** Run `fn` unless this button was pressed a moment ago or its last run is not over. */
 function _onPress(btn, fn) {
   btn.addEventListener('click', (e) => {
     e.stopPropagation();
     if (btn.classList.contains('fpp-done')) return;
     btn.classList.add('fpp-done');
-    setTimeout(() => btn.classList.remove('fpp-done'), LOCK_MS);
-    fn();
+    const lock = new Promise((r) => setTimeout(r, LOCK_MS));
+    Promise.allSettled([fn(), lock]).then(() => btn.classList.remove('fpp-done'));
   });
 }
 
 async function _next(item) {
-  const row = copyOf(item);
-  await playNext([row]);
+  await playNext([copyOf(item)]);
   // Smart Queue goes by score, not by place: tell it this one was asked for.
   if (store.remoteTarget || store.castDevice || store.shuffleEnabled || getPlayerEngine() !== 'dj') return;
   if ((localStorage.getItem('ms_dj_smart_queue') || 'off') === 'off') return;
   const engine = playerModuleNow();
-  const at = store.playerQueue.indexOf(row);
-  if (!engine || !engine.deskSetNext || at < 0 || at === store.playerIndex) return;
+  const at = store.playerIndex + 1;   // where playNext has just put it
+  const row = store.playerQueue[at];
+  if (!engine || !engine.deskSetNext || !row || songKey(row) !== songKey(item)) return;
   engine.deskSetNext(at);
   const next = engine.getRemoteState().next;
   if (!next || songKey(next) !== songKey(row)) showToast('Added after this track. Smart Queue decides what plays next');
@@ -130,7 +130,36 @@ function _add(items) {
   return getPlayerModule().then((m) => m.addToQueue(items.map(copyOf)));   // it shows the toast
 }
 
-const _addAll = (load) => load().then(_add).catch(() => showToast('Could not load the tracks'));
+// By collection, not by button: the list may be redrawn while its tracks are loading.
+const _adding = new Set();
+
+/** Queue a whole collection. Loading it takes a while, so what was true at the press is
+ *  kept: one run at a time, and the tracks go to the device it was pressed for. */
+async function _addAll(coll) {
+  if (_adding.has(coll.key)) return showToast(`Still loading ${coll.name}`);
+  const target = store.remoteTarget;
+  const there = target && store.remoteQueue?.playlist_mode;
+  // Its addToQueue writes every row into the named playlist it plays (temp queues are fine).
+  if (there?.id && !/^__(upnext|radio)_/.test(there.name || '')) {
+    return showToast(`${remoteDeviceName()} is playing ${there.name || 'a playlist'}: these tracks would be written into it`);
+  }
+  _adding.add(coll.key);
+  const slow = setTimeout(() => showToast(`Loading ${coll.name}…`), 400);
+  try {
+    const tracks = await coll.load();
+    if (store.remoteTarget !== target) return showToast('Nothing added: you switched to another device');
+    // Into a named playlist's queue only: addToQueue would write them all into that
+    // playlist, and when it is this very one, double it.
+    const rows = tracks.map(copyOf);
+    if (rows.length && addOutsidePlaylist(rows)) return showToast(`Added ${_count(rows.length)} to the queue`);
+    return await _add(tracks);
+  } catch {
+    return showToast('Could not load the tracks');
+  } finally {
+    clearTimeout(slow);
+    _adding.delete(coll.key);
+  }
+}
 
 // ── Rows ────────────────────────────────────────────────────────────────────
 function _el(tag, className, text) {
@@ -149,12 +178,13 @@ function _button(className, text, label) {
 }
 
 function _art(src) {
+  if (!src) return _el('span', 'fpp-art');
   const img = _el('img', 'fpp-art');
   img.alt = '';
   img.loading = 'lazy';
   img.draggable = false;
-  img.addEventListener('error', () => img.removeAttribute('src'));
-  if (src) img.src = src;
+  img.addEventListener('error', () => img.replaceWith(_el('span', 'fpp-art')));
+  img.src = src;
   return img;
 }
 
@@ -210,7 +240,7 @@ function _collectionRow(pane, c) {
   if (c.icon) row.firstChild.replaceWith(_el('span', 'fpp-art fpp-icon', c.icon));
   if (c.addable) {
     const all = _button('fpp-btn', 'Add all', `Add all tracks of ${c.name} to the queue`);
-    _onPress(all, () => _addAll(c.load));
+    _onPress(all, () => _addAll(c));
     row.append(all);
   }
   row.addEventListener('click', (e) => { if (!e.target.closest('button')) _open(pane, c); });
@@ -221,12 +251,12 @@ function _collectionRow(pane, c) {
 // ── A pane: one scrolling list with an optional header ──────────────────────
 // `gen` drops answers that arrive after the pane moved on to something else.
 const _pane = (tab, list, sub) => ({ tab, listId: list, subId: sub, gen: 0, items: [], shown: 0, more: null,
-  loading: false, coll: null, sig: '', at: 0, dirty: false, homeScroll: 0 });
+  loading: false, failed: false, unasked: false, coll: null, sig: '', at: 0, dirty: false, homeScroll: 0 });
 const searchPane = _pane('search', '#fppSearchList', '#fppSearchSub');
 const libraryPane = _pane('library', '#fppLibraryList', '#fppLibrarySub');
 
 function _message(pane, text) {
-  Object.assign(pane, { items: [], shown: 0, more: null, sig: '', loading: false });
+  Object.assign(pane, { items: [], shown: 0, more: null, sig: '', loading: false, failed: false });
   $(pane.listId).replaceChildren(_el('p', 'fpp-empty', text));
 }
 
@@ -252,23 +282,31 @@ function _fill(pane, items, { more = null, empty = 'Nothing here', keep = false 
   const top = keep ? el.scrollTop : 0, count = keep ? Math.max(PAGE, pane.shown) : PAGE;
   if (!items.length && !more) { _message(pane, empty); return; }
   el.replaceChildren();
-  Object.assign(pane, { items: items.slice(), shown: 0, more, sig, loading: false });
+  Object.assign(pane, { items: items.slice(), shown: 0, more, sig, loading: false, failed: false });
   _drawPage(pane, count);
   el.scrollTop = top;
   _grow(pane);
+}
+
+/** A page that failed is not the end of the list: say so and let the user ask again. */
+function _retryRow(pane) {
+  const b = _button('fpp-btn fpp-retry', 'Could not load more. Try again', 'Load more tracks');
+  b.addEventListener('click', () => { b.remove(); pane.failed = false; _grow(pane); });
+  $(pane.listId).append(b);
 }
 
 async function _grow(pane) {
   const el = $(pane.listId);
   while (el.clientHeight && el.scrollTop + el.clientHeight > el.scrollHeight - 400) {
     if (pane.shown < pane.items.length) { _drawPage(pane); continue; }
-    if (!pane.more || pane.loading) return;
+    if (!pane.more || pane.loading || pane.failed) return;
     const more = pane.more;
     pane.loading = true;
-    let batch = null;
-    try { batch = await more(); } catch { batch = null; }
+    let batch = null, failed = false;
+    try { batch = await more(); } catch { failed = true; }
     if (pane.more !== more) return;   // another list is shown by now
     pane.loading = false;
+    if (failed) { pane.failed = true; _retryRow(pane); return; }
     if (!batch) { pane.more = null; return; }
     pane.items.push(...batch);
   }
@@ -341,7 +379,7 @@ function _paintSub(pane) {
   sub.append(back, _el('div', 'fpp-sub-name', coll.name));
   if (!coll.addable) return;
   const all = _button('fpp-btn', 'Add all', `Add all tracks of ${coll.name} to the queue`);
-  _onPress(all, () => _addAll(coll.load));
+  _onPress(all, () => _addAll(coll));
   sub.append(all);
 }
 
@@ -373,8 +411,9 @@ const HINTS = { library: 'Type to search your library', online: 'Type a name and
 
 /** `go`: Enter or a chip was pressed. Online is asked only then, never while typing. */
 function _search({ go = true, quiet = false } = {}) {
-  clearTimeout(_typeTimer);
+  _stopTyping();
   const pane = searchPane, q = _query();
+  pane.unasked = false;
   if (pane.coll) { pane.coll = null; _paintSub(pane); }
   if (_source === 'playlists') {
     const has = q.toLowerCase();
@@ -413,8 +452,10 @@ function _setSource(source) {
   _search();
 }
 
+function _stopTyping() { clearTimeout(_typeTimer); _typeTimer = null; }
+
 function _onInput() {
-  clearTimeout(_typeTimer);
+  _stopTyping();
   searchPane.gen++;   // whatever is on its way answers an older text
   if (_source !== 'library' || !_query()) { _search({ go: false }); return; }
   _typeTimer = setTimeout(() => _search({ go: false }), TYPE_DELAY_MS);
@@ -456,7 +497,7 @@ function _reload(pane) {
 
 function _paneShown(pane) {
   if (pane === libraryPane && !pane.gen) _libraryHome();
-  else if (pane === searchPane && !pane.gen) _search({ go: false });
+  else if (pane === searchPane && (!pane.gen || pane.unasked)) _search({ go: false });
   else {
     if (pane.dirty || (pane.items.length && Date.now() - pane.at > LIST_TTL_MS)) _reload(pane);
     _grow(pane);
@@ -611,6 +652,7 @@ export function onOpen() {
 }
 
 export function onClose() {
-  clearTimeout(_typeTimer);
+  if (_typeTimer) searchPane.unasked = true;   // the list is not of the text in the field
+  _stopTyping();
   _cancelDrag();
 }

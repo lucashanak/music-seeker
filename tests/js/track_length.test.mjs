@@ -27,6 +27,7 @@ test('the queue total: every track counted, the length from the playing one on',
   assert.equal(Q.queueTotal([], 0), '');
   assert.equal(Q.queueTotal([T(4)], 0), '1 track \u00b7 4 min left');
   assert.equal(Q.queueTotal([T(50), T(40), T(44)], 1), '3 tracks \u00b7 1 h 24 min left');
+  assert.equal(Q.queueTotal([T(4), T(0.75)], 1), '2 tracks \u00b7 under 1 min left');
   assert.equal(Q.queueTotal([T(5), T(5)], -1), '2 tracks \u00b7 10 min left');
 });
 

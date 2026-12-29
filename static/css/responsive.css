@@ -54,11 +54,14 @@
 @supports (width: 1cqh) {
   .full-player:not([data-fp-layout="phone"]) .fp-art { width: min(100cqw, 100cqh, 680px); }
 }
+/* No cover: the plain square, without the browser's broken-image icon in it. */
+.full-player:not([data-fp-layout="phone"]) .fp-art:not([src]) { content: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/%3E"); }
 .full-player:not([data-fp-layout="phone"]) .fp-info { padding-top: 20px; }
 .full-player:not([data-fp-layout="phone"]) .fp-title { font-size: clamp(24px, 2.6vw, 40px); line-height: 1.2; }
 .full-player:not([data-fp-layout="phone"]) .fp-artist-row { display: flex; align-items: center; justify-content: center; gap: 8px; }
 .full-player:not([data-fp-layout="phone"]) .fp-artist { min-width: 0; font-size: clamp(15px, 1.3vw, 20px); }
 .full-player:not([data-fp-layout="phone"]) .fp-artist-row > :not(.fp-artist) { flex: none; margin: 0; }
+.full-player:not([data-fp-layout="phone"]) .fp-artist-row .src-badge { background: rgba(10,10,15,.75); }   /* readable on a white cover */
 .full-player:not([data-fp-layout="phone"]) .fp-chips { display: flex; }
 .full-player:not([data-fp-layout="phone"]) .fp-progress { padding-top: 18px; }
 /* As high without a wave as with one: nothing moves when the wave arrives. */
@@ -79,10 +82,11 @@
 
 .fp-header { grid-area: head; } .fp-art-wrap { grid-area: art; } .fp-info { grid-area: info; } .fp-progress { grid-area: prog; }
 .fp-controls { grid-area: ctl; } .fp-actions { grid-area: act; } .fp-cast-vol { grid-area: cast; }   /* only where the side is a grid */
-/* Portrait: the art beside the title, everything else under them. */
+/* Portrait: the art beside the title, everything else under them. The art takes the room that is
+   left (its wrap has a min-height); the row is never lower than the texts, or they cover the bar. */
 .full-player[data-fp-layout="stack"] .fp-player-side {
   display: grid; align-items: center; justify-items: center;
-  grid-template: "head head" auto "art info" minmax(96px, 1fr) "prog prog" auto "ctl ctl" auto "act act" auto "cast cast" auto / minmax(0, 46%) minmax(0, 1fr);
+  grid-template: "head head" auto "art info" minmax(max-content, 1fr) "prog prog" auto "ctl ctl" auto "act act" auto "cast cast" auto / minmax(0, 46%) minmax(0, 1fr);
 }
 .full-player[data-fp-layout="stack"] .fp-art-wrap { height: 100%; padding: 0 0 0 32px; }
 .full-player[data-fp-layout="stack"] .fp-info { padding: 0 32px 0 24px; text-align: left; }
@@ -95,7 +99,7 @@
 @media (max-height: 640px) {
   .full-player:not([data-fp-layout="phone"]) .fp-player-side {
     display: grid; align-items: center; justify-items: center;
-    grid-template: "head head" auto "art info" minmax(72px, 1fr) "prog prog" auto "ctl ctl" auto "act act" auto "cast cast" auto / minmax(0, 38%) minmax(0, 1fr);
+    grid-template: "head head" auto "art info" minmax(max-content, 1fr) "prog prog" auto "ctl ctl" auto "act act" auto "cast cast" auto / minmax(0, 38%) minmax(0, 1fr);
   }
   .full-player:not([data-fp-layout="phone"]) .fp-header { padding: 4px 16px; }
   .full-player:not([data-fp-layout="phone"]) .fp-art-wrap { height: 100%; min-height: 72px; padding: 0 0 0 20px; }
