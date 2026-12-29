@@ -310,6 +310,7 @@ try {
   check('the position runs on the phone', t1.elapsed !== t2.elapsed, [t1.elapsed, t2.elapsed]);
 
   // ── load from the list ──
+  await phone.page.locator('#ddQueue .dd-row[data-qi="1"] [data-act="more"]').tap();   // Load is behind ⋯ on a phone
   await phone.page.locator('#ddQueue .dd-row[data-qi="1"] [data-act="load"]').tap();
   const loaded = await until(async () => { const s = await hostState(host.page); return s.loan && s.names[s.loan] === 'Tone High' && !s.paused[s.loan] ? s : null; });
   check('Load on the phone puts the track on the host\'s free deck', !!loaded, await hostState(host.page));

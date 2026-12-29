@@ -19,6 +19,13 @@ const R = makeReport('desk_browser');
 const check = (vp, id, ok, detail = '') => R.check(id, vp, !!ok, typeof detail === 'string' ? detail : JSON.stringify(detail));
 fs.mkdirSync(SHOT_DIR, { recursive: true });
 
+/** Press a row's button; on a phone all but one action are behind the row's ⋯. */
+async function rowAct(r, act) {
+  const b = r.locator(`[data-act="${act}"]`);
+  if (!(await b.isVisible())) await r.locator('[data-act="more"]').click();
+  await b.click();
+}
+
 let tok = '';
 async function api(p, body, method) {
   const h = { 'User-Agent': 'ms-review/1.0', 'Content-Type': 'application/json' };
@@ -195,7 +202,7 @@ async function run(vp, mine, other) {
       const r = page.locator(`${box(t)} .dd-row:not(.is-now):has([data-act="load"])`).first();
       await r.waitFor({ timeout: 15000 });
       const name = (await r.locator('.dd-row-name').textContent()).trim();
-      await r.locator('[data-act="load"]').click();
+      await rowAct(r, 'load');
       await page.waitForFunction((n) => { const i = window.__m.eng.deskInfo(); return i.loan && i.items[i.loan]?.name === n; }, name, { timeout: 30000 }).catch(() => {});
       check(vp, `${t}: lists and loads`, (await loaded()) === name, { name, got: await loaded() });
     };
@@ -243,6 +250,7 @@ async function run(vp, mine, other) {
     const fit = await page.evaluate(() => {
       const d = document.querySelector('#djDesk'), bad = [];
       for (const b of document.querySelectorAll('#ddTabs button, #ddSuggest .dd-row:first-child [data-act]')) {
+        if (!b.offsetParent) continue;       // behind the row's ⋯ (phone), or the ⋯ itself (wider)
         b.scrollIntoView({ block: 'center', inline: 'nearest' });
         const r = b.getBoundingClientRect(), hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
         if (r.right > innerWidth + 1 || !(hit === b || b.contains(hit))) bad.push(b.dataset.tab || b.dataset.act);
@@ -255,14 +263,14 @@ async function run(vp, mine, other) {
     // A track of another playlist: add, set next, mix it — the playing playlist stays as it was.
     await tabTo('playlists');
     await page.waitForSelector('#ddOther .dd-row', { timeout: 15000 });
-    await page.locator('#ddOther .dd-row').nth(1).locator('[data-act="add"]').click();
-    await page.locator('#ddOther .dd-row').nth(0).locator('[data-act="next"]').click();
+    await rowAct(page.locator('#ddOther .dd-row').nth(1), 'add');
+    await rowAct(page.locator('#ddOther .dd-row').nth(0), 'next');
     await page.waitForTimeout(1500);
     const q = await page.evaluate(() => ({ names: window.__m.store.playerQueue.map((t) => t.name), next: window.__m.eng.deskInfo().deskNext ?? window.__m.eng.deskInfo().next }));
     check(vp, 'another playlist: Add puts it into the queue', q.names.includes(OTHER[1].name), q);
     check(vp, 'another playlist: Next makes it what plays next', q.names[q.next] === OTHER[0].name, q);
     // Mix now takes what the free deck holds — load the track there first.
-    await page.locator('#ddOther .dd-row').nth(0).locator('[data-act="load"]').click();
+    await rowAct(page.locator('#ddOther .dd-row').nth(0), 'load');
     await page.waitForFunction((n) => { const i = window.__m.eng.deskInfo(); return i.loan && i.items[i.loan]?.name === n; }, OTHER[0].name, { timeout: 30000 });
     await page.click('#ddMixNow');
     await page.waitForFunction((n) => window.__m.store.playerQueue[window.__m.store.playerIndex]?.name === n, OTHER[0].name, { timeout: 30000 }).catch(() => {});
