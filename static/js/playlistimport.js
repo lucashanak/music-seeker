@@ -15,7 +15,7 @@ import { getPlayerModule } from './player_active.js';
 import { showImportedPlaylist } from './spotify.js';
 import { doSearch, setSearchType } from './search.js';
 import { parseSongLink } from './songlink.js';
-import { parseMixLink, renderMixLoading, renderMixBanner, fetchMixInfo } from './mixlink.js';
+import { parseMixLink, renderMixLoading, renderMixBanner, fetchMixInfo, addMixSearchAction } from './mixlink.js';
 
 // ── Link sniffing ──
 // Only playlist/album shapes count as a "collection link" — a bare track link
@@ -926,6 +926,7 @@ function showMixBanner(mix) {
     } catch (e) {
       if (gen !== _bannerGen || key !== _bannerKey) return;
       renderBannerHint(e.message || 'Not a mix link');
+      addMixSearchAction(bannerEl(), mix.url);
     }
   }, 450);
 }
