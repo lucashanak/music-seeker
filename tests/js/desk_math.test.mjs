@@ -9,7 +9,7 @@ import {
   clamp, formatTime, formatRemaining, rateToPct, pctToRate, formatPitch,
   beatPeriod, beatAround, extendGrid, beatTimes, barTimes, nextPhrase,
   foldedBpmDistance, syncRate, phaseShift,
-  faderGains, sideOf, mixAmount,
+  faderGains, sideOf, mixAmount, onThumb,
   parseCamelot, camelotRelation, camelotCompatible, rankSuggestions,
 } from '../../static/js/deskmath.js';
 
@@ -91,6 +91,21 @@ test('beatTimes / barTimes: from the analysis, extended over the track', () => {
   assert.deepEqual(barTimes([], grid(1, 0.5, 9), null, 0, 6), [1, 3, 5]);
   assert.deepEqual(barTimes(null, null, 100, 0, 2.4), [0, 2.4]);
   assert.deepEqual(barTimes(null, null, null, 0, 10), []);
+});
+
+test('onThumb: a touch counts only on or near the thumb (DJMIX-6)', () => {
+  // 310 px fader at x=40, thumb 24: at value 0 the thumb centre is 52, at 1 it is 338.
+  assert.equal(onThumb(52, 40, 310, 0), true);
+  assert.equal(onThumb(52 + 12 + 22, 40, 310, 0), true);
+  assert.equal(onThumb(52 + 12 + 23, 40, 310, 0), false);
+  assert.equal(onThumb(40 + 0.85 * 310, 40, 310, 0), false);      // the reviewer's stray tap
+  assert.equal(onThumb(338, 40, 310, 1), true);
+  assert.equal(onThumb(195, 40, 310, 0.5), true);
+  assert.equal(onThumb(52, 40, 310, 1), false);
+  assert.equal(onThumb(60, 40, 310, 0, { thumb: 44, slop: 0 }), true);
+  // Junk geometry never blocks the fader.
+  assert.equal(onThumb(NaN, 40, 310, 0), true);
+  assert.equal(onThumb(100, 40, 0, 0), true);
 });
 
 test('nextPhrase: the next 8-bar boundary minus one beat', () => {

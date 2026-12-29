@@ -544,6 +544,17 @@ function syncFilterControls() {
     if ($(p + 'MinMinutes')) $(p + 'MinMinutes').value = String(_filters.minMinutes);
   }
   if ($('#mixSort')) $('#mixSort').value = _filters.sort;
+  // Phones keep the filters behind one button that says what they are set to.
+  const fb = $('#mixFiltersBtn');
+  if (fb) fb.textContent = mixFiltersSummary(_filters);
+}
+
+function mixFiltersSummary(f) {
+  const parts = ['Filters'];
+  if (f.sources.length < MIX_SOURCES.length) parts.push(`${f.sources.length} of ${MIX_SOURCES.length} sites`);
+  if (f.minKbps) parts.push(`\u2265${f.minKbps} kbps`);
+  if (f.minMinutes) parts.push(`\u2265${f.minMinutes} min`);
+  return parts.join(' \u00b7 ');
 }
 
 function wireFilterSelect(id, key) {
@@ -634,7 +645,12 @@ async function loadFollows() {
   syncPrefsControls();
   if (!box) return;
   if (!_follows.length) {
-    box.innerHTML = '<p class="mix-hint">Follow a DJ from a search result to see their latest mixes here. With auto-download on, new mixes are fetched every 6 hours — never their back catalogue.</p>';
+    box.innerHTML = '<p class="mix-hint">Follow a DJ from a search result to see their latest mixes here. With auto-download on, new mixes are fetched every 6 hours — never their back catalogue.</p>'
+      + '<button type="button" class="import-btn import-btn-primary mix-find-djs" data-act="find-djs">Find DJs</button>';
+    box.querySelector('[data-act="find-djs"]')?.addEventListener('click', () => {
+      showMixGroup('find');
+      $('#mixSearchInput')?.focus();
+    });
     return;
   }
   box.innerHTML = _follows.map(followCard).join('');
@@ -811,7 +827,7 @@ function renderFeed() {
     const msg = _feed.failed ? _feed.failed
       : _feed.pending > 0 && !_feed.gaveUp ? 'Looking for new uploads…'
       : _feed.items.length ? 'Nothing passes the filters.'
-      : 'No recent uploads found from the DJs you follow.';
+      : 'Nothing uploaded in the last 30 days by the DJs you follow. Their older sets are under “Latest mixes” on each DJ below.';
     box.innerHTML = `<p class="mix-hint${_feed.failed ? ' mix-err' : ''}">${esc(msg)}</p>`;
     return;
   }
@@ -1051,6 +1067,11 @@ function wire() {
   wireFilterSelect('#mixMinKbps', 'minKbps');
   wireFilterSelect('#mixMinMinutes', 'minMinutes');
   wireFilterSelect('#mixSort', 'sort');
+  $('#mixFiltersBtn')?.addEventListener('click', (e) => {
+    const open = !$('#mixFilters').classList.contains('open');
+    $('#mixFilters').classList.toggle('open', open);
+    e.currentTarget.setAttribute('aria-expanded', open ? 'true' : 'false');
+  });
   // The ✕ inside the search field (Chromium, WebKit) fires "search", not a submit.
   $('#mixSearchInput').addEventListener('search', (e) => { if (!e.target.value.trim()) clearSearch(); });
   $$('#mixShow .mix-chip').forEach((c) => c.addEventListener('click', () => showMixGroup(c.dataset.mixShow)));

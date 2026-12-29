@@ -13,7 +13,7 @@
 // always null for a fixed element). Manual mode lives only while the desk is open.
 
 import { store } from './store.js';
-import { $, esc, showToast as _toast, historyBack, setArt } from './utils.js';
+import { $, esc, showToast as _toast, historyBack, setArt, trapFocus } from './utils.js';
 import { apiJson, authHeaders } from './api.js';
 import { getPlayerEngine, getPlayerModule } from './player_active.js';
 import { getCachedUrl } from './prefetch.js';
@@ -53,6 +53,7 @@ let _ramp = null;              // closing mid-mix: the fader glides to its end (
 let _listDirty = true;        // something the lists show changed: redraw on the next check
 let _hydratedFor = null;       // queue array the BPM cache was hydrated for
 let _statusTimer = null;
+let _loadBind = null;          // Load bound the loaded queue row as next: { item, prev } (prev = the next it replaced)
 let _dataAsked = new Set();    // tracks whose DJ data the desk asked the server for
 const _ui = { A: null, B: null };
 const _range = { A: 8, B: 8 }; // pitch slider range (± %)
@@ -271,6 +272,12 @@ function _cueApi() {
     && typeof cuebus.acquireCue === 'function';
 }
 
+/** No headphone output (this desk's, or the shown desk's when controlling another). */
+function _cueOff() {
+  if (_rc) { const c = _rc.link.mirror?.ui?.cue; return !!(c && (c.off || !c.available)); }
+  return _cueMode() === 'off';
+}
+
 /** The cue mode as it can be built — the same test cuebus and cuemini use
  *  (cuemath.configuredCueMode: 'devices' needs an explicit headphone device). */
 function _cueMode() {
@@ -352,10 +359,13 @@ function _syncCueUi(error) {
   const note = $('#ddCueNote');
   if (!api) {
     box.classList.add('dd-cue-na');
+    _cueOffRow(box, false);
     if (note) note.textContent = 'Headphone cue is not available in this browser.';
     return;
   }
   box.classList.remove('dd-cue-na');
+  // Off: one row with a way to turn it on, not two live sliders that do nothing.
+  _cueOffRow(box, mode === 'off', 'Headphones: off', true);
   const s = cuebus.cueSettings();
   const vol = $('#ddCueVol'), mix = $('#ddCueMix');
   if (vol && document.activeElement !== vol) vol.value = Math.round((s.volume ?? 0.8) * 100);
@@ -370,6 +380,19 @@ function _syncCueUi(error) {
     const label = { devices: s.deviceLabel || 'second output', multichannel: 'channels 3–4', split: 'right channel (split)' }[mode] || mode;
     note.textContent = `Cue: ${label}`;
   }
+}
+
+function _cueOffRow(box, off, text = '', setup = true) {
+  box.classList.toggle('dd-cue-isoff', off);
+  for (const id of ['#ddCueVol', '#ddCueMix']) { const el = $(id); if (el) el.disabled = off; }
+  const row = $('#ddCueOff');
+  if (!row) return;
+  row.hidden = !off;
+  if (!off) return;
+  const t = $('#ddCueOffText');
+  if (t) t.textContent = text;
+  const b = $('#ddCueOffSetup');
+  if (b) b.hidden = !setup;
 }
 
 function _remoteNote(s) {
@@ -434,7 +457,8 @@ function _badgeFor(key) {
   if (_mix && key === _mix.from) return ['OUT', 'out'];
   if (key === info.active) return ['LIVE', 'live'];
   if (info.fading === key) return ['OUT', 'out'];
-  if (info.loan === key) return info.items[key] ? ['CUE', 'cue'] : ['FREE', 'free'];
+  // Without a headphone output the loaded deck is ready, not being listened to.
+  if (info.loan === key) return info.items[key] ? (_cueOff() ? ['READY', 'next'] : ['CUE', 'cue']) : ['FREE', 'free'];
   return info.items[key] ? ['NEXT', 'next'] : ['FREE', 'free'];
 }
 
@@ -494,7 +518,13 @@ function _syncTransport() {
     const ni = info.deskNext != null ? info.deskNext : info.next;
     if (_mix) txt = `Mixing ${_mix.from} → ${_mix.to} by hand`;
     else if (info.crossfading) txt = 'The player is mixing…';
-    else if (loanIdx >= 0) txt = `Ready on ${info.loan}: ${info.items[info.loan].name || ''}`;
+    else if (loanIdx >= 0 && loanIdx === ni) txt = `Ready on ${info.loan}: ${info.items[info.loan].name || ''}`;
+    else if (info.loan && info.items[info.loan]) {
+      // The deck holds a track the player will NOT take: say what really comes next.
+      const up = ni != null && _queue()[ni] ? _queue()[ni].name || '' : '';
+      txt = `On ${info.loan}: ${info.items[info.loan].name || ''}`
+        + (up ? ` · ${info.manual ? 'Next' : 'Auto plays next'}: ${up}` : ' · nothing queued after this track');
+    }
     else if (ni != null && _queue()[ni]) txt = `Next: ${_queue()[ni].name || ''}`;
     else txt = 'Nothing queued after this track';
     if (info.manual && !_mix && !info.crossfading) txt += ' · Manual';
@@ -530,6 +560,8 @@ function _status(msg, ms = 3500) {
   if (!el) return;
   el.textContent = msg || '';
   clearTimeout(_statusTimer);
+  // A phone shows the sentence on its own line (djdesk.css): give it time to be read.
+  if (ms && window.matchMedia && window.matchMedia('(max-width: 640px)').matches) ms = Math.max(ms, 6000);
   if (msg && ms) _statusTimer = setTimeout(() => { if (el.textContent === msg) el.textContent = ''; }, ms);
 }
 
@@ -1161,11 +1193,45 @@ async function _loadToFree(item, idx = null, say = showToast) {
   // warm: this track is prepared to be MIXED — its file is fetched whole for the transition.
   try { ok = await _eng.deskLoad(item, { index: idx, play: true, warm: true }); } catch { ok = false; }
   if (!store.deskOpen) return;
-  _status(ok ? `Deck ${key}: ${item.name || ''}` : '');
+  const bound = ok ? _bindLoaded(key) : false;
+  _status(ok ? `Deck ${key}: ${item.name || ''}${bound ? ' — plays next' : ''}` : '');
   if (!ok) say('Could not load the track', true);
   _listDirty = true;
   _refreshInfo();
   return ok;
+}
+
+/** What Load puts on the free deck is what plays next — in Auto (the transition takes it)
+ *  and in Manual (a track that ends goes on to it). Only a queue row can be bound: a track
+ *  from outside the queue joins it when it is mixed (Mix now / crossfader), and until then
+ *  the mixer says what Auto will really play. The next it replaced comes back when the
+ *  deck is given back unused (_unbindLoaded). */
+function _bindLoaded(deck) {
+  let fresh;
+  try { fresh = _eng.deskInfo(); } catch { return false; }
+  _info = fresh;
+  const idx = _indexOf(deck);
+  if (idx < 0 || idx === fresh.index) return false;
+  const q = store.playerQueue;
+  // A second Load keeps the next the FIRST one replaced.
+  const prev = _loadBind ? _loadBind.prev : (fresh.deskNext != null ? q[fresh.deskNext] || null : null);
+  let ok = false;
+  try { ok = !!_eng.deskSetNext(idx); } catch { ok = false; }
+  _loadBind = ok ? { item: q[idx], prev } : null;
+  return ok;
+}
+
+/** The loaded deck went back unused: the next Load chose is undone, if it still stands. */
+function _unbindLoaded() {
+  const b = _loadBind;
+  _loadBind = null;
+  if (!b || !_eng) return;
+  let fresh;
+  try { fresh = _eng.deskInfo(); } catch { return; }
+  const q = store.playerQueue;
+  if (fresh.deskNext == null || q[fresh.deskNext] !== b.item) return;   // already played, or the user picked another
+  const back = b.prev ? q.indexOf(b.prev) : -1;
+  try { _eng.deskSetNext(back >= 0 && back !== fresh.index ? back : null); } catch {}
 }
 
 async function _cueRow(item, idx = null, say = showToast) {
@@ -1185,7 +1251,7 @@ function _setNext(item, idx = null) {
     if (idx == null) idx = _eng.deskInsert(item, { asNext: true });
     ok = idx != null && _eng.deskSetNext(idx);
   } catch { ok = false; }
-  if (ok) _status(`Plays next: ${item.name || ''}`); else showToast('Cannot set that as next', true);
+  if (ok) { _loadBind = null; _status(`Plays next: ${item.name || ''}`); } else showToast('Cannot set that as next', true);
   _listDirty = true;
 }
 
@@ -1444,6 +1510,7 @@ function _syncMirrorCue(box) {
     b.disabled = !c.available;
   }
   box.classList.toggle('dd-cue-na', !c.available);
+  _cueOffRow(box, !!c.off, 'Headphones: off on the desk’s device', false);
   const vol = $('#ddCueVol'), mix = $('#ddCueMix'), note = $('#ddCueNote');
   if (vol && !_rc.link.holds('cuevol')) vol.value = Math.round((c.volume ?? 0.8) * 100);
   if (mix && !_rc.link.holds('cuemix')) mix.value = Math.round((c.mix ?? 0) * 100);
@@ -1616,6 +1683,7 @@ function _snapshot(now) {
         available: api, pflA: mode !== 'off' && !!s?.pfl.A, pflB: mode !== 'off' && !!s?.pfl.B,
         volume: s?.volume ?? 0.8, mix: s?.mix ?? 0,
         note: mode === 'off' ? 'Headphone output is off on the desk’s device.' : note,
+        off: api && mode === 'off',
       },
     },
     prefs: {
@@ -1907,11 +1975,17 @@ export function init() {
   if (!root) return;
   _buildDeck('A');
   _buildDeck('B');
+  // aria-modal means Tab stays on the desk: the page under it (nav, Logout, search) is
+  // hidden behind a full-screen overlay. Not pushDialog — the desk is its own history
+  // layer and its shortcuts stop while anything is on the dialog stack. The desk stays in
+  // the document, so the trap stays too and acts only while the desk is open and on top.
+  trapFocus(root, () => !!store.deskOpen && !(store.dialogStack && store.dialogStack.length));
 
   $('#ddClose')?.addEventListener('click', () => closeDesk());
   $('#ddHelpBtn')?.addEventListener('click', () => _toggleHelp());
   $('#ddHelpClose')?.addEventListener('click', () => _toggleHelp(false));
   $('#ddCueSetupBtn')?.addEventListener('click', () => _openCueSetup());
+  $('#ddCueOffSetup')?.addEventListener('click', () => _openCueSetup());
   $('#ddMixNow')?.addEventListener('click', () => _cmd('mixNow'));
   $('#ddMixPhrase')?.addEventListener('click', () => _cmd('phrase'));
   $('#ddControlBtn')?.addEventListener('click', () => { const id = $('#ddControlBtn').dataset.device; if (id) openRemoteDesk(id); });
@@ -1933,12 +2007,35 @@ export function init() {
 
   const f = $('#ddXfader');
   if (f) {
-    f.addEventListener('pointerdown', () => { _faderDrag = true; });
-    f.addEventListener('input', () => { if (_rc) _gesture('fader', Number(f.value) / 1000); else _onFader(Number(f.value) / 1000); });
-    const end = () => { _faderDrag = false; f.blur(); _gestureEnd('fader'); };
+    // A finger (or pen) moves the fader only from its thumb: a tap on the track — a stray
+    // one while scrolling the phone desk — would start a hand mix and switch the live
+    // track at once. The browser still moves the input; the value is put back until the
+    // finger lifts. A mouse keeps the jump-to-click. Both this desk and a controller.
+    let held = null;   // value to keep while a touch that missed the thumb is down
+    f.addEventListener('pointerdown', (e) => {
+      held = null;
+      if (e.pointerType && e.pointerType !== 'mouse') {
+        const r = f.getBoundingClientRect();
+        if (!dm.onThumb(e.clientX, r.left, r.width, Number(f.value) / 1000)) { held = { v: f.value }; return; }
+      }
+      _faderDrag = true;
+    });
+    f.addEventListener('input', () => {
+      if (held) { f.value = held.v; return; }
+      if (_rc) _gesture('fader', Number(f.value) / 1000); else _onFader(Number(f.value) / 1000);
+    });
+    const end = () => {
+      if (held) {
+        // The browser may still report the tap's jump after the lift: keep it back a moment.
+        const h = held; f.value = h.v;
+        setTimeout(() => { if (held === h) { f.value = h.v; held = null; } }, 300);
+        return;
+      }
+      _faderDrag = false; f.blur(); _gestureEnd('fader');
+    };
     f.addEventListener('pointerup', end);
     f.addEventListener('pointercancel', end);
-    f.addEventListener('change', () => { _faderDrag = false; _gestureEnd('fader'); });
+    f.addEventListener('change', () => { if (held) { f.value = held.v; return; } _faderDrag = false; _gestureEnd('fader'); });
   }
   for (const [id, control, setting] of [['#ddCueVol', 'cuevol', 'volume'], ['#ddCueMix', 'cuemix', 'mix']]) {
     const el = $(id);
@@ -1976,10 +2073,21 @@ export function init() {
   }
 
   document.addEventListener('desk:engine', (e) => {
-    if (!store.deskOpen || _rc) return;
     const d = (e && e.detail) || {};
+    // The deck is mixed in (or the player takes it): what Load bound is being served. Given
+    // back unused (closed desk, cast, …): the next it replaced comes back.
+    if (d.type === 'revoked') { if (['mixnow', 'advance'].includes(d.reason)) _loadBind = null; else _unbindLoaded(); }
+    if (d.type === 'mixend' && d.commit) _loadBind = null;
+    if (!store.deskOpen || _rc) return;
     if (d.type === 'revoked' && d.reason && !['release', 'mixnow', 'advance'].includes(d.reason)) {
       _status(`Deck ${d.key || ''} went back to the player (${d.reason})`);
+    }
+    if (d.type === 'revoked' && d.reason === 'advance' && _info && d.key && _info.items[d.key]) {
+      // The player's own transition took the deck back with another track on it.
+      const held = _info.items[d.key];
+      const ni = _info.deskNext != null ? _info.deskNext : _info.next;
+      const up = ni != null ? _queue()[ni] : null;
+      if (up && _ik(up) !== _ik(held)) _status(`Deck ${d.key} went back to the player — it mixes into ${up.name || 'the next track'}`, 6000);
     }
     if (d.type === 'outside') { _status(`Smart Queue added: ${d.name || ''}`); _listDirty = true; }
     if (d.type === 'mixend' || d.type === 'revoked' || d.type === 'swap') { _mix = (d.type === 'mixend') ? null : _mix; _listDirty = true; }

@@ -368,8 +368,8 @@ export async function openCutter(source, opener) {
       <div class="mixcut-status" data-r="status">Analysing the set…</div>
       <div class="mixcut-wrap mixcut-wrap--ov"><canvas data-r="ov" class="mixcut-canvas" aria-label="Whole set waveform"></canvas></div>
       <div class="mixcut-detailbar">
-        <span class="mixcut-label">Detail <span data-r="spanLbl"></span><span data-r="bpm" class="mixcut-bpm"></span></span>
-        <span><button type="button" class="mixcut-btn mixcut-btn--sm" data-r="zoomOut" aria-label="Zoom out">&minus;</button>
+        <span class="mixcut-label">Zoom: <span data-r="spanLbl"></span><span data-r="bpm" class="mixcut-bpm"></span></span>
+        <span><button type="button" class="mixcut-btn mixcut-btn--sm" data-r="zoomOut" aria-label="Zoom out (show more of the set)">&minus;</button>
         <button type="button" class="mixcut-btn mixcut-btn--sm" data-r="zoomIn" aria-label="Zoom in">+</button></span>
       </div>
       <div class="mixcut-wrap mixcut-wrap--dt"><canvas data-r="dt" class="mixcut-canvas" aria-label="Zoomed waveform"></canvas></div>
@@ -379,15 +379,15 @@ export async function openCutter(source, opener) {
         <button type="button" class="mixcut-btn" data-r="fwd10" aria-label="Forward 10 seconds">+10 s</button>
         <button type="button" class="mixcut-btn" data-r="setStart">Set start</button>
         <button type="button" class="mixcut-btn" data-r="setEnd">Set end</button>
-        <button type="button" class="mixcut-btn" data-r="playStart">&#9654; Start</button>
-        <button type="button" class="mixcut-btn" data-r="playEnd">&#9654; End</button>
+        <button type="button" class="mixcut-btn" data-r="playStart" title="Play the clip from its start">&#9654; Play from start</button>
+        <button type="button" class="mixcut-btn" data-r="playEnd" title="Play the last 6 seconds up to the end of the clip">&#9654; Play to end</button>
         <button type="button" class="mixcut-btn mixcut-toggle" data-r="loop" aria-pressed="false">Loop</button>
         <button type="button" class="mixcut-btn mixcut-toggle on" data-r="snap" aria-pressed="true">Snap to beat</button>
       </div>
       <div class="mixcut-nudge">
-        <span class="mixcut-label">Edge</span>
-        <button type="button" class="mixcut-btn mixcut-toggle on" data-r="edgeStart" aria-pressed="true">Start</button>
-        <button type="button" class="mixcut-btn mixcut-toggle" data-r="edgeEnd" aria-pressed="false">End</button>
+        <span class="mixcut-label" id="mixcutFineLbl">Fine-tune</span>
+        <button type="button" class="mixcut-btn mixcut-toggle on" data-r="edgeStart" aria-pressed="true" aria-describedby="mixcutFineLbl">Start edge</button>
+        <button type="button" class="mixcut-btn mixcut-toggle" data-r="edgeEnd" aria-pressed="false" aria-describedby="mixcutFineLbl">End edge</button>
         <button type="button" class="mixcut-btn" data-r="nudgeBack" aria-label="Nudge earlier">&#9664; <span data-r="nudgeLbl">0.5 s</span></button>
         <button type="button" class="mixcut-btn" data-r="nudgeFwd" aria-label="Nudge later"><span data-r="nudgeLbl2">0.5 s</span> &#9654;</button>
       </div>
@@ -396,7 +396,7 @@ export async function openCutter(source, opener) {
       </div>
       <div class="mixcut-hint" data-r="hint" role="status"></div>
       <form class="mixcut-form" data-r="form" autocomplete="off">
-        <label>Title<input type="text" data-r="title" maxlength="200"></label>
+        <label>Title<input type="text" data-r="title" maxlength="200" placeholder="Named after the set and the times you pick"></label>
         <div class="mixcut-err" data-r="titleErr" role="alert"></div>
         <label>Artist<input type="text" data-r="artist" maxlength="200"></label>
         <label>Add to playlist<select data-r="playlist" disabled><option value="">Loading playlists…</option></select></label>

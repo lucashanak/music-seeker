@@ -314,6 +314,9 @@
   padding: 6px 12px; border-radius: 16px; font-family: inherit; font-size: 12px; cursor: pointer;
 }
 .mix-chip.active { border-color: var(--accent); color: var(--accent); background: var(--accent-dim); }
+/* A source chip is a switch: "on" carries a check, so "all on" does not read as plain tags. */
+.mix-chip[data-mix-source].active::before { content: '\2713\00a0'; }
+.mix-filters-btn { display: none; }
 .mix-selects { display: flex; flex-wrap: wrap; gap: 8px 12px; }
 .mix-selects label { font-size: 12px; color: var(--text-muted); display: flex; align-items: center; gap: 6px; }
 .mix-selects select, .mix-follow-opts select {
@@ -325,6 +328,7 @@
 .mix-count { font-size: 12px; color: var(--text-muted); }
 .mix-err { font-size: 12px; color: var(--red); margin-top: 4px; }
 .mix-hint { font-size: 13px; color: var(--text-muted); line-height: 1.5; margin: 4px 0; }
+.mix-find-djs { margin-top: 8px; }
 .mix-empty { padding: 30px 10px; }
 .mix-linkbtn {
   background: none; border: none; padding: 0; margin-left: 6px; color: var(--accent);
@@ -454,9 +458,20 @@ a.mix-src:hover { color: var(--accent); border-color: var(--accent); }
   .mix-also .mix-linkbtn { margin-block: -6px; }   /* may wrap: the areas meet, the words stay free */
   a.mix-src { position: relative; }
   a.mix-src::after { content: ''; position: absolute; inset: -9px -4px; }
+  /* The DJ name in a row's meta line: taller to the finger, same line height (its own
+     overflow would clip an ::after, so padding + negative margin as .mix-linkbtn). The
+     meta line clips too (ellipsis): it gets the same room, its layout unchanged. */
+  .mix-dj-link { padding-block: 18px 12px; margin-block: -18px -12px; }
+  .mix-row .mix-meta { padding-block: 18px 12px; margin: -16px 0 -12px; }   /* reaches up over the plain-text title */
 }
 
 @media (max-width: 640px) {
+  /* Sources, quality, length and sort behind one summary button (#mixFiltersBtn), so the
+     first result is on the first screen. */
+  .mix-filters-btn { display: inline-flex; align-items: center; margin-bottom: 10px; }
+  .mix-filters-btn::after { content: '\00a0\25BE'; }
+  .mix-filters-btn[aria-expanded="true"]::after { content: '\00a0\25B4'; }
+  #mixFilters:not(.open) { display: none; }
   .mix-row, .mix-follow-main { flex-wrap: wrap; }
   .mix-row .mix-info, .mix-follow-main .mix-info { flex: 1 1 calc(100% - 80px); }
   .mix-row .mix-actions, .mix-follow-main .mix-actions { width: 100%; justify-content: flex-start; }
@@ -485,7 +500,7 @@ a.mix-src:hover { color: var(--accent); border-color: var(--accent); }
 .mixcut-btn { min-height: 40px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--border, #2a2a3a); background: var(--bg-elevated, #1c1c2e); color: inherit; font: inherit; font-size: 14px; cursor: pointer; }
 .mixcut-btn:hover { border-color: var(--accent, #1db954); }
 .mixcut-btn:disabled { opacity: .45; cursor: default; }
-.mixcut-btn--sm { min-height: 36px; padding: 0 10px; font-size: 13px; }
+.mixcut-btn--sm { min-height: 40px; min-width: 40px; padding: 0 10px; font-size: 13px; }
 .mixcut-btn--primary { background: var(--accent, #1db954); color: #000; border-color: transparent; font-weight: 600; }
 .mixcut-btn--danger { color: #ff6b6b; }
 .mixcut-toggle.on { background: var(--accent-dim, rgba(29,185,84,.18)); border-color: var(--accent, #1db954); color: var(--accent, #1db954); }
@@ -516,6 +531,7 @@ a.mix-src:hover { color: var(--accent); border-color: var(--accent); }
 .mixcut-readout label { display: inline-flex; align-items: center; gap: 6px; }
 .mixcut-time { width: 6.2em; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--border, #2a2a3a);
   background: var(--bg-input, #14141f); color: inherit; font: inherit; font-weight: 700; font-variant-numeric: tabular-nums; }
+@media (hover: none), (pointer: coarse) { .mixcut-time { min-height: 40px; } }
 .mixcut-time--bad { border-color: var(--red); }
 .mixcut-time:focus { outline: 2px solid var(--accent, #a3e635); outline-offset: 1px; }
 /* a source the server refuses (e.g. a track that is not in the user's own library) is final: say so plainly */
