@@ -422,7 +422,10 @@ function _closeDetail(layer, fromPopstate, toResults) {
     if (_detail.stale) { _detail.stale = false; _detail.paint(); }
   } else {
     $('#searchResults').style.display = '';
-    if (source && !toResults) switchPage(source, true);
+    // A function: back to the open detail the link was followed from (router captureUnder).
+    if (source && !toResults && !(typeof source === 'function' && source())) {
+      switchPage(typeof source === 'function' ? source.page : source, true);
+    }
     _covered.splice(0).forEach(() => historyBack());   // their entries go too
   }
   if (!fromPopstate) historyBack();

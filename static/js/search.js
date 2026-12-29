@@ -17,6 +17,7 @@ import { attachContextMenu, wasLongPress, makeKebabButton, _addToNavidromePlayli
 import { makeHeartButton } from './likes.js';
 import { setPlayContext } from './playcontext.js';
 import { parseSongLink } from './songlink.js';
+import { subLinkHtml } from './searchlinks.js';
 
 // ── Card Helper Functions ──
 // opts.hero: the top-result card. An artist gets a play button only there — it
@@ -69,15 +70,21 @@ export function cardSubHtml(item) {
   const artist = item.artist || '';
   const album = item.album || '';
   const type = item.type || 'track';
+  const provider = item.provider || '';
   if (type === 'track' && artist) {
-    let html = explicitBadge(item) + `<span class="clickable" data-search-type="artist" data-search-q="${escAttr(artist)}">${esc(artist)}</span>`;
+    let html = explicitBadge(item) + subLinkHtml('artist', artist, { 'artist-id': item.artist_id, provider });
     // Separator and album in one span so a narrow song row can drop both and not
     // leave a dangling " · " behind the artist name.
-    if (album) html += `<span class="sub-album"> · <span class="clickable" data-search-type="album" data-search-q="${escAttr(album)}">${esc(album)}</span></span>`;
+    if (album) {
+      html += `<span class="sub-album"> · ${subLinkHtml('album', album, {
+        'album-id': item.album_id, 'artist-id': item.artist_id, artist, provider, image: item.image,
+      })}</span>`;
+    }
     return html;
   }
   if ((type === 'album' || type === 'episode') && artist) {
-    return explicitBadge(item) + `<span class="clickable" data-search-type="artist" data-search-q="${escAttr(artist)}">${esc(artist)}</span>`;
+    const id = type === 'album' ? item.artist_id : '';
+    return explicitBadge(item) + subLinkHtml('artist', artist, { 'artist-id': id, provider });
   }
   // An artist's `artist` field repeats its own name, so the subtitle read
   // "Daft Punk / Daft Punk". The useful line there is what the card IS.
@@ -323,6 +330,43 @@ export function restoreSearch() {
     }
   } catch {}
   renderBrowse();
+}
+
+// ── A search opened from a link has a history entry of its own ──
+// "Show artist", "Show album" and the names under a title used to replace the query in
+// place: Back then left the search the user came from. The entry being left keeps its
+// query, type and scroll; the new one keeps its own, so Back and Forward both restore.
+// Only from the plain result list (an entry the router stamped {page:'search'}): a
+// detail, the genre chart or another page each own their history already.
+export function pushSearchEntry(q, type) {
+  const st = history.state;
+  if (store.currentPage !== 'search' || store.genreOpen || !st || st.page !== 'search') return false;
+  const cur = $('#searchInput').value;
+  if (cur === q && store.searchType === type) return false;
+  history.replaceState({ ...st, search: { q: cur, type: store.searchType, y: Math.round(window.scrollY) } }, '');
+  history.pushState({ page: 'search', search: { q, type, y: 0 } }, '');
+  window.scrollTo(0, 0);   // after pushState: the entry left behind keeps its place
+  return true;
+}
+
+// The router's popstate lands on such an entry while Search is on screen.
+export async function restoreSearchEntry(s) {
+  if (!s || typeof s.q !== 'string') return;
+  const input = $('#searchInput');
+  const type = s.type || 'all';
+  const y = Number(s.y) || 0;
+  if (input.value === s.q && store.searchType === type) { window.scrollTo(0, y); return; }
+  clearTimeout(store.searchTimeout);
+  input.value = s.q;
+  $('#searchClear').style.display = s.q ? 'block' : 'none';
+  hideRecognizeResult();
+  setSearchType(type);
+  saveSearchState();
+  if (!s.q.trim()) { _cancelSearch(); renderBrowse(); return; }
+  // A mix search is slow and rate-limited: Back never runs one.
+  if (type === 'mix') { _revealActiveType(); _showMixIdle(s.q); return; }
+  await doSearch();
+  if (y && input.value === s.q) window.scrollTo(0, y);
 }
 
 // ── Recent searches (localStorage, last ~8 distinct queries) ──

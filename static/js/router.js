@@ -5,7 +5,7 @@ import { $, $$, ownPopstate } from './utils.js';
 import { closeModal, closePanel, openPanel } from './downloads.js';
 import { closeFullPlayer } from './fullplayer.js';
 import { closeQueuePanel, closeFpQueuePanel } from './queue.js';
-import { doSearch, hideRecognizeResult } from './search.js';
+import { doSearch, hideRecognizeResult, restoreSearchEntry } from './search.js';
 import { closeParty } from './party.js';
 import { closeDesk } from './djdesk.js';
 
@@ -30,7 +30,8 @@ function closeMixDjLayer(fromPopstate) {
 }
 
 // ── Switch Page ──
-export function switchPage(page, fromPopstate) {
+// `keep`: coming back to a page exactly as it was left (captureUnder) — its loader does not run.
+export function switchPage(page, fromPopstate, keep) {
   if (page === 'downloads') {
     store.panelOpen ? closePanel() : openPanel();
     return;
@@ -95,7 +96,39 @@ export function switchPage(page, fromPopstate) {
     if ($('#libraryList')) $('#libraryList').style.display = '';
   }
   // Call registered page loaders
-  if (pageLoaders[page]) pageLoaders[page]();
+  if (!keep && pageLoaders[page]) pageLoaders[page]();
+}
+
+// ── Leaving a page with an open detail for Search, and coming back to it ──
+// Switching pages hides every layer, so a link followed from a playlist or a genre page
+// used to come back to that page's front, not to the list it was in. The function
+// returned puts the layer and the scroll back; false when it shows something else by now.
+const UNDER_IDS = ['#tagCloudView', '#libraryList', '#spotifyLibrary'];
+export function captureUnder() {
+  const page = store.currentPage;
+  const layer = LAYER_IDS.find(onScreen);
+  if (page === 'search' || !layer || layer === '#pageMixDj') return null;
+  const title = () => { const h = $(`${layer} h2`); return h ? h.textContent : ''; };
+  const was = title();
+  const y = window.scrollY;
+  const shown = [...LAYER_IDS, ...UNDER_IDS].filter(id => $(id)).map(id => [id, $(id).style.display]);
+  return () => {
+    if (title() !== was) return false;
+    switchPage(page, true, true);
+    shown.forEach(([id, d]) => { $(id).style.display = d; });
+    window.scrollTo(0, y);
+    return true;
+  };
+}
+
+// The same for a search opened from such a detail: Back lands on the detail's own entry.
+const _returns = new Map();
+let _returnSeq = 0;
+export function markReturn() {
+  const back = captureUnder();
+  if (!back) return;
+  _returns.set(++_returnSeq, { page: store.currentPage, back });
+  history.replaceState({ ...(history.state || {}), ret: _returnSeq }, '');
 }
 
 // ── Search For (used by clickable elements) ──
@@ -122,12 +155,40 @@ export function searchFor(query, type) {
 }
 
 // ── Clickable elements (artist/album links in cards) ──
+// The artist / album page itself when the row carries the provider's id, else a search
+// for the name with a history entry of its own (contextmenu.js, same as "Show artist").
+function followSearchLink(el) {
+  if ($('#downloadModal').classList.contains('open')) closeModal();
+  const d = el.dataset;
+  import('./contextmenu.js').then(m => {
+    if (d.searchType === 'artist') {
+      m.showArtist({ name: d.searchQ, id: d.artistId, provider: d.provider });
+    } else if (d.searchType === 'album') {
+      m.showAlbum({ name: d.searchQ, id: d.albumId, artist: d.artist, artist_id: d.artistId, provider: d.provider, image: d.image });
+    } else {
+      searchFor(d.searchQ, d.searchType);
+    }
+  });
+}
+
 function handleClickableSearch(e) {
   const el = e.target.closest('.clickable[data-search-type]');
   if (!el) return;
   e.stopPropagation();
-  if ($('#downloadModal').classList.contains('open')) closeModal();
-  searchFor(el.dataset.searchQ, el.dataset.searchType);
+  followSearchLink(el);
+}
+
+// Enter / Space on a focused name (they carry tabindex + role=button): one handler for
+// every list, the rows' own keys never see it.
+function handleClickableKey(e) {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const el = e.target;
+  if (!el || !el.matches || !el.matches('.clickable[data-search-type]')) return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.repeat) return;
+  followSearchLink(el);
 }
 
 // ── Close sub-pages ──
@@ -231,9 +292,17 @@ function handlePopstate(e) {
   // Step over it. The counter is the floor under a corrupt history: rather than
   // walk out of the app we land on the current page and make the entry say so.
   if (state.layer && !state.page) {
+    const r = state.ret && _returns.get(state.ret);
+    if (r && r.page !== store.currentPage && r.back()) return;
     if (hops < MAX_LAYER_HOPS) { layerHops = hops + 1; history.back(); return; }
     history.replaceState({ page: store.currentPage }, '');
     switchPage(store.currentPage, true);
+    return;
+  }
+  // A search opened from a link (contextmenu.js _searchFor) left its predecessor an entry
+  // with the query, type and place: Back / Forward between them on Search restore it.
+  if (state.page === 'search' && state.search && store.currentPage === 'search') {
+    restoreSearchEntry(state.search);
     return;
   }
   // Page navigation
@@ -285,6 +354,8 @@ export function init() {
   history.pushState({ page: 'search' }, '');
 
   document.addEventListener('click', handleClickableSearch);
+  // Capture: a row's own key handler (play on Enter) must not take the name's press.
+  document.addEventListener('keydown', handleClickableKey, true);
 
   $$('.nav-btn[data-page]').forEach(btn => {
     btn.addEventListener('click', () => switchPage(btn.dataset.page));
