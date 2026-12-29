@@ -32,6 +32,10 @@ export function undoPlan(r, songId, toIdx, mode) {
   ids.forEach((id, i) => { if (id === songId && (at < 0 || Math.abs(i - want) < Math.abs(at - want))) at = i; });
   if (at < 0) return null;
   const added = r.status !== 'already';
+  // Putting the row back goes through a transfer, which the server skips ('already')
+  // when the source still holds another row of the song: no Undo rather than a half one.
+  const srcHas = (r.from || []).some(x => x && x.id === songId);
+  if (mode === 'move' && r.removed && srcHas) return null;
   if (added && mode === 'move' && r.removed) return { kind: 'move', at };
   if (added) return { kind: 'remove', at };
   if (mode === 'move' && r.removed) return { kind: 'copy', at };

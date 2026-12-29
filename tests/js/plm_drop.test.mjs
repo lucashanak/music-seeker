@@ -65,6 +65,13 @@ test('undo of a copy removes the added row', () => {
 test('undo of a move into a playlist that already had it copies it back, never removes the old row', () => {
   assert.deepEqual(undoPlan({ status: 'already', removed: true, to: T('a', 'x') }, 'x', 0, 'move'), { kind: 'copy', at: 1 });
 });
+test('no undo of a move when the source still holds another row of the song', () => {
+  // the transfer back would answer 'already' and leave the source one duplicate short
+  assert.equal(undoPlan({ status: 'moved', removed: true, from: T('x', 'b'), to: T('a', 'x') }, 'x', 1, 'move'), null);
+  assert.equal(undoPlan({ status: 'already', removed: true, from: T('x'), to: T('x') }, 'x', 0, 'move'), null);
+  // a copy is undone by removing the added row, whatever the source holds
+  assert.deepEqual(undoPlan({ status: 'copied', removed: false, from: T('x'), to: T('x') }, 'x', 0, 'copy'), { kind: 'remove', at: 0 });
+});
 test('nothing to undo', () => {
   assert.equal(undoPlan({ status: 'already', removed: false, to: T('x') }, 'x', 0, 'copy'), null);
   assert.equal(undoPlan({ status: 'moved', removed: true, to: T('a') }, 'x', 0, 'move'), null);
