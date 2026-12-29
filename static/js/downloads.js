@@ -152,6 +152,11 @@ function _focusPlay(item, forDownload = false, tries = 20) {
   }, 50);
 }
 
+// Party lock: its dialog must not open while the closed modal's Back is still on its way.
+async function _beforeAsking() {
+  if ((await import('./partylock.js')).shouldAsk()) await historySettled();
+}
+
 export function closeModal(fromPopstate) {
   if (!store.modalItem) return;
   $('#downloadModal').classList.remove('open');
@@ -596,7 +601,8 @@ export function init() {
     const tracks = await resolveItemTracks(item);
     if (tracks.length) {
       const u = await import('./upnext.js');
-      u.playTracks(tracks);
+      await _beforeAsking();
+      u.playTracks(tracks, 0, { title: item.name });
     }
   });
   $('#modalAddQueue').addEventListener('click', async () => {
@@ -670,6 +676,7 @@ export function init() {
     const item = { ...store.modalItem };
     closeModal();
     const { startRadio } = await import('./radio.js');
+    await _beforeAsking();
     startRadio(item);
   });
 

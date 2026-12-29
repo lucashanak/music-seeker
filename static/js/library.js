@@ -14,6 +14,7 @@ import { loadLikes, getLikedTracks, likedCount } from './likes.js';
 import { playlistMenuActions } from './libmenu.js';
 import { addOutsidePlaylist, remoteDeviceName } from './queue.js';
 import { icon } from './icons.js';
+import { shouldAsk, askReplace } from './partylock.js';
 
 let libraryCache = null;
 // Saved imported playlists (app-side store, NOT Navidrome). The render reads
@@ -359,12 +360,13 @@ async function _playSavedImport(pl, playNow) {
       type: 'track',
     }));
     if (!tracks.length) { showToast('Empty playlist'); return; }
+    if (playNow && shouldAsk() && !(await askReplace({ tracks, title: pl.name }))) return;
     // Not a Navidrome playlist — clear any playlist mode so nothing tries to
     // write the queue back to one.
     store.playlistMode = null;
     if (playNow) {
       const u = await import('./upnext.js');
-      u.playTracks(tracks);
+      u.playTracks(tracks, 0, { allowed: true });
     } else {
       const m = await getPlayerModule();
       m.addToQueue(tracks);
@@ -483,10 +485,11 @@ async function _playLibraryPlaylist(pl, playNow) {
     const tracks = await _fetchPlaylistTracks(pl.id);
     if (!tracks.length) { showToast('Empty playlist'); return; }
     if (playNow) {
+      if (shouldAsk() && !(await askReplace({ tracks, title: pl.name }))) return;
       // Mode is named playlist — playTracks will not mirror (guarded by isUpNextActive)
       store.playlistMode = { id: pl.id, name: pl.name };
       const u = await import('./upnext.js');
-      u.playTracks(tracks);
+      u.playTracks(tracks, 0, { allowed: true });
     } else {
       await _queueTracks(tracks);
     }
@@ -1633,7 +1636,7 @@ export function init() {
 
   // Play All
   const playBtn = $('#playLibPlaylist');
-  if (playBtn) playBtn.addEventListener('click', () => {
+  if (playBtn) playBtn.addEventListener('click', async () => {
     const tracks = getLibTracksForPlayer();
     if (tracks.length) {
       if (energySortMode() !== 'playlist') {
@@ -1642,8 +1645,10 @@ export function init() {
         playViewThroughUpNext(tracks);
         return;
       }
-      store.playlistMode = currentLibPlaylistId ? { id: currentLibPlaylistId, name: currentLibPlaylistName } : null;
-      import('./upnext.js').then(m => m.playTracks(tracks));
+      const mode = currentLibPlaylistId ? { id: currentLibPlaylistId, name: currentLibPlaylistName } : null;
+      if (shouldAsk() && !(await askReplace({ tracks, title: mode ? mode.name : '' }))) return;
+      store.playlistMode = mode;
+      import('./upnext.js').then(m => m.playTracks(tracks, 0, { allowed: true }));
     }
   });
 
@@ -1655,12 +1660,14 @@ export function init() {
   // Shuffle All — third now, after the additive action; Liked Songs and a
   // Spotify playlist both have one, a library playlist did not.
   const shuffleBtn = $('#shuffleLibPlaylist');
-  if (shuffleBtn) shuffleBtn.addEventListener('click', () => {
+  if (shuffleBtn) shuffleBtn.addEventListener('click', async () => {
     const tracks = getLibTracksForPlayer();
     if (!tracks.length) return;
-    store.playlistMode = currentLibPlaylistId ? { id: currentLibPlaylistId, name: currentLibPlaylistName } : null;
+    const mode = currentLibPlaylistId ? { id: currentLibPlaylistId, name: currentLibPlaylistName } : null;
     const shuffled = tracks.slice().sort(() => Math.random() - 0.5);
-    import('./upnext.js').then(m => m.playTracks(shuffled));
+    if (shouldAsk() && !(await askReplace({ tracks: shuffled, title: mode ? mode.name : '' }))) return;
+    store.playlistMode = mode;
+    import('./upnext.js').then(m => m.playTracks(shuffled, 0, { allowed: true }));
   });
 
   // Everything else the hero used to spell out, behind one ⋯ button.

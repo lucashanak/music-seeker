@@ -6,9 +6,11 @@ import { apiJson } from './api.js';
 import { toggleFavoriteArtist } from './favorites.js';
 import { playRadio } from './upnext.js';
 import { iconLabel, paintFollow } from './icons.js';
+import { shouldAsk, askReplace } from './partylock.js';
 
 // ── Start Radio ──
 export async function startRadio(item) {
+  if (shouldAsk() && !(await askReplace({ tracks: null, title: `Radio: ${item.name || item.artist || ''}` }))) return;
   const params = new URLSearchParams({
     track: item.name || '',
     artist: item.artist || '',
@@ -23,7 +25,7 @@ export async function startRadio(item) {
     store.radioSeedTrack = item;
     store.radioLoading = false;
     // Switches active playlist context to Radio temp playlist + plays
-    await playRadio(tracks);
+    await playRadio(tracks, { allowed: true });
     showToast(`Playing radio based on ${item.artist || item.name}`);
   } catch (e) {
     showToast('Radio failed: ' + e.message);
@@ -32,6 +34,7 @@ export async function startRadio(item) {
 
 // ── Start Track Radio ("More like this") ──
 export async function startTrackRadio(item, opts = {}) {
+  if (shouldAsk() && !(await askReplace({ tracks: null, title: `Radio: ${item.name || item.artist || ''}` }))) return;
   const params = new URLSearchParams({
     track: item.name || '',
     artist: item.artist || '',
@@ -52,7 +55,7 @@ export async function startTrackRadio(item, opts = {}) {
     store.radioSeedTrack = item;
     store.radioLoading = false;
     // Switches active playlist context to Radio temp playlist + plays
-    await playRadio(tracks);
+    await playRadio(tracks, { allowed: true });
     showToast(`Playing radio based on ${item.name || item.artist}`);
   } catch (e) {
     showToast('Radio failed: ' + e.message);

@@ -7,6 +7,7 @@ import { apiJson } from './api.js';
 import { showToast } from './utils.js';
 import { getPlayerModule } from './player_active.js';
 import { clearAll as clearPrefetch } from './prefetch.js';
+import { shouldAsk, askReplace } from './partylock.js';
 
 const UPNEXT_DISPLAY = 'Up Next';
 const RADIO_DISPLAY = 'Radio';
@@ -135,10 +136,20 @@ function _queueCopy(tracks) {
   return q;
 }
 
+/** Party lock: the question for a list about to replace the queue. A row click (opts.row,
+ *  or a start further down) offers that one track to "Play next", Play all the whole list. */
+export function askPlay(tracks, startIndex = 0, opts = {}) {
+  const at = Math.min(Math.max(0, startIndex | 0), tracks.length - 1);
+  const list = opts.row || at > 0 ? [tracks[at]] : tracks;
+  return askReplace({ tracks: list, title: opts.title || '' });
+}
+
 // startIndex: where in `tracks` to begin. Starting a song from the middle of a
 // list keeps the whole list as the queue, so the rest plays on in order.
-export async function playTracks(tracks, startIndex = 0) {
-  if (!tracks || !tracks.length) return;
+// opts.allowed: the caller has already asked. Resolves to false when nothing was started.
+export async function playTracks(tracks, startIndex = 0, opts = {}) {
+  if (!tracks || !tracks.length) return false;
+  if (!opts.allowed && shouldAsk() && !(await askPlay(tracks, startIndex, opts))) return false;
   const remote = !!store.remoteTarget;
   store.playerQueue = _queueCopy(tracks);
   store.playerIndex = Math.min(Math.max(0, startIndex | 0), tracks.length - 1);
@@ -155,20 +166,22 @@ export async function playTracks(tracks, startIndex = 0) {
   if (!remote) await _resetDjSet();
   const playerMod = await getPlayerModule();
   playerMod.loadAndPlay();
-  if (remote) return;
+  if (remote) return true;
   const id = activePlaylistId();
   // A streamed mix is not in Navidrome: its row would send a title that matches nothing.
   // The mirror gets the rest (possibly none), so it never keeps the PREVIOUS queue.
   if (id && isTempActive()) {
     replaceByName(id, tracks.filter(t => !(t && t.mix_url))).catch(e => console.warn('Mirror failed:', e));
   }
+  return true;
 }
 
 // Switch playback context to the Radio temp playlist, replace its contents,
 // and start playing. The Up Next temp playlist is left untouched so the user
 // can return to their previous queue when radio mode ends.
-export async function playRadio(tracks) {
-  if (!tracks || !tracks.length) return;
+export async function playRadio(tracks, opts = {}) {
+  if (!tracks || !tracks.length) return false;
+  if (!opts.allowed && shouldAsk() && !(await askReplace({ tracks: null, title: opts.title || 'Radio' }))) return false;
   if (store.remoteTarget) {
     // The target plays the radio in its own context. Fetching /api/library/radio
     // here would touch THIS device's Radio playlist; and a named playlist left in
@@ -182,7 +195,7 @@ export async function playRadio(tracks) {
     _prewarmFirst();
     const playerMod = await getPlayerModule();
     playerMod.loadAndPlay();
-    return;
+    return true;
   }
   try {
     const rpl = await apiJson('/api/library/radio');
@@ -202,6 +215,7 @@ export async function playRadio(tracks) {
   if (id && isRadioActive()) {
     replaceByName(id, tracks).catch(e => console.warn('Radio mirror failed:', e));
   }
+  return true;
 }
 
 // Append-only mirror: fire-and-forget batch add to the active temp playlist

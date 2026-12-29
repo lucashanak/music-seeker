@@ -1104,7 +1104,7 @@ function _wireHeroArtistPlay(card, item) {
       const data = await apiJson(`/api/artist/${encodeURIComponent(item.id)}/top${qs}`);
       const tracks = Array.isArray(data.tracks) ? data.tracks : [];
       if (!tracks.length) { showToast('No popular tracks for this artist', true); return; }
-      (await import('./upnext.js')).playTracks(tracks, 0);
+      (await import('./upnext.js')).playTracks(tracks, 0, { title: item.name });
     } catch (err) {
       showToast(`Could not start ${item.name}: ${err.message}`, true);
     } finally {

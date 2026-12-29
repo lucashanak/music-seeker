@@ -30,6 +30,7 @@ body.player-active .player-bar { display: flex; }
 .player-bar .player-title { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .player-bar .player-artist-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .player-bar .player-artist { font-size: 11px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.player-bar .player-lock:not([hidden]) { display: inline-flex; flex-shrink: 0; color: var(--accent); }
 #playerArtist:hover, #fpArtist:hover, #fpTitle:hover { text-decoration: underline; }
 .player-controls { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
 .player-controls button { background: none; border: none; color: var(--text-muted); cursor: pointer; width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; border-radius: 50%; transition: all var(--transition); }
@@ -122,6 +123,11 @@ body.player-active .player-bar { display: flex; }
 /* The desk of another device (djdesk.js): a small screen on the corner of the icon. */
 .fp-mode-btn.desk-remote::after { content: ''; position: absolute; right: 5px; bottom: 7px; width: 9px; height: 7px; border-radius: 2px; background: var(--accent); box-shadow: 0 0 0 2px var(--bg); }
 .fp-actions .fp-awake-btn { display: none; }
+/* Party lock: a held press unlocks; the disc behind the icon grows for as long (HOLD_MS in partylock.js). */
+.fp-lock-btn { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.fp-lock-btn svg { position: relative; pointer-events: none; }
+.fp-lock-btn::before { content: ''; position: absolute; inset: 0; border-radius: 50%; background: var(--accent); opacity: 0; transform: scale(0); }
+.fp-lock-btn.holding::before { opacity: .35; transform: scale(1); transition: transform 1s linear; }
 .fp-repeat-badge { position: absolute; top: 2px; right: 2px; font-size: 11px; font-weight: 700; color: var(--accent); display: none; }
 .fp-mode-btn.active .fp-repeat-badge { display: block; }
 .fp-actions { display: flex; align-items: center; justify-content: center; gap: 14px; padding: 0 32px 24px; flex-shrink: 0; width: 100%; }

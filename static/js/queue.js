@@ -9,6 +9,7 @@ import { attachContextMenu, wasLongPress, makeKebabButton } from './contextmenu.
 import { makeHeartButton } from './likes.js';
 import { getPlayerModule } from './player_active.js';
 import { decorateQueueRows } from './cuemini.js';
+import { shouldAsk, askSkip, askClear } from './partylock.js';
 
 // Forward references set during init to avoid circular imports
 let loadAndPlay, hidePlayerBar, saveQueueDebounced;
@@ -763,19 +764,34 @@ function _queueRowInfo(targetEl) {
   return { item, type: 'queue-track', context: { queueIndex: idx, remote: !!store.remoteTarget } };
 }
 
+/** Party lock: may row `idx` be played over (or, being the playing one, removed)? Resolves
+ *  to where that row is by then (the queue plays on under the question), or -1. */
+export async function askRow(idx, okLabel = 'Play now') {
+  const item = store.playerQueue[idx];
+  if (!item || !(await askSkip({ title: item.name || '', okLabel })) || store.remoteTarget) return -1;
+  return store.playerQueue[idx] === item ? idx : store.playerQueue.indexOf(item);
+}
+
+/** The ✕ and "Remove from queue". Commands of another device use removeQueueIndex. */
+export async function removeRow(idx) {
+  if (idx === store.playerIndex && shouldAsk()) idx = await askRow(idx, 'Remove');
+  return removeQueueIndex(idx, { mirror: 'temp' });
+}
+
 // Click, context menu, kebab, heart and ✕ — the same in both modes; what each does
 // is decided when it is used (`store.remoteTarget`), not when the row was drawn.
 function _wireRows(el) {
   $$('.queue-item', el).forEach(qi => {
-    qi.addEventListener('click', (e) => {
+    qi.addEventListener('click', async (e) => {
       if (wasLongPress()) return;
       if (e.target.closest('.qi-remove') || e.target.closest('.qi-drag') || e.target.closest('.cue-btn')) return;
-      const idx = parseInt(qi.dataset.qi);
+      let idx = parseInt(qi.dataset.qi);
       if (store.remoteTarget) {
         if (idx !== _remoteView().cur) remoteJump(idx);
         return;
       }
-      if (idx !== store.playerIndex) { store.playerIndex = idx; loadAndPlay(); }
+      if (idx !== store.playerIndex && shouldAsk()) idx = await askRow(idx);
+      if (idx >= 0 && idx !== store.playerIndex) { store.playerIndex = idx; loadAndPlay(); }
     });
   });
   attachContextMenu(el, { selector: '.queue-item', getItem: _queueRowInfo });
@@ -800,7 +816,7 @@ function _wireRows(el) {
       if (store.remoteTarget) { remoteRemove(idx); return; }
       // Out of the queue only (PLAYER-1): it used to delete the song from the saved
       // playlist behind the queue, silently. That is the menu's worded item now.
-      removeQueueIndex(idx, { mirror: 'temp' });
+      removeRow(idx);
     });
   });
 }
@@ -947,7 +963,10 @@ export async function removeRowFromPlaylist(idx) {
   const pl = store.playlistMode;
   const item = store.playerQueue[idx];
   if (!pl || !item || store.remoteTarget) return false;
-  if (_activeTempId()) return removeQueueIndex(idx, { mirror: true });
+  if (_activeTempId()) {
+    if (idx === store.playerIndex && shouldAsk()) idx = await askRow(idx, 'Remove');
+    return removeQueueIndex(idx, { mirror: true });
+  }
   if (item.desk) { showToast(`Not in ${pl.name}`); return false; }
   const playing = idx === store.playerIndex;
   let out = -1;          // where the row was taken out of the queue, for Undo
@@ -1151,6 +1170,7 @@ async function _clearLocalQueue() {
  *  hiding the player bar would hide the remote now-playing. */
 export async function clearQueueAction() {
   if (store.remoteTarget) return clearRemoteQueue();
+  if (shouldAsk() && (!(await askClear()) || store.remoteTarget)) return false;
   // Nothing to put back, but a recommendation may be playing outside the queue: it stops.
   if (!store.playerQueue.length) { await _clearLocalQueue(); return true; }
   const undo = await _undoableClear();
@@ -1714,13 +1734,14 @@ export function init() {
   });
   $('#queuePanelClose').addEventListener('click', () => closeQueuePanel());
   $('#clearQueue').addEventListener('click', async () => {
-    await clearQueueAction();
+    const remote = !!store.remoteTarget;
+    if ((await clearQueueAction()) === false && !remote) return;
     closeQueuePanel();
   });
   $('#fpQueuePanelClose').addEventListener('click', () => closeFpQueuePanel());
   $('#fpQueueClear').addEventListener('click', async () => {
     const local = !store.remoteTarget;
-    await clearQueueAction();
+    if ((await clearQueueAction()) === false && local) return;
     closeFpQueuePanel();
     // Nothing is left to play: the big player underneath would show a dead track.
     if (local) (await import('./fullplayer.js')).closeFullPlayer();

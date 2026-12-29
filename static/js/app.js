@@ -20,6 +20,7 @@ import { init as initPodcasts, loadPodcasts, closePodcastShow } from './podcasts
 import { init as initSettings, loadSettings } from './settings.js';
 import { init as initRecognize } from './recognize.js';
 import { init as initParty } from './party.js';
+import { init as initPartyLock } from './partylock.js';
 import { init as initLibrary, loadLibraryPage, closeLibraryDetail, closeLikedSongs } from './library.js';
 import { init as initLibTabs } from './libtabs.js';
 import { init as initRecommendations } from './recommendations.js';
@@ -77,6 +78,7 @@ initPodcasts();
 initSettings();
 initRecognize();
 initParty();
+initPartyLock();
 initLibrary();
 initLibTabs();
 initRecommendations();

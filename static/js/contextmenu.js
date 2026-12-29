@@ -19,6 +19,7 @@ import { getPlayerModule, playerModuleNow } from './player_active.js';
 import { isLiked, toggleLike } from './likes.js';
 import { icon } from './icons.js';
 import { cueAvailable, previewFromUi } from './cuemini.js';
+import { shouldAsk, askReplace } from './partylock.js';
 
 const LONG_PRESS_MS = 480;
 const MOVE_THRESHOLD = 10; // px
@@ -505,7 +506,8 @@ function _addToQueue(items) {
   getPlayerModule().then(m => m.addToQueue(items));
 }
 
-function _playNow(item) {
+async function _playNow(item) {
+  if (shouldAsk() && !(await askReplace({ tracks: [item], title: item.name || '' }))) return;
   getPlayerModule().then(m => m.addToQueue([item], true));
 }
 
@@ -538,8 +540,13 @@ function _remoteRow(op, idx, item) {
   import('./queue.js').then(m => m.sendQueueOp({ op, index: idx, name: item.name || '', artist: item.artist || '' }));
 }
 
-function _playQueueIndex(idx) {
+async function _playQueueIndex(idx) {
   if (typeof idx !== 'number' || idx < 0 || idx >= store.playerQueue.length) return;
+  if (shouldAsk()) {
+    const current = idx === store.playerIndex;   // a recommendation plays outside the queue
+    idx = await (await import('./queue.js')).askRow(idx);
+    if (idx < 0 || (!current && idx === store.playerIndex)) return;
+  }
   store.playerIndex = idx;
   getPlayerModule().then(m => m.loadAndPlay && m.loadAndPlay());
 }
@@ -553,7 +560,7 @@ function _moveQueueAfterCurrent(idx) {
 // does) / "Remove from playlist" (the saved playlist too, with Undo).
 function _removeFromQueue(idx, fromPlaylist) {
   if (typeof idx !== 'number') return;
-  import('./queue.js').then(m => (fromPlaylist ? m.removeRowFromPlaylist(idx) : m.removeQueueIndex(idx, { mirror: 'temp' })));
+  import('./queue.js').then(m => (fromPlaylist ? m.removeRowFromPlaylist(idx) : m.removeRow(idx)));
 }
 
 async function _fetchAlbumTracks(album) {
@@ -582,7 +589,7 @@ async function _playAlbumReplace(album) {
     const tracks = await _fetchAlbumTracks(album);
     if (!tracks.length) { showToast('No tracks found'); return; }
     const u = await import('./upnext.js');
-    u.playTracks(tracks);
+    u.playTracks(tracks, 0, { title: album.name });
   } catch (e) {
     showToast(e.message || 'Failed to load album');
   }
@@ -614,7 +621,7 @@ async function _playPlaylistReplace(playlist) {
     const tracks = await _fetchPlaylistTracks(playlist);
     if (!tracks.length) { showToast('No tracks found'); return; }
     const u = await import('./upnext.js');
-    u.playTracks(tracks);
+    u.playTracks(tracks, 0, { title: playlist.name });
   } catch (e) {
     showToast(e.message || 'Failed to load playlist');
   }

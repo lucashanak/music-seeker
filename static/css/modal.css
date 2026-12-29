@@ -68,6 +68,10 @@ textarea.dlg-field { resize: vertical; }
 /* Darker than --red: white on it holds 4.5:1. */
 .dlg-btn-danger, .dlg-btn-danger:hover:not(:disabled) { background: var(--danger-fill); border-color: var(--danger-fill); color: #fff; }
 .dlg-btn:disabled { opacity: .4; cursor: not-allowed; }
+/* Several answers, one under another: the harmless one first, the destructive one without a fill. */
+.dlg-actions.dlg-stack { flex-direction: column; }
+.dlg-stack .dlg-btn { flex: none; }
+.dlg-btn-quiet-danger, .dlg-btn-quiet-danger:hover:not(:disabled) { color: var(--danger); }
 .dlg-choice { width: 100%; text-align: left; font-weight: 500; }
 .dlg-btn-small { min-height: 40px; padding: 8px 10px; font-size: 12px; }
 .cast-pick-other { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

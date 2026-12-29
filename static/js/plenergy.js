@@ -15,6 +15,7 @@ import { store } from './store.js';
 import { getDjData, displayBpm } from './bpm.js';
 import { setPlayContext, getPlayContext, queueFromContext } from './playcontext.js';
 import { energySortOrder, energySummary, tempoSummary } from './energyview.js';
+import { shouldAsk } from './partylock.js';
 
 const MODES = ['playlist', 'asc', 'desc'];
 const LABELS = { playlist: 'Playlist order', asc: 'Calm first', desc: 'Energetic first' };
@@ -86,7 +87,7 @@ export function applyEnergySort(container) {
       if (!ctx) return;                       // one-row list: the normal handler plays it
       e.stopPropagation();
       e.preventDefault();
-      playViewThroughUpNext(ctx.tracks.slice(), ctx.index);
+      playViewThroughUpNext(ctx.tracks.slice(), ctx.index, { row: true });
     }, true);
   }
 }
@@ -235,12 +236,13 @@ export function clearEnergySummary(anchorSel) {
  * mirrors a drag in the queue into `store.playlistMode` as a whole-list rewrite.
  * Up Next takes it instead, as it does for any other ad-hoc list.
  */
-export async function playViewThroughUpNext(tracks, startIndex = 0) {
+export async function playViewThroughUpNext(tracks, startIndex = 0, opts = {}) {
   if (!tracks || !tracks.length) return;
   const u = await import('./upnext.js');
+  if (shouldAsk() && !(await u.askPlay(tracks, startIndex, opts))) return;
   store.playlistMode = null;
   try { await u.initUpNext(); } catch {}
-  await u.playTracks(tracks, startIndex);
+  await u.playTracks(tracks, startIndex, { allowed: true });
 }
 
 /**

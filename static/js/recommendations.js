@@ -8,6 +8,7 @@ import { attachContextMenu, wasLongPress, makeKebabButton } from './contextmenu.
 import { getPlayerModule } from './player_active.js';
 import { icon, iconLabel } from './icons.js';
 import { autoplayStart } from './queue.js';
+import { shouldAsk, askReplace } from './partylock.js';
 
 let recsCache = [];
 let recsLoading = false;
@@ -583,10 +584,17 @@ function _queuedByAutoplay() {
   return new Set(at < 0 ? [] : store.playerQueue.slice(at).map(_key));
 }
 
-export function playRecIndex(idx) {
+// Party lock: resolves to the pick's place by the time it is answered, or -1.
+async function _askRec(track) {
+  const ok = await askReplace({ tracks: [track], title: track.name || '' });
+  return ok ? recsCache.indexOf(track) : -1;
+}
+
+export async function playRecIndex(idx) {
   if (typeof idx !== 'number' || idx < 0 || idx >= recsCache.length) return;
   const track = recsCache[idx];
   if (!track) return;
+  if (shouldAsk() && (idx = await _askRec(track)) < 0) return;
   recsPlayingIdx = idx;
   _recordPlayedRec(track);
   _maybeTopUp();
@@ -609,12 +617,13 @@ export function dismissRec(idx) {
 function _attachRecsHandlers(el) {
   // Click on rec = play it directly (virtual, not added to queue)
   $$('.rec-item', el).forEach(item => {
-    item.addEventListener('click', (e) => {
+    item.addEventListener('click', async (e) => {
       if (wasLongPress()) return;
       if (e.target.closest('.rec-add-queue') || e.target.closest('.rec-add-playlist')) return;
-      const idx = parseInt(item.dataset.recIdx);
+      let idx = parseInt(item.dataset.recIdx);
       const track = recsCache[idx];
       if (!track) return;
+      if (shouldAsk() && (idx = await _askRec(track)) < 0) return;
       recsPlayingIdx = idx;
       _recordPlayedRec(track);
       _maybeTopUp();

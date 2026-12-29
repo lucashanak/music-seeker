@@ -18,6 +18,7 @@ import { apiJson } from './api.js';
 import { showContextMenu } from './contextmenu.js';
 import { icon } from './icons.js';
 import { dropIndex, undoPlan } from './plmdrop.js';
+import { shouldAsk } from './partylock.js';
 import { hydrateBpmByName, bpmBadgeFor, energyBadgeFor } from './bpm.js';
 
 const PANES_KEY = 'ms_plm_panes';
@@ -98,7 +99,7 @@ function _build() {
   [0, 1].forEach(i => {
     const pane = _paneEl(i);
     pane.querySelector('.plm-select').addEventListener('change', (e) => _onSelect(i, e.target));
-    pane.querySelector('.plm-play').addEventListener('click', () => _play(i, 0));
+    pane.querySelector('.plm-play').addEventListener('click', () => _play(i));
     pane.querySelector('.plm-export').addEventListener('click', () => _export(i));
     pane.querySelector('.plm-filter').addEventListener('input', (e) => {
       _panes[i].filter = e.target.value;
@@ -322,11 +323,13 @@ async function _play(i, idx) {
   const tracks = id && _tracks.get(id);
   if (!tracks || !tracks.length) { showToast('Empty playlist'); return; }
   try {
+    const u = await import('./upnext.js');
+    const row = idx != null;
+    if (shouldAsk() && !(await u.askPlay(tracks, idx, { row, title: row ? '' : _plName(id) }))) return;
     // Same as Library → playlist → Play All: the named playlist becomes the
     // playback context (upnext.playTracks does not mirror into it).
     store.playlistMode = { id, name: _plName(id) };
-    const u = await import('./upnext.js');
-    await u.playTracks(tracks.slice(), idx);
+    await u.playTracks(tracks.slice(), idx || 0, { allowed: true });
     setTimeout(() => { _markNowPlaying(); _fit(); }, 300);
   } catch (e) {
     showToast('Failed: ' + (e.message || ''), true);

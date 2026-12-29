@@ -196,6 +196,7 @@ export function init() {
   window.addEventListener('fplayout', _sync);
   document.addEventListener('visibilitychange', _sync);
   window.addEventListener('keepawakechange', _paintAwake);
+  window.addEventListener('partylockchange', _paintAwake);   // the lock switches it on
   $('#fpKeepAwake')?.addEventListener('click', () => {
     keepAwake.setOn(!keepAwake.isOn());
     _paint(false);

@@ -3836,9 +3836,9 @@ export function init() {
     const { queueFromContext } = await import('./playcontext.js');
     const ctx = queueFromContext(card, item);
     const u = await import('./upnext.js');
-    if (ctx) { u.playTracks(ctx.tracks, ctx.index); return; }
+    if (ctx) { u.playTracks(ctx.tracks, ctx.index, { row: true }); return; }
     const tracks = await resolveItemTracks(item);
-    if (tracks.length) u.playTracks(tracks);
+    if (tracks.length) u.playTracks(tracks, 0, { title: item.name });
   });
 
   // Download button on cards (event delegation)
