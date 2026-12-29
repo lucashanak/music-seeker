@@ -2,18 +2,15 @@
 // for someone who does not use MusicSeeker. Spotify itself imports neither, so
 // the dialog says how: a transfer site (TuneMyMusic, free up to 500 tracks)
 // takes the file or the pasted text and builds the playlist in their account.
-// The overlay sits at z-index 998, under the toast (999), so its messages show.
+// The overlay sits at .dlg-top (modal.css), under the toast (999), so its messages show.
 // Formats: plexportfmt.js. Opened from the playlist menu (library.js) and the
 // playlist manager's panes (plmanager.js).
 
-import { esc, showToast, dialogOpen, pushDialog, popDialog } from './utils.js';
+import { esc, showToast, dialogOpen, pushDialog, popDialog, isTopDialog } from './utils.js';
 import { apiJson } from './api.js';
 import { ab } from './androidbridge.js';
 import { playlistAsText, playlistAsCsv, exportFileName, exportStats } from './plexportfmt.js';
 
-const BTN = 'padding:13px 12px;border-radius:10px;cursor:pointer;font-size:13px;font-weight:600;';
-const PRIMARY = BTN + 'border:none;background:var(--accent);color:#000;';
-const SECONDARY = BTN + 'border:1px solid var(--border);background:none;color:var(--text);';
 const HINT = 'font-weight:400;opacity:.8;';
 
 function _download(text, fileName) {
@@ -71,16 +68,14 @@ export function showPlaylistExport(name, tracks) {
   const canShare = typeof navigator.share === 'function';
 
   const overlay = document.createElement('div');
-  overlay.className = 'modal-overlay open plexport-overlay';
-  overlay.style.cssText = 'position:fixed;inset:0;z-index:998;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;backdrop-filter:blur(8px);padding:16px;';
+  overlay.className = 'modal-overlay open dlg-overlay dlg-top plexport-overlay';
   const modal = document.createElement('div');
-  modal.className = 'plexport-modal';
+  modal.className = 'plexport-modal dlg';
   modal.setAttribute('role', 'dialog');
   modal.setAttribute('aria-label', 'Share playlist');
-  modal.style.cssText = 'background:var(--bg-card);border-radius:16px;padding:20px;width:100%;max-width:440px;max-height:calc(100vh - 32px);overflow-y:auto;display:flex;flex-direction:column;gap:12px;box-shadow:0 16px 48px rgba(0,0,0,.5);';
   modal.innerHTML = `
-    <div style="font-size:15px;font-weight:600;">Share “${esc(name)}”</div>
-    <div style="font-size:13px;color:var(--text-muted);line-height:1.5;">
+    <div class="dlg-title">Share “${esc(name)}”</div>
+    <div class="dlg-text">
       For someone on Spotify (or another service): send them the file or the track list.
       Spotify cannot import it by itself — on
       <a class="plexport-tmm" href="https://www.tunemymusic.com/" target="_blank" rel="noopener noreferrer" style="color:var(--accent);font-weight:600;">tunemymusic.com</a>
@@ -92,12 +87,12 @@ export function showPlaylistExport(name, tracks) {
       ${stats.total} track${stats.total === 1 ? '' : 's'}${stats.isrc ? ` · ${stats.isrc} with an ISRC code, which helps find the exact recording` : ''}
     </div>
     <div style="display:flex;flex-direction:column;gap:8px;">
-      ${canDownload ? `<button type="button" class="plexport-csv" style="${PRIMARY}">Download file (CSV)<span style="${HINT}"> — for Upload file</span></button>` : ''}
-      ${canShare ? `<button type="button" class="plexport-share" style="${canDownload ? SECONDARY : PRIMARY}">Share…<span style="${HINT}"> — the file, for Upload file</span></button>` : ''}
-      <button type="button" class="plexport-copy" style="${SECONDARY}">Copy track list<span style="${HINT}"> — paste into Free text</span></button>
+      ${canDownload ? `<button type="button" class="plexport-csv dlg-btn dlg-btn-primary">Download file (CSV)<span style="${HINT}"> — for Upload file</span></button>` : ''}
+      ${canShare ? `<button type="button" class="plexport-share dlg-btn${canDownload ? '' : ' dlg-btn-primary'}">Share…<span style="${HINT}"> — the file, for Upload file</span></button>` : ''}
+      <button type="button" class="plexport-copy dlg-btn">Copy track list<span style="${HINT}"> — paste into Free text</span></button>
     </div>
-    <textarea class="plexport-text" readonly style="display:none;width:100%;height:30vh;background:var(--bg-elevated);color:var(--text);border:1px solid var(--border);border-radius:10px;padding:8px;font:12px/1.4 monospace;"></textarea>
-    <button type="button" class="plexport-close" style="${BTN}border:none;background:none;color:var(--text-muted);font-weight:400;">Close</button>`;
+    <textarea class="plexport-text" readonly style="display:none;width:100%;height:30vh;background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:10px;padding:8px;font:12px/1.4 monospace;"></textarea>
+    <div class="dlg-actions"><button type="button" class="plexport-close dlg-btn">Close</button></div>`;
   overlay.appendChild(modal);
   document.body.appendChild(overlay);
 
@@ -108,7 +103,7 @@ export function showPlaylistExport(name, tracks) {
     overlay.remove();
   };
   const entry = { kind: 'export', cancel: (fromPopstate) => done(fromPopstate) };
-  const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); done(); } };
+  const onKey = (e) => { if (e.key === 'Escape' && isTopDialog(entry)) { e.preventDefault(); done(); } };
   document.addEventListener('keydown', onKey);
   const csvBtn = modal.querySelector('.plexport-csv');
   if (csvBtn) csvBtn.addEventListener('click', () => { _download(csv, csvName); showToast(`Downloading ${csvName}`); });

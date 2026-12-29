@@ -11,12 +11,66 @@
 .modal-overlay.open { opacity: 1; pointer-events: auto; visibility: visible; transition-delay: 0s; }
 
 .modal {
-  background: var(--bg-elevated); border: 1px solid var(--border);
-  border-radius: 20px; padding: 32px; width: 90%; max-width: 440px;
+  padding: 32px; width: 90%; max-width: 440px;
   transform: scale(0.95) translateY(10px); transition: transform .25s cubic-bezier(.4,0,.2,1);
-  box-shadow: 0 24px 80px rgba(0,0,0,.6);
 }
 .modal-overlay.open .modal { transform: scale(1) translateY(0); }
+
+/* ── Dialogs built in JS (VISUAL-8) ──
+   The confirm / name / picker / import / share / feedback / cast / cue / party dialogs. One
+   look: this surface, title, text, field and button row; Cancel or Close first, the action
+   last. Layers: a .modal-overlay is 200 (over the page, under the full player); .dlg-top is
+   for a dialog that can open over anything, the full player and the DJ desk included. It
+   stays under the toast (999), which reports the dialog's own errors. Two .dlg-top dialogs
+   stack in the order they were opened. */
+.modal, .dlg {
+  background: var(--bg-elevated); border: 1px solid var(--border);
+  border-radius: 20px; box-shadow: 0 24px 80px rgba(0,0,0,.6);
+}
+.dlg-overlay {
+  position: fixed; inset: 0; z-index: 200; padding: 16px;
+  background: rgba(0,0,0,.75); backdrop-filter: blur(8px);
+  display: flex; align-items: center; justify-content: center;
+}
+/* Centred on a phone too, where the track dialog is a sheet (responsive.css): the
+   on-screen keyboard would cover a field at the bottom. */
+.modal-overlay.dlg-overlay { align-items: center; }
+.dlg-overlay.dlg-top { z-index: 998; }
+.dlg {
+  position: relative; box-sizing: border-box; padding: 20px; color: var(--text);
+  width: 100%; max-width: 440px; max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px);
+  overflow-y: auto; display: flex; flex-direction: column; gap: 12px;
+}
+.dlg > * { flex-shrink: 0; }
+.dlg-pick { max-height: 70vh; }
+.dlg-flush { padding: 0; gap: 0; overflow: hidden; }   /* its own header, list and footer */
+.dlg-title { font-size: 17px; font-weight: 700; line-height: 1.3; letter-spacing: -.2px; overflow-wrap: anywhere; }
+.dlg-title-x { padding-right: 32px; }   /* clear of the × */
+.dlg-text { font-size: 13px; line-height: 1.5; color: var(--text-muted); overflow-wrap: anywhere; }
+.dlg-text-lines { white-space: pre-line; }
+.dlg-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+.dlg-list > * { flex-shrink: 0; }
+.dlg-field {
+  box-sizing: border-box; width: 100%; padding: 11px 12px; background: var(--bg-input); color: var(--text);
+  border: 1px solid var(--border); border-radius: 10px; font-size: 14px; font-family: inherit; outline: none;
+}
+.dlg-field:focus { border-color: var(--accent); }
+textarea.dlg-field { resize: vertical; }
+.dlg-actions { display: flex; gap: 8px; margin-top: 4px; }
+.dlg-actions .dlg-btn { flex: 1; }
+.dlg-btn {
+  min-height: 44px; padding: 10px 14px; background: none; color: var(--text); border: 1px solid var(--border);
+  border-radius: 12px; font-size: 14px; font-weight: 600; line-height: 1.3; font-family: inherit; cursor: pointer; transition: background var(--transition), border-color var(--transition);
+}
+.dlg-btn[hidden] { display: none; }
+.dlg-btn:hover:not(:disabled) { border-color: var(--border-hover); background: rgba(255,255,255,.05); }
+.dlg-btn-primary, .dlg-btn-primary:hover:not(:disabled) { background: var(--accent); border-color: var(--accent); color: #000; }
+/* Darker than --red: white on it holds 4.5:1. */
+.dlg-btn-danger, .dlg-btn-danger:hover:not(:disabled) { background: #dc2626; border-color: #dc2626; color: #fff; }
+.dlg-btn:disabled { opacity: .4; cursor: not-allowed; }
+.dlg-choice { width: 100%; text-align: left; font-weight: 500; }
+.dlg-btn-small { min-height: 40px; padding: 8px 10px; font-size: 12px; }
+.cast-pick-other { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
 .modal-header { display: flex; gap: 18px; margin-bottom: 24px; align-items: center; }
 .modal-img {

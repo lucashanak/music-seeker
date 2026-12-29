@@ -738,20 +738,19 @@ function buildHarvestHelper() {
 function showImportModal({ hint = '', prefill = '' } = {}) {
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
-    overlay.className = 'modal-overlay open';
+    overlay.className = 'modal-overlay open dlg-overlay dlg-top';
     overlay.setAttribute('aria-label', 'Import playlist');
-    overlay.style.cssText = 'position:fixed;inset:0;z-index:1000;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;backdrop-filter:blur(8px);';
     const modal = document.createElement('div');
-    modal.style.cssText = 'background:var(--bg-card);border-radius:16px;padding:20px;min-width:280px;max-width:460px;width:calc(100vw - 32px);display:flex;flex-direction:column;box-shadow:0 16px 48px rgba(0,0,0,.5);';
+    modal.className = 'dlg';
     modal.innerHTML = `
-      <div style="font-size:15px;font-weight:600;margin-bottom:10px;">Import playlist</div>
-      <div style="font-size:12px;color:var(--text-muted);line-height:1.5;margin-bottom:10px;">
+      <div class="dlg-title">Import playlist</div>
+      <div class="dlg-text">
         ${hint ? `${esc(hint)}<br>` : ''}Paste a Spotify or Deezer playlist/album link — or the playlist's track links (in Spotify: select all &rarr; Copy links), one per line. Plain <em>Artist - Title</em> lines work too.
       </div>
-      <textarea class="import-modal-field" rows="6" placeholder="https://open.spotify.com/playlist/…" style="padding:11px 12px;border:1px solid var(--border);background:var(--bg-elevated);color:var(--text);border-radius:10px;font-size:13px;outline:none;resize:vertical;font-family:inherit;"></textarea>
-      <div class="import-modal-actions" style="display:flex;gap:8px;margin-top:14px;">
-        <button class="import-modal-ok" style="flex:1;padding:10px;border:none;background:var(--accent);color:#000;border-radius:10px;cursor:pointer;font-size:13px;font-weight:600;">Import</button>
-        <button class="import-modal-cancel" style="flex:1;padding:10px;border:1px solid var(--border);background:none;color:var(--text-muted);border-radius:10px;cursor:pointer;font-size:13px;">Cancel</button>
+      <textarea class="import-modal-field dlg-field" rows="6" placeholder="https://open.spotify.com/playlist/…"></textarea>
+      <div class="import-modal-actions dlg-actions">
+        <button class="import-modal-cancel dlg-btn">Cancel</button>
+        <button class="import-modal-ok dlg-btn dlg-btn-primary">Import</button>
       </div>`;
     overlay.appendChild(modal);
     document.body.appendChild(overlay);

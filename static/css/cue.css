@@ -44,19 +44,9 @@ body.player-active #cueMini { bottom: calc(68px + 8px + env(safe-area-inset-bott
 body.keyboard-open #cueMini { display: none; }
 
 /* ── cuesetup ── */
-/* Headphone cue settings dialog (static/js/cuesetup.js). z-index 900: above the queue panels (250)
-   and the DJ desk (260), which open it, and below the toast (999), which reports its errors. */
-.cuesetup-ov {
-  position: fixed; inset: 0; z-index: 900; display: flex; align-items: center; justify-content: center;
-  background: rgba(0,0,0,.6); backdrop-filter: blur(8px); padding: 16px;
-}
-.cuesetup {
-  background: var(--bg-card); color: var(--text); border-radius: 16px; padding: 18px 20px;
-  width: 100%; max-width: 440px; max-height: calc(100vh - 32px); overflow-y: auto;
-  display: flex; flex-direction: column; gap: 10px; box-shadow: 0 16px 48px rgba(0,0,0,.5);
-}
+/* Headphone cue settings dialog (static/js/cuesetup.js). Layer, surface, title and buttons are
+   the shared .dlg classes (modal.css). */
 .cuesetup-head { display: flex; align-items: center; justify-content: space-between; }
-.cuesetup-title { font-size: 15px; font-weight: 600; }
 .cuesetup-x {
   width: 40px; height: 40px; border: none; background: none; color: var(--text-muted);
   font-size: 24px; border-radius: 10px; cursor: pointer;
@@ -91,17 +81,6 @@ body.keyboard-open #cueMini { display: none; }
 .cuesetup input[type="range"] { width: 100%; accent-color: var(--accent); min-height: 28px; }
 .cuesetup-mixrow { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--text-muted); }
 .cuesetup-mixrow input { flex: 1; }
-.cuesetup-foot { display: flex; gap: 8px; margin-top: 6px; }
-.cuesetup-btn {
-  flex: 1; padding: 10px; min-height: 44px; border: 1px solid var(--border); background: none;
-  color: var(--text-muted); border-radius: 10px; cursor: pointer; font-size: 13px;
-}
-.cuesetup-btn[hidden] { display: none; }
-.cuesetup-primary { border: none; background: var(--accent); color: #000; font-weight: 600; }
-@media (max-width: 640px) {
-  .cuesetup-ov { align-items: flex-end; padding: 0; }
-  .cuesetup { max-width: none; border-radius: 16px 16px 0 0; max-height: 90vh; }
-}
 /* ── /cuesetup ── */
 
 /* ── cue-listen: the other device's headphones (static/js/cuelisten.js) ── */

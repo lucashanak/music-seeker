@@ -917,18 +917,16 @@ export function chooseRenderer(devices, saved, sessionPick = '') {
 function _pickSpeaker(devices, missing) {
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
-    overlay.className = 'modal-overlay open';
+    overlay.className = 'modal-overlay open dlg-overlay dlg-top';
     overlay.setAttribute('aria-label', 'Cast to speaker');
-    overlay.style.cssText = 'position:fixed;inset:0;z-index:1000;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;backdrop-filter:blur(8px);';
     const modal = document.createElement('div');
-    modal.style.cssText = 'background:var(--bg-card);border-radius:16px;padding:20px;min-width:280px;max-width:420px;max-height:70vh;display:flex;flex-direction:column;box-shadow:0 16px 48px rgba(0,0,0,.5);';
-    const btn = 'display:block;width:100%;text-align:left;padding:12px;margin-top:6px;border:1px solid var(--border);background:none;color:var(--text);border-radius:10px;cursor:pointer;font-size:14px;min-height:44px;';
+    modal.className = 'dlg dlg-pick';
     modal.innerHTML = `
-      <div style="font-size:15px;font-weight:600;margin-bottom:6px;">Cast to which speaker?</div>
-      ${missing ? '<div style="font-size:13px;color:var(--text-muted);line-height:1.5;">The speaker chosen in Settings is not on the network.</div>' : ''}
-      <div class="cast-pick-list" style="overflow-y:auto;flex:1;">${devices.map((d, i) => `<button class="cast-pick" data-i="${i}" style="${btn}">${esc(d.name || 'Speaker')}${d.ip ? ` <span style="color:var(--text-muted);font-size:12px;">${esc(d.ip)}</span>` : ''}</button>`).join('')}</div>
-      <div class="cast-pick-other" style="margin-top:12px;font-size:12px;color:var(--text-muted);line-height:1.5;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">${esc(SPEAKERS_TO_DEVICES)} <button class="cast-pick-devices" style="padding:8px 10px;min-height:40px;border:1px solid var(--border);background:none;color:var(--text);border-radius:10px;cursor:pointer;font-size:12px;">${esc(SPEAKERS_TO_DEVICES_BTN)}</button></div>
-      <button class="cast-pick-cancel" style="margin-top:12px;padding:10px;border:1px solid var(--border);background:none;color:var(--text-muted);border-radius:10px;cursor:pointer;font-size:13px;">Cancel</button>`;
+      <div class="dlg-title">Cast to which speaker?</div>
+      ${missing ? '<div class="dlg-text">The speaker chosen in Settings is not on the network.</div>' : ''}
+      <div class="cast-pick-list dlg-list">${devices.map((d, i) => `<button class="cast-pick dlg-btn dlg-choice" data-i="${i}">${esc(d.name || 'Speaker')}${d.ip ? ` <span style="color:var(--text-muted);font-size:12px;">${esc(d.ip)}</span>` : ''}</button>`).join('')}</div>
+      <div class="cast-pick-other dlg-text">${esc(SPEAKERS_TO_DEVICES)} <button class="cast-pick-devices dlg-btn dlg-btn-small">${esc(SPEAKERS_TO_DEVICES_BTN)}</button></div>
+      <div class="dlg-actions"><button class="cast-pick-cancel dlg-btn">Cancel</button></div>`;
     overlay.appendChild(modal);
     document.body.appendChild(overlay);
     const done = (val, fromPopstate) => {
