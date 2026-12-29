@@ -1406,15 +1406,17 @@ function renderDevicesPanel() {
   _panelHtml = html;
   panel.innerHTML = html;
   $$('[data-remote-action]', panel).forEach(btn => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', (e) => {
       const act = btn.getAttribute('data-remote-action');
       const id = btn.getAttribute('data-remote-id');
       if (act === 'control') enterRemoteMode(id);
       else if (act === 'transfer') transferTo(id);
       else if (act === 'stop') exitRemoteMode();
       else if (act === 'desk') { toggleDevicesPanel(false); import('./djdesk.js').then(m => m.openRemoteDesk(id)).catch(() => {}); }
-      else if (act === 'offline') { _offlineOpen = !_offlineOpen; _panelHtml = ''; renderDevicesPanel(); }
-      else if (act === 'forget') _forgetDevice(id);
+      // These two redraw the popover in place: the clicked button is gone from the DOM by
+      // the time the click reaches the document, whose outside-click rule would close it.
+      else if (act === 'offline') { e.stopPropagation(); _offlineOpen = !_offlineOpen; _panelHtml = ''; renderDevicesPanel(); }
+      else if (act === 'forget') { e.stopPropagation(); _forgetDevice(id); }
       else if (act === 'rename') {
         toggleDevicesPanel(false);
         import('./router.js').then(m => {
