@@ -4,7 +4,7 @@ import { mirrorIndex } from './deskpool.js';
 import { matchRows, orderAfterMove } from './plorder.js';
 import { store } from './store.js';
 import { $, $$, esc, historyBack, showToast, showInputModal, showConfirmModal, rememberFocus, returnFocus, trackLength, fmtTotal } from './utils.js';
-import { getCachedBpm, isBpmUnavailable, energyBadgeFor, displayBpm } from './bpm.js';
+import { getCachedBpm, isBpmUnavailable, energyBadgeFor, displayBpm, getDjData, hydrateBpmByName } from './bpm.js';
 import { attachContextMenu, wasLongPress, makeKebabButton } from './contextmenu.js';
 import { makeHeartButton } from './likes.js';
 import { getPlayerModule } from './player_active.js';
@@ -643,6 +643,47 @@ function _addEnergy(qi, item) {
   if (anchor) anchor.before(meter);
 }
 
+// Tracks the server was already asked about in bulk, so a redraw does not ask again.
+const _bulkAsked = new Map();          // name + artist -> when
+const BULK_AGAIN_MS = 300000;
+const BULK_MAX = 60;                   // a stored analysis is ~5 kB: small answers keep the server free
+const _bulkKey = (t) => `${t.name || ''}\u0000${t.artist || ''}`;
+
+function _addBpm(qi, bpm) {
+  if (!qi || !bpm || qi.querySelector('.qi-bpm')) return;
+  const anchor = _badgeAnchor(qi);
+  if (!anchor) return;
+  const badge = document.createElement('span');
+  badge.className = 'qi-bpm';
+  badge.textContent = Math.round(bpm);
+  anchor.before(badge);
+}
+
+async function _askInBulk(list, abort) {
+  const now = Date.now();
+  const need = abort.aborted ? [] : list().filter((t) => t && t.name && !getDjData(t.name, t.artist)
+    && now - (_bulkAsked.get(_bulkKey(t)) || 0) > BULK_AGAIN_MS);
+  for (let i = 0; i < need.length; i += BULK_MAX) {
+    const part = need.slice(i, i + BULK_MAX);
+    if (await hydrateBpmByName(part)) part.forEach((t) => _bulkAsked.set(_bulkKey(t), now));
+  }
+}
+
+/** What the server has stored for the whole queue: cached values only, nothing is analysed.
+ *  The queue is drawn in up to three panels; they take turns, so the second finds the answer. */
+let _bulkTurn = Promise.resolve();
+async function _hydrateQueue(el, list, abort) {
+  _bulkTurn = _bulkTurn.then(() => _askInBulk(list, abort)).catch(() => {});
+  await _bulkTurn;
+  if (abort.aborted) return;
+  for (const qi of el.querySelectorAll('[data-qi]')) {
+    const item = list()[+qi.dataset.qi];
+    if (!item) continue;
+    _addBpm(qi, getCachedBpm(item.name, item.artist));
+    _addEnergy(qi, item);
+  }
+}
+
 /** Lazy-load BPM badges — limited to nearby tracks, with delays between requests.
  *  `list` / `cur` name the queue the rows were drawn from (the target's under
  *  remote control) and its current index; by default the local queue. */
@@ -663,7 +704,9 @@ async function _loadMissingBpm(el, list = () => store.playerQueue, cur = () => s
   _bpmLoadState.set(el, state);
 
   state.timer = setTimeout(async () => {
-    // Only load BPM for tracks near current position (±10)
+    await _hydrateQueue(el, list, abort);
+    if (abort.aborted) return;
+    // One by one (this may start an analysis): only tracks near the current position
     const q = list();
     const at = cur();
     const lo = Math.max(0, at - 5);
@@ -687,15 +730,7 @@ async function _loadMissingBpm(el, list = () => store.playerQueue, cur = () => s
         await new Promise(r => setTimeout(r, 200));
       }
       if (abort.aborted) return;
-      if (bpm && !qi.querySelector('.qi-bpm')) {
-        const anchor = _badgeAnchor(qi);
-        if (anchor) {
-          const badge = document.createElement('span');
-          badge.className = 'qi-bpm';
-          badge.textContent = Math.round(bpm);
-          anchor.before(badge);
-        }
-      }
+      _addBpm(qi, bpm);
       _addEnergy(qi, item);
     }
   }, 1000);
