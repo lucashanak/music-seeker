@@ -78,7 +78,10 @@ async function run(vp) {
       const q = await ico('#modalAddQueue'), p = await page.evaluate(() => document.querySelector('#modalPlay').textContent.trim());
       check('VISUAL-10 the dialog uses the words of the menu', q.text === 'Add to queue' && q.ico === 'queueAdd' && /Play now$/.test(p), JSON.stringify([q, p]));
       const wide = await page.evaluate(() => { const b = document.querySelector('.modal-quick-row'); return b.scrollWidth - b.clientWidth; });
-      check('the quick row fits', wide <= 0, `${wide} px`);
+      // A row that wraps does not overflow, so the lines are counted as well.
+      const lines = await page.evaluate(() => new Set([...document.querySelectorAll('.modal-quick-row > *')].filter((e) => e.offsetParent)
+        .map((e) => { const r = e.getBoundingClientRect(); return Math.round((r.top + r.bottom) / 2); })).size);
+      check('the quick row fits', wide <= 0 && lines <= (vp === 'phone' ? 2 : 1), `${wide} px over, ${lines} lines`);
       await shot('dialog'); await page.click('#modalClose'); await wait(400);
     });
 

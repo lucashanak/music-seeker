@@ -131,7 +131,8 @@
 .card-drag-handle:hover { color: var(--text); }
 .card-drag-handle:active { cursor: grabbing; }
 .card.lib-dragging { opacity: .5; }
-/* Follow (person-plus) button, in the accent, never the like heart's red;, artist cards only. Sized to match the
+/* Follow (person-plus) button, artist cards only; in the accent colour, never the
+   like heart's red. Sized to match the
    kebab/like-btn 40x40 tap target (was 32x32 — the smallest tap target on
    the page, and permanently visible on touch devices). */
 .card-fav-btn { position: absolute; top: 8px; right: 8px; width: 40px; height: 40px; border-radius: 50%; background: rgba(0,0,0,.6); color: var(--text); border: none; display: flex; align-items: center; justify-content: center; opacity: 0; transition: all .2s; cursor: pointer; z-index: 3; font-size: 18px; }
