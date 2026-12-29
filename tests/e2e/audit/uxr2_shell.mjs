@@ -47,6 +47,8 @@ async function run(vp) {
     { id: 'u2-b', type: 'mix', title: 'UXR2 DJ - A very long set title that repeats and repeats until it is cut somewhere at the end, part one', method: 'yt-dlp', format: 'original', status: 'done', started_at: now() - 7600, finished_at: now() - 7500, username: 'claude_test' },
     { id: 'u2-c', type: 'track', title: 'Kassav - Siwo', method: 'slskd', format: 'flac', status: 'done', started_at: now() - 90000, finished_at: now() - 89000, username: 'claude_test' },
     { id: 'u2-d', type: 'track', title: 'UXR2 - Failed', method: 'yt-dlp', format: 'mp3', status: 'failed', error: 'x', started_at: now() - 50, finished_at: now() - 40, username: 'claude_test' },
+    { id: 'u2-e', type: 'track', title: 'UXR2 - Quoted "Live" x" data-uxr2="hit', method: 'yt-dlp', format: 'mp3', status: 'done', started_at: now() - 50, finished_at: now() - 40, username: 'claude_test' },
+    { id: 'u2-f', type: 'playlist', title: 'UXR2 playlist', method: 'yt-dlp', format: 'mp3', status: 'done', started_at: now() - 50, finished_at: now() - 40, username: 'claude_test' },
   ];
   try {
     const guard = (r) => (r.request().method() === 'GET' ? r.fallback() : json(r, { status: 'ok' }));
@@ -134,6 +136,9 @@ async function run(vp) {
     check('SHELL-10 methods are user words and the full title is in title=', /^Soulseek · FLAC · yesterday$/.test(by(/Siwo/)[0].when) && /^YouTube · /.test(mixes[0].when), by(/Siwo/)[0].when);
     check('SHELL-10 finished rows lead somewhere, a failed one does not', mixes[0].btn === 'Show in Library' && by(/Siwo/)[0].btn === 'Find' && !by(/Failed/)[0].btn && mixes[0].h >= 40, J(rows.map((r) => [r.btn, r.h])));
 
+    const quoted = by(/Quoted/)[0];
+    check('SHELL-10 a title with double quotes stays whole and adds no attribute', quoted?.title === jobs[4].title && !(await page.$('[data-uxr2]')), quoted?.title);
+
     // ── SHELL-11 ──
     const box = await page.evaluate(() => {
       const r = (q) => { const e = document.querySelector(q); const b = e && e.getBoundingClientRect(); return b && b.height ? { t: b.top, b: b.bottom, l: b.left } : null; };
@@ -172,7 +177,27 @@ async function run(vp) {
     const q = await page.inputValue('#searchInput');
     check('SHELL-10 "Find" searches for the track', (await at()).page === 'search' && q === 'Kassav Siwo', q);
 
+    await goPage(page, 'library');
+    await page.click('#libraryTabs [data-lib-tab="downloaded"]'); await wait(2500);
+    await page.evaluate(async () => {
+      const src = performance.getEntriesByType('resource').map((e) => e.name).find((n) => /\/static\/js\/library\.js/.test(n));
+      await (await import(`/static/js/library.js${new URL(src).search}`)).openLikedSongs();
+    });
+    await wait(1500);
+    const vis = (q) => page.evaluate((x) => document.querySelector(x).offsetParent !== null, q);
+    const likedUp = await vis('#likedSongsDetail');
+    await page.click(toggle); await wait(1000);
+    await page.click('.job-open[data-job-id="u2-f"]'); await wait(1500);
+    a = await at();
+    check('SHELL-10 "Show in Library" closes Liked Songs over the list', likedUp && await vis('#libraryList') && !(await vis('#likedSongsDetail')) && !a.state?.layer, `was up ${likedUp}; ${J(a.state)}`);
+
     // ── SHELL-18 ──
+    // Back to the guard, then a press in the app: the page entry is above the guard again.
+    for (let i = 0; i < 14 && !(await page.evaluate(() => !!history.state?.guard)); i++) { await page.evaluate(() => history.back()); await wait(900); }
+    const onGuard = await page.evaluate(() => !!history.state?.guard);
+    await page.mouse.click(4, 400); await wait(400);
+    a = await at();
+    check('SHELL-18 a press after the warning arms it again', onGuard && !!a.state?.page && !a.state?.guard, J(a.state));
     let left = false, toast = '', hops = 0;
     for (; hops < 14 && !left; hops++) {
       const inGuard = await page.evaluate(() => !!(history.state && history.state.guard)).catch(() => false);

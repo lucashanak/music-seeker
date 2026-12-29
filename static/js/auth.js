@@ -47,7 +47,7 @@ export async function checkVersion() {
 // Everything here that belongs to the person signing out. ms_device_id,
 // ms_player_engine and ms_dj_* describe the device, not the account, so they
 // stay — the next person to sign in on this phone keeps its own settings.
-const USER_KEYS = ['ms_token', 'ms_party_session', 'ms_recs_feedback_v1'];
+const USER_KEYS = ['ms_token', 'ms_party_session', 'ms_recs_feedback_v1', 'ms_route'];
 const USER_KEY_PREFIXES = ['ms_recent_searches'];
 
 export async function logout() {

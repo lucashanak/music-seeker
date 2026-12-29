@@ -2,7 +2,7 @@
 
 import { downloadFields } from './mixstream.js';
 import { store } from './store.js';
-import { $, $$, esc, showToast, historyBack, historySettled, setArt, showConfirmModal, rememberFocus, returnFocus, trapFocus } from './utils.js';
+import { $, $$, esc, escAttr, showToast, historyBack, historySettled, setArt, showConfirmModal, rememberFocus, returnFocus, trapFocus } from './utils.js';
 import { apiJson } from './api.js';
 import { getPlayerModule } from './player_active.js';
 import { forgetBpmUnavailable } from './bpm.js';
@@ -272,7 +272,7 @@ function _jobCard(j) {
   return `
       <div class="job-item">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
-          <div class="job-title" style="flex:1; min-width:0;" title="${esc(j.title)}">${esc(j.title)}</div>
+          <div class="job-title" style="flex:1; min-width:0;" title="${escAttr(j.title)}">${esc(j.title)}</div>
           <span class="job-status ${j.status}${handed ? ' handed-off' : ''}">${handed ? 'Sent to Lidarr' : esc(j.status)}</span>
         </div>
         <div class="job-meta">
@@ -400,11 +400,13 @@ async function _openJob(job) {
   await historySettled();
   if (target.kind === 'library') {
     const [{ switchPage }, lib] = await Promise.all([import('./router.js'), import('./library.js')]);
-    const open = $('#libraryDetail');
-    if (target.tab === 'downloaded' && open && open.offsetParent !== null) {   // a playlist covers the list
-      lib.closeLibraryDetail();
-      await historySettled();
-    }
+    // A detail over the tab's list (a playlist, Liked Songs, a podcast show) would stay up:
+    // selecting the tab it already belongs to does not close it.
+    const up = (q) => { const el = $(q); return !!el && el.offsetParent !== null; };
+    if (target.tab === 'downloaded' && up('#libraryDetail')) lib.closeLibraryDetail();
+    else if (target.tab === 'downloaded' && up('#likedSongsDetail')) lib.closeLikedSongs();
+    else if (target.tab === 'podcasts' && up('#podcastEpisodes')) (await import('./podcasts.js')).closePodcastShow();
+    await historySettled();
     switchPage('library');
     lib.switchLibraryTab(target.tab);
   } else {

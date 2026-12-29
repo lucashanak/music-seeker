@@ -45,6 +45,7 @@ export function switchPage(page, fromPopstate) {
     import('./library.js').then(m => m.switchLibraryTab && m.switchLibraryTab(legacyLibTab[page]));
     return;
   }
+  if (!fromPopstate) _userMoved = true;
   if (page === store.currentPage) {
     // A DJ's page took this page's place on screen: the nav button of the page it was opened
     // from means "back to that page".
@@ -71,7 +72,7 @@ export function switchPage(page, fromPopstate) {
   }
   // The entry carries the page in its URL (SHELL-2); the Library sub-tab is added by
   // syncRoute() below once the loader has picked it.
-  if (!fromPopstate) { _userMoved = true; history.pushState({ page }, '', routeHash(page)); }
+  if (!fromPopstate) history.pushState({ page }, '', routeHash(page));
   // Update desktop + mobile nav. aria-current says which one is on (SHELL-13): the
   // colour of .active was the only sign of it.
   $$('.nav-btn[data-page], .bnav-btn[data-page]').forEach(b => {
@@ -165,7 +166,15 @@ let _userMoved = false;
 export function applyStartRoute() {
   const r = _startRoute;
   _startRoute = null;
-  if (r && !_userMoved) openRoute(r, true);
+  if (!r) return;
+  const st = history.state;
+  if (!_userMoved && !(st && st.layer)) { openRoute(r, true); return; }
+  // The user stayed on the page shown meanwhile and used it: init() named the entry after
+  // the route that is now not opened, so make it say what is on screen.
+  if (st && st.page && st.page !== store.currentPage) {
+    history.replaceState({ page: store.currentPage }, '');
+    syncRoute();
+  }
 }
 
 // ── Search For (used by clickable elements) ──
@@ -376,6 +385,17 @@ export function init() {
   const first = [{ page: _startRoute.page }, '', routeHash(_startRoute.page, _startRoute.sub)];
   if (history.state && !history.state.guard && (history.state.page || history.state.layer)) history.replaceState(...first);
   else { history.replaceState({ guard: true }, ''); history.pushState(...first); }
+
+  // After "Press Back again to leave" the user stands on the guard entry. A press in the
+  // app means they stayed: put a page entry above it again, or a Back much later (or one
+  // meant for the Devices popover, which has no entry) would leave without a word. Capture,
+  // so that it is there before the press opens a layer or a page of its own.
+  document.addEventListener('click', () => {
+    if (history.state && history.state.guard) history.pushState({ page: store.currentPage }, '');
+  }, true);
+  // Search is on screen while the start route waits for the settings: using it counts as
+  // having gone somewhere (a search or an opened album is not a switchPage).
+  ['click', 'keydown'].forEach(ev => $('#pageSearch').addEventListener(ev, () => { if (_startRoute) _userMoved = true; }, true));
 
   document.addEventListener('click', handleClickableSearch);
 

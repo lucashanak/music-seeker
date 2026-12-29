@@ -1,6 +1,7 @@
 // jobfmt.js: a Downloads row tells repeated jobs apart and leads to what it downloaded (SHELL-10).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { downloadsSummary, methodLabel, formatLabel, relTime, jobMeta, jobOpenTarget, jobOpenLabel } from '../../static/js/jobfmt.js';
 
 const NOW = 1_800_000_000;
@@ -59,6 +60,19 @@ test('jobOpenTarget: where a finished row leads', () => {
     assert.equal(jobOpenTarget({ status, type: 'track', title: 'A - B' }), null, status);
   }
   assert.equal(jobOpenTarget(null), null);
+});
+
+// The title comes from outside (an upload's name), and esc() leaves quotes alone: in the
+// title= attribute it has to go through escAttr().
+test('a quoted title cannot end the title attribute of its row', () => {
+  const read = (f) => readFileSync(new URL(`../../static/js/${f}`, import.meta.url), 'utf8');
+  const fn = (src, name) => new RegExp(`function ${name}\\([\\s\\S]*?\\n}`).exec(src)[0];
+  const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');   // utils.esc as a browser runs it
+  const card = new Function('esc', 'jobMeta', 'jobOpenTarget', 'jobOpenLabel', '_ACTIVE', '_jobIsHandedOff',
+    `${fn(read('utils.js'), 'escAttr')}\n${fn(read('downloads.js'), '_jobCard')}\nreturn _jobCard;`)(
+    esc, jobMeta, jobOpenTarget, jobOpenLabel, new Set(), () => false);
+  const html = card({ id: 'a', status: 'done', type: 'mix', title: 'x" onmouseover="hit' });
+  assert.match(html, / title="x&quot; onmouseover=&quot;hit">/);
 });
 
 test('jobOpenLabel', () => {
