@@ -130,8 +130,8 @@ async function run(vp) {
       const missing = words.filter((w) => !h.text.includes(w));
       check('DJMIX-8 one tap opens a sheet that explains keys, deck buttons, mixer and suggestion chips',
         !h.hidden && !missing.length, { missing });
-      check('DJMIX-8 the sheet fits the screen and scrolls inside itself; focus goes to its close button',
-        h.top >= 0 && h.b <= h.vh && h.l >= 0 && h.r <= h.vw && h.ov === 'auto' && h.focus === 'ddHelpClose', { ...h, text: undefined });
+      check('DJMIX-8 the sheet fits the screen and scrolls inside itself; focus goes to the sheet, not to a button',
+        h.top >= 0 && h.b <= h.vh && h.l >= 0 && h.r <= h.vw && h.ov === 'auto' && h.focus === 'ddHelp', { ...h, text: undefined });
       const keys = await vis('#ddHelp .dd-help-keys');
       check(touch ? 'DJMIX-8 touch: no keyboard shortcut table' : 'DJMIX-8 desktop: the keyboard shortcuts are still there', touch ? !keys : keys);
       if (vp === 'phone') {
@@ -142,24 +142,21 @@ async function run(vp) {
         check('DJMIX-8 phone: scrolled to the end, the sheet still shows its close button', c.scrolled > 100 && c.hit, c);
         await press('#ddHelpClose');
       } else if (touch) {
-        // The spot outside the sheet that is furthest from every control: a tap on a
-        // button's very edge lands on the button (Close sits in the header's corner).
+        // A tap on the live deck's waveform beside the sheet: it only puts the sheet away.
         const pt = await page.evaluate(() => {
-          const ctl = [...document.querySelectorAll('#djDesk button, #djDesk input, #djDesk select, #djDesk [role="slider"]')]
-            .map((e) => e.getBoundingClientRect()).filter((r) => r.width);
-          let best = null;
-          for (let x = 4; x < innerWidth; x += 4) {
-            for (let y = 4; y < innerHeight; y += 4) {
-              const e = document.elementFromPoint(x, y);
-              if (!e || !e.closest('#djDesk') || e.closest('button, input, select, #ddHelp')) continue;
-              const d = Math.min(...ctl.map((r) => Math.hypot(Math.max(r.left - x, 0, x - r.right), Math.max(r.top - y, 0, y - r.bottom))));
-              if (!best || d > best.d) best = { x, y, d };
-            }
-          }
-          return best;
+          const live = window.__m.eng.deskInfo().active;
+          const r = document.querySelector(`#ddDeck${live} .dd-over`).getBoundingClientRect();
+          const y = r.top + r.height / 2;
+          for (let x = r.right - 6; x > r.left; x -= 6) if (document.elementFromPoint(x, y)?.id === 'ddHelpShade') return { x, y, frac: (x - r.left) / r.width };
+          return null;
         });
-        if (!pt) throw new Error('no free spot on the desk');
+        if (!pt) throw new Error('no part of the live waveform is outside the sheet');
+        const pos = () => page.evaluate(() => window.__m.eng.getAudio().currentTime);
+        const p0 = await pos();
         await page.touchscreen.tap(pt.x, pt.y);
+        await wait(700);
+        const p1 = await pos();
+        check('DJMIX-8 the tap that puts the sheet away does not seek the live deck under it', p1 >= p0 && p1 - p0 < 5, { p0, p1, ...pt });
       } else {
         await page.keyboard.press('Escape');
       }
@@ -167,6 +164,22 @@ async function run(vp) {
       const after = await page.evaluate(() => ({ hidden: document.querySelector('#ddHelp').hidden, desk: window.__m.store.deskOpen, focus: document.activeElement?.id }));
       check(vp === 'phone' ? 'DJMIX-8 phone: × puts the sheet away, the desk stays' : touch ? 'DJMIX-8 a tap elsewhere on the desk puts the sheet away' : 'DJMIX-8 Esc closes the sheet (not the desk) and focus goes back to the help button',
         after.hidden && after.desk && (touch || after.focus === 'ddHelpBtn'), after);
+      if (!touch) {
+        // Opened by '?', the sheet leaves the desk's keys as they were. The press is counted
+        // and swallowed here: no transition starts.
+        await page.evaluate(() => {
+          window.__mix = 0;
+          const b = document.querySelector('#ddMixNow');
+          b.addEventListener('click', (e) => { window.__mix++; e.stopImmediatePropagation(); }, { capture: true, once: true });
+          b.focus();
+        });
+        await page.keyboard.press('?');
+        const open_ = await page.evaluate(() => !document.querySelector('#ddHelp').hidden);
+        await page.keyboard.press('Escape');
+        await page.keyboard.press('Enter');
+        const k = await page.evaluate(() => ({ mix: window.__mix, hidden: document.querySelector('#ddHelp').hidden, focus: document.activeElement?.id }));
+        check("DJMIX-8 '?', Esc, Enter: Enter is Mix now and the help stays closed", open_ && k.mix === 1 && k.hidden && k.focus === 'ddMixNow', { open_, ...k });
+      }
     });
 
     // ── DJMIX-11: the host badge and the headphone dialog ──

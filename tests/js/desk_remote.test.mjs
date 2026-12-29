@@ -668,6 +668,58 @@ test('Space on the controller does not reach its own player', async () => {
   assert.equal(ev(window, 'keydown', { key: ' ', code: 'Space' }).defaultPrevented, true);
 });
 
+test('the help sheet leaves Enter and Space to the desk and gives focus back where it was (DJMIX-8)', async () => {
+  await fresh();
+  const ids = ['ddHelp', 'ddHelpShade', 'ddHelpBtn', 'ddHelpClose', 'ddMixNow', 'ddMixPhrase'];
+  const [help, shade, helpBtn, , mixNow, phrase] = ids.map(elById);
+  const desk = elById('djDesk');
+  for (const id of ids) {
+    const e = elById(id);
+    Object.assign(e, { isConnected: true, getClientRects: () => [{}], focus() { document.activeElement = e; } });
+    if (id !== 'ddHelp' && id !== 'ddHelpShade') e.tagName = 'BUTTON';
+  }
+  help.contains = (e) => e === help || e === elById('ddHelpClose');
+  desk.contains = (e) => ids.some((id) => elById(id) === e);
+  help.hidden = shade.hidden = true;
+  const key = (k, code = k) => ev(window, 'keydown', { key: k, code });
+  const click = (e) => ev(e, 'click');
+  try {
+    await D.openDesk({ here: true }); await run(200);
+    assert.equal(document.activeElement, mixNow, 'the desk opens on Mix now');
+
+    key('?', 'Slash');
+    assert.deepEqual([help.hidden, shade.hidden], [false, false]);
+    assert.equal(document.activeElement, help, 'no button takes Enter while the sheet is read');
+    key('Escape');
+    assert.deepEqual([help.hidden, shade.hidden, D.isDeskOpen()], [true, true, true]);
+    assert.equal(document.activeElement, mixNow, '? then Esc: Enter still means Mix now');
+
+    phrase.focus(); key('?', 'Slash'); key('Escape');
+    assert.equal(document.activeElement, phrase);
+
+    document.activeElement = document.body;   // WebKit: a clicked button is not focused
+    click(helpBtn); key('Escape');
+    assert.equal(document.activeElement, helpBtn, 'opened by its button, focus goes back to it');
+
+    phrase.focus(); key('?', 'Slash'); phrase.isConnected = false;
+    document.activeElement = document.body;   // the tap on the shade took focus off the sheet
+    click(shade);
+    assert.equal(help.hidden, true);
+    assert.equal(document.activeElement, mixNow, 'the old place is gone: the default');
+
+    key('?', 'Slash');
+    const at = store.playerIndex;
+    const enter = key('Enter'); await flush();
+    assert.equal(help.hidden, false, 'Enter does not close the sheet');
+    assert.equal(enter.defaultPrevented, true, 'the desk took Enter');
+    assert.equal(store.playerIndex, at + 1, 'and it mixed');
+  } finally {
+    D.closeDesk();
+    document.activeElement = document.body;
+    await flush();
+  }
+});
+
 // ── Host guards ──
 const raw = (c, extra) => relay.deliver({ sid: c.link.link, from: 'phone', from_tab: 'tab-phone', host_sid: hostSidOf(c), expires: Date.now() / 1000 + 1, ...extra });
 

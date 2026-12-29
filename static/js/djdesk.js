@@ -1842,17 +1842,30 @@ function _typing(el) {
   return false;
 }
 
-function _toggleHelp(on) {
+let _helpBack = null;   // what had focus when the help opened
+
+/** `from`: the button that opened the sheet (WebKit does not focus a clicked button). */
+function _toggleHelp(on, from) {
   const h = $('#ddHelp');
   if (!h) return;
   const show = on == null ? h.hidden : !!on;
   const was = !h.hidden;
+  if (show && !was) _helpBack = from || document.activeElement;
   h.hidden = !show;
+  const shade = $('#ddHelpShade');
+  if (shade) shade.hidden = !show;
   $('#ddHelpBtn')?.setAttribute('aria-expanded', show ? 'true' : 'false');
-  // The sheet is read by touch as much as by keyboard: it opens at its top with focus
-  // on its close button, and closing it gives focus back to the help button.
-  if (show && !was) { h.scrollTop = 0; setTimeout(() => $('#ddHelpClose')?.focus(), 0); }
-  else if (!show && was && h.contains(document.activeElement)) $('#ddHelpBtn')?.focus();
+  // Focus goes to the sheet itself, not to a button in it: Enter and Space keep meaning
+  // Mix now and play / pause while it is read. Closing puts focus back where it was — on
+  // Mix now, the desk's own default, when that place is gone.
+  if (show && !was) { h.scrollTop = 0; h.focus({ preventScroll: true }); }
+  else if (!show && was) {
+    const at = document.activeElement, back = _helpBack;
+    _helpBack = null;
+    if (at && at !== document.body && !h.contains(at)) return;   // focus was moved on meanwhile
+    const ok = back && back !== document.body && back.isConnected && !back.disabled && back.getClientRects().length > 0;
+    (ok ? back : $('#ddMixNow'))?.focus({ preventScroll: true });
+  }
 }
 
 const KEYMAP = {
@@ -1989,13 +2002,12 @@ export function init() {
   trapFocus(root, () => !!store.deskOpen && !(store.dialogStack && store.dialogStack.length));
 
   $('#ddClose')?.addEventListener('click', () => closeDesk());
-  $('#ddHelpBtn')?.addEventListener('click', () => _toggleHelp());
+  $('#ddHelpBtn')?.addEventListener('click', () => _toggleHelp(null, $('#ddHelpBtn')));
   $('#ddHelpClose')?.addEventListener('click', () => _toggleHelp(false));
-  // A tap anywhere else on the desk puts the sheet away (a phone has no Esc).
-  $('#djDesk')?.addEventListener('pointerdown', (e) => {
-    const h = $('#ddHelp');
-    if (h && !h.hidden && !e.target.closest?.('#ddHelp, #ddHelpBtn')) _toggleHelp(false);
-  });
+  // A tap anywhere else puts the sheet away (a phone has no Esc). The shade takes that tap:
+  // it must not seek the live deck or start a mix under it. On click, not pointerdown — a
+  // shade gone by the time the finger lifts would let the click through.
+  $('#ddHelpShade')?.addEventListener('click', () => _toggleHelp(false));
   $('#ddCueSetupBtn')?.addEventListener('click', () => _openCueSetup());
   $('#ddCueOffSetup')?.addEventListener('click', () => _openCueSetup());
   $('#ddMixNow')?.addEventListener('click', () => _cmd('mixNow'));

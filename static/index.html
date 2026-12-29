@@ -1702,7 +1702,8 @@
     </section>
   </div>
 
-  <div class="dd-help" id="ddHelp" role="dialog" aria-labelledby="ddHelpTitle" hidden>
+  <div class="dd-help-shade" id="ddHelpShade" hidden></div>
+  <div class="dd-help" id="ddHelp" role="dialog" aria-labelledby="ddHelpTitle" tabindex="-1" hidden>
     <div class="dd-help-head"><span id="ddHelpTitle">Desk help</span> <button class="dd-icon" id="ddHelpClose" type="button" aria-label="Close the help">&times;</button></div>
     <h3>On a deck</h3>
     <dl>
@@ -1729,7 +1730,7 @@
     </dl>
     <h3>Suggestions</h3>
     <dl>
-      <dt>Δ5 BPM</dt><dd>Tempo difference from the live track. Half and double time count as the same tempo (a 60 and a 120 BPM track read Δ0), so it can be smaller than the two tempos shown suggest.</dd>
+      <dt>Δ5.0 BPM</dt><dd>Tempo difference from the live track. Half and double time count as the same tempo (a 60 and a 120 BPM track read Δ0.0 BPM), so it can be smaller than the two tempos shown suggest.</dd>
       <dt>same key · relative · key ±1</dt><dd>The key fits the live track (green above).</dd>
       <dt>key ±2 · key clash</dt><dd>Two steps away (yellow) · the keys clash (red).</dd>
       <dt>energy +12 · energy =</dt><dd>How much more (+) or less (−) energetic than the live track, in points out of 100 · about the same.</dd>

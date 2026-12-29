@@ -213,8 +213,11 @@
 .dd-more { display: block; margin: 8px auto; }
 
 /* ── help sheet: what the words mean (every device) + keyboard shortcuts (not on touch) ── */
+/* Above the phone's sticky mix bar (3), so no tap meant for the shade reaches a control. */
+.dd-help-shade { position: absolute; inset: 0; z-index: 4; }
+.dd-help-shade[hidden] { display: none; }
 .dd-help {
-  position: absolute; z-index: 2; right: 16px; top: calc(56px + env(safe-area-inset-top, 0px));
+  position: absolute; z-index: 5; outline: none; right: 16px; top: calc(56px + env(safe-area-inset-top, 0px));
   width: min(440px, calc(100vw - 32px)); padding: 12px 14px; font-size: 12px;
   max-height: calc(100% - 72px - env(safe-area-inset-top, 0px)); overflow-y: auto; overscroll-behavior: contain;
   background: var(--bg-elevated); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-card);
