@@ -26,7 +26,7 @@ const check = (name, ok, detail = '') => {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// 60 tracks; every fifth has no BPM, the others 62–101, so "Fast 110+" matches nothing.
+// 60 tracks; every fifth has no BPM, the others 62–91, so "Fast 95+" matches nothing.
 async function fakePlaylists(page) {
   const tracks = Array.from({ length: 60 }, (_, i) => ({ id: `mk${i}`, name: `UX track ${i}`, artist: `UX artist ${i % 7}`, album: 'UX', duration_ms: 200000, image: '', type: 'track' }));
   const other = Array.from({ length: 10 }, (_, i) => ({ ...tracks[i], id: `ot${i}`, name: `Other track ${i}` }));
@@ -48,7 +48,7 @@ async function fakePlaylists(page) {
   await page.route('**/api/bpm/playlist/**', async (r) => {
     if (!r.request().url().includes('mock1')) return r.fulfill({ json: { tracks: other.map((t) => ({ name: t.name, artist: t.artist, bpm: 70, confidence: 0.9, energy: 0.5, feature_version: 5 })) } });
     await sleep(st.bpmDelay);
-    return r.fulfill({ json: { tracks: tracks.filter((_, i) => i % 5).map((t, i) => ({ name: t.name, artist: t.artist, bpm: 62 + i % 40, confidence: 0.9, energy: (i % 10) / 10, feature_version: 5 })) } }).catch(() => {});
+    return r.fulfill({ json: { tracks: tracks.filter((_, i) => i % 5).map((t, i) => ({ name: t.name, artist: t.artist, bpm: 62 + i % 30, confidence: 0.9, energy: (i % 10) / 10, feature_version: 5 })) } }).catch(() => {});
   });
   await page.route('**/api/bpm/track**', async (r) => { await sleep(st.scanDelay); return r.fulfill({ json: { owned: false } }).catch(() => {}); });
   // Two albums; the second one's BPM lookup is held back by st.lookupDelay.
@@ -77,8 +77,8 @@ async function run(vp) {
     await page.waitForSelector('#libraryTracks .song-row .energy-badge', { state: 'attached', timeout: 15000 });
     await wait(200);
   };
-  const tools = async () => { if (phone && await vis('#libToolsBtn') && !(await vis('#libraryDetail .bpm-filter'))) await js('#libToolsBtn'); };
-  const preset = (min) => js(`#libraryDetail .bpm-preset[data-min="${min}"]:not([data-max="999"])`);
+  const tools = async () => { if (await vis('#libToolsBtn') && !(await vis('#libraryDetail .bpm-filter'))) await js('#libToolsBtn'); };
+  const preset = (min) => js(`#libraryDetail .bpm-preset[data-min="${min}"]:not([data-min="0"][data-max="999"])`);
   const allTempo = () => js('#libraryDetail .bpm-preset[data-max="999"]');
   const shown = () => page.evaluate(() => [...document.querySelectorAll('#libraryTracks .song-row')].filter((r) => r.offsetParent).map((r) => r.querySelector('.song-title').textContent));
 
@@ -180,13 +180,13 @@ async function run(vp) {
     }
 
     // ── tempo filter ──
-    await preset(90); await wait(150);
+    await preset(75); await wait(150);
     const mid = await shown(); const midTxt = await page.evaluate(() => document.querySelector('#bpmCoverage').textContent);
     const unknown = mid.filter((t) => Number(t.split(' ').pop()) % 5 === 0).length;
     check('a tempo filter hides tracks without BPM', mid.length > 0 && unknown === 0, `${mid.length} shown, ${unknown} without BPM`);
     check('… and says how many are left', midTxt === `Showing ${mid.length} of 60 · 12 without BPM hidden`, midTxt);
     await shot('filter');
-    await preset(110); await wait(150);
+    await preset(95); await wait(150);
     const none = await page.evaluate(() => [...document.querySelectorAll('#libraryDetail .empty-state')].filter((e) => e.offsetParent).map((e) => e.textContent.trim()).join());
     check('an empty result says so', none === 'No tracks in this tempo range' && (await shown()).length === 0, `"${none}", ${(await shown()).length} rows`);
     await shot('filter-empty');
@@ -199,7 +199,7 @@ async function run(vp) {
     // ── selection ──
     if (!phone) {
       const picked = () => page.evaluate(() => ({ n: document.querySelector('#libBulkCount').textContent, hidden: [...document.querySelectorAll('#libraryTracks .lib-bulk-cb:checked')].filter((c) => !c.offsetParent).length }));
-      await js('#libBulkToggle'); await preset(90); await wait(150);
+      await js('#libBulkToggle'); await preset(75); await wait(150);
       const left = await picked(), seen = (await shown()).length;
       check('a filter takes the rows it hides out of the selection', left.hidden === 0 && left.n === `${seen} selected`, JSON.stringify({ ...left, seen }));
       await page.evaluate(() => {
@@ -257,7 +257,7 @@ async function run(vp) {
     const otherRows = async () => { const n = (await shown()).length; return { n, empty: await vis('#libraryDetail .bpm-empty'), name: await page.evaluate(() => document.querySelector('#libDetailName').textContent) }; };
     const whole = (o) => o.n === 10 && !o.empty && o.name === OTHER;
     await openBig(); st.scanDelay = 900;
-    await preset(90); await js('#bpmScanBtn'); await wait(100);
+    await preset(75); await js('#bpmScanBtn'); await wait(100);
     await openOther();
     const during = await otherRows();
     await page.waitForFunction(() => /^Analyzed/.test(document.querySelector('#toastMsg')?.textContent || ''), null, { timeout: 20000 });
@@ -265,7 +265,7 @@ async function run(vp) {
     check('a scan that ends after its playlist was left hides nothing in the next one', whole(during) && whole(ended), JSON.stringify({ during, ended }));
     st.scanDelay = 0; await openList(); st.bpmDelay = 2500;
     await page.evaluate((n) => [...document.querySelectorAll('#libraryGrid .coll-row')].find((r) => r.textContent.includes(n)).click(), BIG); await wait(500);
-    await preset(110); await openOther(); await wait(2500);
+    await preset(95); await openOther(); await wait(2500);
     const slow = await otherRows();
     check('… nor does a slow BPM answer', whole(slow), JSON.stringify(slow));
     st.bpmDelay = 0; await openList();
@@ -277,7 +277,7 @@ async function run(vp) {
     }, id);
     const albumState = () => page.evaluate(() => ({ rows: [...document.querySelectorAll('#albumTracks .song-row')].filter((r) => r.offsetParent).length, empty: !!document.querySelector('#albumDetail .bpm-empty'), bar: !!document.querySelector('#albumDetail .bpm-filter') }));
     await goPage(page, 'search'); await album('one'); await wait(1200);
-    await js('#albumDetail .bpm-preset[data-min="110"]'); await wait(150);
+    await js('#albumDetail .bpm-preset[data-min="95"]'); await wait(150);
     const first = await albumState();
     st.lookupDelay = 2000; await page.goBack(); await wait(400);
     await album('two'); await wait(1000);
