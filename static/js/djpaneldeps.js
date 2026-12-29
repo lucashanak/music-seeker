@@ -4,7 +4,8 @@
 // (djmix.rankSmartCandidates). In playlist order nothing reads them for the next track,
 // yet the drawer showed them live and only a toast after a press said so (PLAYER-13).
 
-/** The controls that only Smart Queue reads. */
+/** The controls the next pick reads only while Smart Queue is on. (The DJ desk's track
+ *  suggestions rank with the saved Tempo and Intensity either way: rankSmartCandidates.) */
 export const SMART_DEPENDENT = ['#fpDjTempoPref', '#fpDjEnergyWeight', '#fpDjEnergyDir'];
 
 /** Is Smart Queue on for a stored / reported mode? Anything but 'off' (and empty) is on. */

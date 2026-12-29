@@ -125,6 +125,46 @@ for (const [what, press, want] of [
   });
 }
 
+test('Queue all and a selection\'s Add to queue never write into the saved playlist that plays', async () => {
+  (await import('../../static/js/queue.js')).setPlayerRefs({ loadAndPlay() {}, hidePlayerBar() {}, saveQueueDebounced() {}, audio: null, getAudio: () => null });
+  const list = doc.querySelector('#libraryTracks');
+  for (const n of ['one', 'two']) { const c = new El(); c.className = 'card'; c.dataset.item = JSON.stringify(song(n)); list.appendChild(c); }
+  Object.assign(store, { playlistMode: { id: 'X', name: 'My playlist' }, playerQueue: [song('five')], playerIndex: 0 });
+  calls.length = 0;
+  doc.querySelector('#queueLibPlaylist').click();
+  await settle();
+  assert.deepEqual(store.playerQueue.map(t => t.name), ['five', 'one', 'two']);
+  assert.ok(store.playerQueue.slice(1).every(t => t.desk), 'marked: not rows of that playlist');
+  assert.ok(!calls.some(c => c.includes('/playlist/X')), calls.join('\n'));
+  // A controlled device writes what it is sent into the saved playlist it plays: refused.
+  const sent = [];
+  const send = doc.dispatchEvent;
+  doc.dispatchEvent = (e) => { sent.push(e.type); };
+  try {
+    store.remoteTarget = 'kitchen';
+    store.remoteQueue = { playlist_mode: { id: 'Y', name: 'Party' } };
+    doc.querySelector('#queueLibPlaylist').click();
+    await settle();
+    assert.ok(!sent.includes('remote:enqueue'));
+    store.remoteQueue = { playlist_mode: { id: 'Z', name: '__upnext_x' } };
+    doc.querySelector('#queueLibPlaylist').click();
+    await settle();
+    assert.ok(sent.includes('remote:enqueue'));
+  } finally { doc.dispatchEvent = send; Object.assign(store, { remoteTarget: null, remoteQueue: null, playlistMode: null }); }
+});
+
+test('saving or deleting a clip tells the open Library; reading clips does not', async () => {
+  const { apiJson } = await import('../../static/js/api.js');
+  let n = 0;
+  window.addEventListener('librarychange', () => { n++; });
+  await apiJson('/api/clips');
+  await apiJson('/api/clips/source?name=a');
+  assert.equal(n, 0);
+  await apiJson('/api/clips', { method: 'POST', body: {} });
+  await apiJson('/api/clips', { method: 'DELETE', body: {} });
+  assert.equal(n, 2);
+});
+
 test('a like while a tempo is chosen keeps the tempo, and takes the new song in by its BPM', async () => {
   const before = bar();
   likes = ['five', 'four', 'one', 'two', 'three'].map(song);

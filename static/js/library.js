@@ -12,6 +12,7 @@ import { attachContextMenu, buildActionsFor, showContextMenu, wasLongPress, make
 import { getPlayerModule } from './player_active.js';
 import { loadLikes, getLikedTracks, likedCount } from './likes.js';
 import { playlistMenuActions } from './libmenu.js';
+import { addOutsidePlaylist, remoteDeviceName } from './queue.js';
 
 let libraryCache = null;
 // Saved imported playlists (app-side store, NOT Navidrome). The render reads
@@ -486,12 +487,7 @@ async function _playLibraryPlaylist(pl, playNow) {
       const u = await import('./upnext.js');
       u.playTracks(tracks);
     } else {
-      // "Queue all" appends to whatever is playing and must NOT adopt this
-      // playlist as the context: addToQueue mirrors what it queues into
-      // store.playlistMode, so the playlist would be written into itself
-      // (the 6 → 48 trap, see _queueLibPlaylist).
-      const m = await getPlayerModule();
-      m.addToQueue(tracks);
+      await _queueTracks(tracks);
     }
   } catch (e) {
     showToast('Failed: ' + e.message);
@@ -980,10 +976,7 @@ function _buildMultiSelectMenu(playlistId, playlistName) {
       {
         label: 'Add to queue', icon: '+',
         onClick: () => {
-          getPlayerModule().then(m => {
-            m.addToQueue(selectedItems);
-            showToast(`Added ${count} to queue`);
-          });
+          _queueTracks(selectedItems);
         },
       },
       {
@@ -1416,12 +1409,32 @@ function _exportLibPlaylist(pl) {
 
 function _queueLibPlaylist() {
   const tracks = getLibTracksForPlayer();
-  if (!tracks.length) return;
-  // Deliberately NOT adopting this playlist as the active one. addToQueue mirrors
-  // whatever it queues into store.playlistMode, so pointing that at the playlist
-  // we are reading from makes it write itself back into itself: the acceptance run
-  // clicked this three times and took a six-track playlist to forty-eight.
-  getPlayerModule().then(m => m.addToQueue(tracks));
+  if (tracks.length) _queueTracks(tracks);
+}
+
+const _REMOTE_MAX = 200;   // a controlled device takes no more in one command
+
+/** "Queue all" and "Add to queue" of a selection: the queue only. The player's
+ *  addToQueue mirrors what it queues into store.playlistMode, so with a saved playlist
+ *  playing these tracks were written into it — and Queue all on that very playlist
+ *  doubled it (an acceptance run took six tracks to forty-eight). For the same reason
+ *  nothing here may adopt the open playlist as the playing one. The full player's
+ *  finder (fppanel.js) keeps the same rules, also for a controlled device: that one
+ *  adds with its own addToQueue, so a saved playlist playing THERE would be written. */
+async function _queueTracks(tracks) {
+  const n = tracks.length;
+  if (store.remoteTarget) {
+    const there = store.remoteQueue && store.remoteQueue.playlist_mode;
+    if (there && there.id && !/^__(upnext|radio)_/.test(there.name || '')) {
+      showToast(`${remoteDeviceName()} is playing ${there.name || 'a playlist'}: these tracks would be written into it`);
+      return;
+    }
+    if (n > _REMOTE_MAX) { showToast(`${n} tracks is too many: ${remoteDeviceName()} takes ${_REMOTE_MAX} at a time`); return; }
+  }
+  const rows = tracks.map(t => ({ ...t }));   // a queue row carries marks of its own
+  const player = await getPlayerModule();
+  if (!addOutsidePlaylist(rows)) player.addToQueue(rows);
+  showToast(`Added ${n} track${n === 1 ? '' : 's'} to the queue`);
 }
 
 async function _deleteOpenLibPlaylist() {
@@ -1678,10 +1691,7 @@ export function init() {
   if (bulkQueue) bulkQueue.addEventListener('click', () => {
     const items = _selectedItems();
     if (!items.length) return;
-    getPlayerModule().then(m => {
-      m.addToQueue(items);
-      showToast(`Added ${items.length} to queue`);
-    });
+    _queueTracks(items);
   });
   const bulkClear = $('#libBulkClear');
   if (bulkClear) bulkClear.addEventListener('click', () => {
