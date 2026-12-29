@@ -5,14 +5,16 @@
 // else the label the device reports from its user agent ("Chrome on Android"), else the
 // id's first characters. A raw id (a 36-character UUID) is never shown.
 
-/** The name of `id`: `given` (a name a message carried) wins, then the device's own. */
+/** The name of `id`: its name from Settings, then `given` (a name a message carried or
+ *  the headphone setup remembered), then its label. The current name comes first: a
+ *  remembered "Chrome on Android" must not hide the name the user gave it since. */
 export function peerName(dev, id, given = '') {
   const d = dev || {};
   const fallback = `Device ${String(id || '').slice(0, 6)}`;
   // A remembered name that is only the old fallback ("Device 3f9a1c", saved with the
   // headphone setup) does not hide a better one the device reports now.
   const g = String(given || '').trim();
-  return (g && g !== fallback ? g : '') || d.name || d.label || g || fallback;
+  return d.name || (g && g !== fallback ? g : '') || d.label || g || fallback;
 }
 
 /** Names for a list of devices in which no two read the same: a clash gets what the

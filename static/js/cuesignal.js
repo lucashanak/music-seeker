@@ -16,8 +16,8 @@ let _logTimes = [];
 
 export const canListen = () => typeof RTCPeerConnection === 'function';
 
-/** What another device is called in the desk and headphone UIs (devname.js): the
- *  name a message carried, its name from Settings, the label it reports ("Chrome on
+/** What another device is called in the desk and headphone UIs (devname.js): its
+ *  name from Settings, the name a message carried, the label it reports ("Chrome on
  *  Android"), else "Device 3f9a1c" — never the raw id. */
 export function deviceName(id, given = '') {
   return peerName((store.remoteDevices || {})[id], id, given);

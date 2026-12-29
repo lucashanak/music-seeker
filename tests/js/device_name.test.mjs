@@ -13,11 +13,15 @@ test('a name from Settings wins, then the reported label, then a short id — ne
   assert.ok(!peerName({}, UUID).includes(UUID));
 });
 
-test('a name a message carried wins, but the old fallback does not hide a label', () => {
+test('a name a message carried beats the label, but the old fallback does not hide a label', () => {
   assert.equal(peerName({ label: 'Safari on Mac' }, UUID, 'Studio Mac'), 'Studio Mac');
   assert.equal(peerName({ label: 'Safari on Mac' }, UUID, 'Device 1111fb'), 'Safari on Mac');
   assert.equal(peerName({}, UUID, 'Device 1111fb'), 'Device 1111fb');
   assert.equal(peerName({ label: 'Safari on Mac' }, UUID, '  '), 'Safari on Mac');
+});
+
+test('a remembered label does not hide the name the device was given since', () => {
+  assert.equal(peerName({ name: 'Kitchen', label: 'Chrome on Android' }, UUID, 'Chrome on Android'), 'Kitchen');
 });
 
 test('two devices that read the same are told apart by what they play, then by the id', () => {
