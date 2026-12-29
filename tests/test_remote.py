@@ -1393,3 +1393,23 @@ def test_while_reconnecting_only_the_newest_volume_seek_and_mute_wait():
 def test_the_refused_seek_is_passed_on():
     assert remote.sanitize_state({"seek_refused": "1a:7"})["seek_refused"] == remote.sanitize_state({"ack": "1a:7"})["ack"]
     assert remote.sanitize_state({"seek_refused": {"x": 1}})["seek_refused"] == 0
+
+
+# ── the Devices popover: labels and pruning (UX review PLAYER-4) ──
+
+def test_a_device_reports_its_own_label_capped():
+    remote.register_listener("alice", "pc", "tabA")
+    report("alice", "pc", "tabA", label="Chrome on Android" + "x" * 1000)
+    dev = remote.snapshot("alice")["pc"]
+    assert dev["label"].startswith("Chrome on Android") and len(dev["label"]) == remote.STR_CAP
+
+
+def test_an_unnamed_offline_device_with_no_state_is_not_listed(broker):
+    broker["alice"]["devices"]["old-e2e"] = {"name": ""}
+    broker["alice"]["devices"]["kitchen"] = {"name": "Kitchen"}
+    snap = remote.snapshot("alice")
+    assert "old-e2e" not in snap          # nobody can tell it apart or act on it
+    assert "kitchen" in snap              # a named device stays (Forget removes it)
+    # Online, or with a recent report, it is listed whatever its name.
+    remote.register_listener("alice", "old-e2e", "t1")
+    assert "old-e2e" in remote.snapshot("alice")
