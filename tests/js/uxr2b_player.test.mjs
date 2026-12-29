@@ -125,3 +125,49 @@ test('PLAYER-1: a track added to the playing playlist still joins a queue with a
   store.playerQueue.splice(1, 1);                         // drifted for another reason
   assert.equal(await Q.snapshotPlayingPlaylist('P'), null);
 });
+
+test('PLAYER-7: one rule says whose a touch on the art is', async () => {
+  const { swipeAxis } = await import('../../static/js/fullplayer.js');
+  assert.equal(swipeAxis(3, 6), null, 'undecided under 10 px');
+  assert.equal(swipeAxis(2, 30), 'v');
+  assert.equal(swipeAxis(-30, 12), 'h');
+  assert.equal(swipeAxis(20, 25), 'v', 'a diagonal belongs to exactly one handler');
+});
+
+test('PLAYER-18: a restored track shows its length and where Play will take it up', async () => {
+  const { paintStart } = await import('../../static/js/seekkeys.js');
+  const els = {};
+  const was = document.getElementById;
+  document.getElementById = (id) => (els[id] ||= { style: { setProperty() {} }, textContent: '' });
+  try {
+    paintStart(65, 260, (s) => `t${s}`);
+    assert.equal(els.playerTimeTotal.textContent, 't260');
+    assert.equal(els.fpTimeTotal.textContent, 't260');
+    assert.equal(els.playerTimeCurrent.textContent, 't65');
+    assert.equal(els.playerProgressFill.style.width, '25%');
+    for (const k in els) delete els[k];
+    paintStart(65, 0, String);
+    assert.deepEqual(els, {}, 'no length known: nothing is claimed');
+  } finally { document.getElementById = was; }
+});
+
+test('PLAYER-14: "Save as copy…" only while the queue is the playlist, row for row', async () => {
+  const btn = { style: {}, addEventListener() {} };
+  const was = document.querySelector;
+  document.querySelector = (s) => (s === '#fpSaveQueue' ? btn : null);
+  store.fullPlayerOpen = true;
+  try {
+    Q.updateSaveButton();
+    await settle();
+    assert.equal(btn.textContent, 'Save as copy…');
+    const reads = calls.length;
+    Q.updateSaveButton();
+    assert.equal(calls.length, reads, 'the playlist is read once');
+    store.playerQueue.pop();
+    Q.updateSaveButton();
+    assert.equal(btn.textContent, 'Save as playlist', 'drifted');
+    store.playlistMode = { id: 'U', name: 'Up Next' };
+    Q.updateSaveButton();
+    assert.equal(btn.textContent, 'Save as playlist');
+  } finally { document.querySelector = was; store.fullPlayerOpen = false; }
+});

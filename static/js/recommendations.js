@@ -6,6 +6,7 @@ import { singleAddMessage } from './pladdmsg.js';
 import { apiJson } from './api.js';
 import { attachContextMenu, wasLongPress, makeKebabButton } from './contextmenu.js';
 import { getPlayerModule } from './player_active.js';
+import { autoplayStart } from './queue.js';
 
 let recsCache = [];
 let recsLoading = false;
@@ -555,7 +556,10 @@ function _recsHtml() {
         : 'No recommendations available';
     return `<div style="text-align:center;color:var(--text-muted);font-size:12px;padding:12px;">${esc(msg)}</div>`;
   }
-  return recsCache.map((t, i) => `
+  // A pick Autoplay has put into the queue is a queue row now, right above this list. It is
+  // only not drawn: recsCache keeps it, the cursor and the cast's next picks count on it.
+  const queued = _queuedByAutoplay();
+  const rows = recsCache.map((t, i) => (queued.has(_key(t)) ? '' : `
     <div class="rec-item${i === recsPlayingIdx ? ' rec-playing' : ''}" data-rec-idx="${i}">
       <span class="rec-num">${i === recsPlayingIdx ? '&#9654;' : ''}</span>
       <img class="rec-img" src="${t.image || ''}" alt="" loading="lazy">
@@ -571,7 +575,13 @@ function _recsHtml() {
         </button>
         <button class="rec-dismiss" title="Dismiss" aria-label="Dismiss recommendation" data-rec-idx="${i}">&times;</button>
       </div>
-    </div>`).join('');
+    </div>`)).join('');
+  return rows || '<div style="text-align:center;color:var(--text-muted);font-size:12px;padding:12px;">All of these are in the queue above</div>';
+}
+
+function _queuedByAutoplay() {
+  const at = autoplayStart();
+  return new Set(at < 0 ? [] : store.playerQueue.slice(at).map(_key));
 }
 
 export function playRecIndex(idx) {

@@ -1,8 +1,8 @@
 <!-- ── App (hidden until logged in) ── -->
 <div id="appContainer" style="display:none;">
 
-<nav>
-  <button class="nav-btn active" data-page="search">Search</button>
+<nav aria-label="Main">
+  <button class="nav-btn active" data-page="search" aria-current="page">Search</button>
   <button class="nav-btn" data-page="discover">Discover</button>
   <button class="nav-btn" data-page="library">Library</button>
   <button class="nav-btn" data-page="settings">Settings</button>
@@ -24,8 +24,8 @@
 </nav>
 
 <!-- ── Bottom Nav (mobile) ── -->
-<div class="bottom-nav" id="bottomNav">
-  <button class="bnav-btn active" data-page="search">
+<div class="bottom-nav" id="bottomNav" role="navigation" aria-label="Main">
+  <button class="bnav-btn active" data-page="search" aria-current="page">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
     Search
   </button>

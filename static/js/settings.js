@@ -191,28 +191,15 @@ async function _loadMyDevices() {
   } catch {}
 }
 
-// Engine change requires a reload (memoized module, different audio graph).
-// Persist the active queue first, then reload with cache-bust + app_version.
+// Engine change requires a reload (memoized module, different audio graph): asked first
+// and carried out by the same code as the switch in the player's drawer.
 async function _applyEngineChange() {
   const engineEl = $('#settingPlayerEngine');
-  if (!engineEl) return;
-  const prev = localStorage.getItem('ms_player_engine') || 'classic';
-  const next = engineEl.value;
-  if (next === prev) return;
-  try {
-    // Flush the current queue to the server on the OUTGOING engine module
-    // (resolved BEFORE flipping ms_player_engine) so recent queue/position
-    // changes are persisted before the reload unloads the page.
-    const m = await getPlayerModule();
-    await m.flushQueue?.();
-  } catch {}
-  localStorage.setItem('ms_player_engine', next);
+  const current = localStorage.getItem('ms_player_engine') || 'classic';
+  if (!engineEl || engineEl.value === current) return;
+  const { switchEngine } = await import('./djpanel.js');
+  if (!(await switchEngine(engineEl.value))) engineEl.value = current;
   _toggleDjSection();
-  showToast('Switching engine…');
-  const av = new URLSearchParams(window.location.search).get('app_version')
-    || localStorage.getItem('app_installed_version');
-  const params = '_=' + Date.now() + (av ? '&app_version=' + av : '');
-  window.location.href = window.location.origin + '/?' + params;
 }
 
 // ── DJ Mode Settings ──

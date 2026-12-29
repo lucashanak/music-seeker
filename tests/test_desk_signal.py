@@ -123,6 +123,15 @@ def test_a_controlling_device_still_gets_signals_and_no_command():
     assert [m["kind"] for m in signals(conn)] == ["invite"] and not conn.cmds
 
 
+def test_the_controlled_device_can_ask_its_controller_to_let_go():
+    conn = remote.register_listener("alice", "phone", "t1")
+    remote.update_state("alice", "phone", remote.sanitize_state({"controlling": "pc"}), tab_id="t1")
+    r = post(client_for("alice"), kind="release", sid="release", data={"x": "y" * 100})
+    assert r.status_code == 202
+    [m] = signals(conn)
+    assert (m["kind"], m["from"], m["data"]) == ("release", "pc", {})
+
+
 def test_a_reconnect_of_the_same_tab_keeps_its_signals():
     old = remote.register_listener("alice", "phone", "t1")
     post(client_for("alice"))

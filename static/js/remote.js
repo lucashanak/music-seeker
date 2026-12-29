@@ -19,7 +19,7 @@
 //     `remote:queue-saved`) and never import it.
 
 import { store, newTabId } from './store.js';
-import { $, $$, esc, fmtTime, showToast, setArt } from './utils.js';
+import { $, $$, esc, fmtTime, showToast, setArt, historySettled } from './utils.js';
 import { apiJson, refreshStreamToken } from './api.js';
 import { getPlayerModule, getPlayerEngine } from './player_active.js';
 import { createSeekNudger } from './seekkeys.js';
@@ -126,6 +126,7 @@ function _setupTabChannel() {
     _tabChannel = new BroadcastChannel('ms_remote_tab');
     _tabChannel.onmessage = (e) => {
       const d = e.data || {};
+      if (d.t === 'release') { _onRelease(d.from); return; }   // another tab of this device got it
       if (d.id !== store.tabId) return;
       if (d.t === 'hello') {
         _tabChannel.postMessage({ t: 'taken', id: d.id });
@@ -340,6 +341,11 @@ async function connectSSE() {
       if (store.remoteEventSource !== es && _retiring !== es) return;
       let d = null;
       try { d = JSON.parse(e.data); } catch { return; }
+      if (d && d.kind === 'release') {
+        // The server hands a signal to one tab; the one in control may be another.
+        if (!_onRelease(d.from)) { try { _tabChannel?.postMessage({ t: 'release', from: d.from }); } catch {} }
+        return;
+      }
       document.dispatchEvent(new CustomEvent('remote:signal', { detail: d }));
     });
 
@@ -1344,6 +1350,55 @@ function _syncControlledBy() {
     b.title = names.length ? `Controlled from ${names.join(', ')}` : 'Remote devices';
     b.setAttribute?.('aria-label', b.title);
   }
+  const from = names.join(', ');
+  if (store.controlledFrom !== from) {
+    store.controlledFrom = from;
+    try { _mods.fp?.syncSourceLabel?.(); } catch {}   // the full player covers the bar below
+  }
+  _paintControlledBar(from);
+}
+
+// The slim bar on the controlled device, where the controller has its own.
+function _paintControlledBar(from) {
+  let bar = $('#remoteControlledBar');
+  document.body.classList.toggle('remote-controlled', !!from);
+  if (!from) { if (bar) bar.remove(); return; }
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.id = 'remoteControlledBar';
+    bar.className = 'remote-controlling-banner';
+    bar.setAttribute('role', 'status');
+    bar.innerHTML = '<span class="rcb-text"></span>'
+      + '<button type="button" class="rcb-off" title="Stop the other device controlling this one">Disconnect</button>';
+    bar.querySelector('button').addEventListener('click', _disconnectControllers);
+    const pb = $('#playerBar');
+    if (pb && pb.parentNode) pb.parentNode.insertBefore(bar, pb);
+    else document.body.appendChild(bar);
+  }
+  const t = bar.querySelector('.rcb-text'), text = `Controlled from ${from}`;
+  if (t && t.textContent !== text) t.textContent = text;
+}
+
+/** Ask every device controlling this one to let go. A command cannot say it (the server
+ *  refuses commands to a device that controls), so it goes as a signal; the bar goes away
+ *  when the controller's next report says it no longer controls. */
+async function _disconnectControllers() {
+  const ids = controllersOf(store.remoteDevices, store.deviceId);
+  const failed = [];
+  await Promise.all(ids.map((id) => apiJson('/api/remote/signal', { method: 'POST', body: {
+    target_device_id: id, kind: 'release', sid: 'release', data: {}, tab_id: store.tabId,
+  } }).catch(() => { failed.push(deviceLabel(store.remoteDevices[id], id)); })));
+  if (failed.length) showToast(`Could not reach ${failed.join(', ')}`, true);
+}
+
+/** Controller side: the controlled device `from` disconnected us. */
+function _onRelease(from) {
+  if (!from || store.remoteTarget !== from) return false;
+  const name = _devName(from);
+  _restoreWanted = null;
+  exitRemoteMode();
+  showToast(`${name} ended the remote control`);
+  return true;
 }
 
 function renderDevicesPanel() {
@@ -1376,7 +1431,10 @@ function renderDevicesPanel() {
     else if (tr && (online || isThis)) line = `<div class="rdr-track">${dev.playing ? '▶' : '❚❚'} ${esc(tr.name || '')} — ${esc(tr.artist || '')}</div>`;
     if (isThis && !dev.name) line += `<button class="rdr-btn rdr-rename" data-remote-action="rename" title="Give this device a name in Settings">Rename this device</button>`;
     let actions = '';
-    if (!isThis && online && !isTarget && dev.controlling) {
+    if (isThis && store.controlledFrom) {
+      line += `<div class="rdr-track rdr-ctl">Controlled from ${esc(store.controlledFrom)}</div>`;
+      actions = `<button class="rdr-btn" data-remote-action="disconnect">Disconnect</button>`;
+    } else if (!isThis && online && !isTarget && dev.controlling) {
       // Neither Control nor Send to would be accepted (409); say why instead.
       actions = `<span class="rdr-hint">Controlling another device</span>`;
     } else if (!isThis && online) {
@@ -1412,6 +1470,7 @@ function renderDevicesPanel() {
       if (act === 'control') enterRemoteMode(id);
       else if (act === 'transfer') transferTo(id);
       else if (act === 'stop') exitRemoteMode();
+      else if (act === 'disconnect') _disconnectControllers();
       else if (act === 'desk') { toggleDevicesPanel(false); import('./djdesk.js').then(m => m.openRemoteDesk(id)).catch(() => {}); }
       // These two redraw the popover in place: the clicked button is gone from the DOM by
       // the time the click reaches the document, whose outside-click rule would close it.
@@ -1419,7 +1478,9 @@ function renderDevicesPanel() {
       else if (act === 'forget') { e.stopPropagation(); _forgetDevice(id); }
       else if (act === 'rename') {
         toggleDevicesPanel(false);
-        import('./router.js').then(m => {
+        _mods.fp?.closeFullPlayer?.();   // it would cover Settings
+        import('./router.js').then(async m => {
+          await historySettled();
           m.switchPage('settings');
           setTimeout(() => { const el = $('#settingDeviceName'); if (el) { el.scrollIntoView({ block: 'center' }); el.focus(); } }, 300);
         }).catch(() => {});
@@ -1726,6 +1787,7 @@ function renderRemoteNowPlaying() {
 
   const miniIcon = $('#playPauseIcon'); if (miniIcon) miniIcon.innerHTML = iconHtml;
   const fpIcon = $('#fpPlayPauseIcon'); if (fpIcon) fpIcon.innerHTML = iconHtml;
+  $('#bnavNowPlaying')?.classList.toggle('playing', !!playing);
 
   _paintVolume(dev);
   // Greyed out by the engine for THIS device's track ("Already in library").
@@ -2016,6 +2078,7 @@ export function stopRemote() {
   exitRemoteMode();
   _snapshot = null;
   store.remoteDevices = {};
+  _syncControlledBy();
   try { sessionStorage.removeItem('ms_remote_target'); } catch {}
   const panel = $('#remoteDevicesPanel');
   if (panel) panel.style.display = 'none';

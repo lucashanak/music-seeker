@@ -1261,8 +1261,35 @@ export function updateSaveButton() {
     const btn = $(id);
     if (!btn) continue;
     btn.style.display = show ? '' : 'none';
-    btn.textContent = 'Save as playlist';
+    if (!btn.disabled) btn.textContent = _saveLabel();   // disabled: "Saving..."
   }
+}
+
+// "Save as copy…" while the queue IS the saved playlist it plays: saving would make a second
+// one. playlistMode alone does not say so (Liked Songs, a card's play and Shuffle All leave
+// it set), so the rows are compared with the playlist's, read once and after its changes.
+let _plRows = { id: null, tracks: null };
+function _saveLabel() {
+  const pm = store.playlistMode;
+  if (store.remoteTarget || !pm || !pm.id || _activeTempId()) return 'Save as playlist';
+  const id = String(pm.id);
+  if (_plRows.id !== id) {
+    // Only when somebody can see the button.
+    if (store.queuePanelOpen || store.fpQueuePanelOpen || store.fullPlayerOpen) _readPlaylistRows(id);
+    return 'Save as playlist';
+  }
+  const t = _plRows.tracks, q = store.playerQueue;
+  return t && t.length === q.length && q.every((row, i) => _sameSong(row, t[i])) ? 'Save as copy…' : 'Save as playlist';
+}
+async function _readPlaylistRows(id) {
+  const mine = _plRows = { id, tracks: null };
+  try {
+    const { apiJson } = await import('./api.js');
+    const pl = await apiJson(`/api/library/playlist/${encodeURIComponent(id)}`);
+    if (_plRows !== mine) return;
+    mine.tracks = (pl && pl.tracks) || [];
+    updateSaveButton();
+  } catch { /* stays "Save as playlist" until the playlist changes or another one plays */ }
 }
 
 export function renderQueue() {
@@ -1597,12 +1624,13 @@ export async function saveQueueAsPlaylist(btn, ask = showInputModal) {
     showToast('Failed to save: ' + (e.message || ''));
   } finally {
     btn.disabled = false;
-    btn.textContent = 'Save as playlist';
+    updateSaveButton();
   }
 }
 
 // ── Init ──
 export function init() {
+  window.addEventListener('librarychange', () => { _plRows = { id: null, tracks: null }; });
   $('#playerQueueBtn').addEventListener('click', () => {
     store.queuePanelOpen ? closeQueuePanel() : openQueuePanel();
   });

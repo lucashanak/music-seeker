@@ -69,13 +69,13 @@ export function switchPage(page, fromPopstate) {
   }
   if (!fromPopstate) history.pushState({ page }, '');
   // Update desktop nav
-  $$('.nav-btn[data-page]').forEach(b => b.classList.remove('active'));
+  $$('.nav-btn[data-page]').forEach(b => { b.classList.remove('active'); b.removeAttribute('aria-current'); });
   const deskBtn = $(`.nav-btn[data-page="${page}"]`);
-  if (deskBtn) deskBtn.classList.add('active');
+  if (deskBtn) { deskBtn.classList.add('active'); deskBtn.setAttribute('aria-current', 'page'); }
   // Update mobile nav
-  $$('.bnav-btn[data-page]').forEach(b => b.classList.remove('active'));
+  $$('.bnav-btn[data-page]').forEach(b => { b.classList.remove('active'); b.removeAttribute('aria-current'); });
   const mobBtn = $(`.bnav-btn[data-page="${page}"]`);
-  if (mobBtn) mobBtn.classList.add('active');
+  if (mobBtn) { mobBtn.classList.add('active'); mobBtn.setAttribute('aria-current', 'page'); }
   store.currentPage = page;
   $('#pageSearch').style.display = page === 'search' ? '' : 'none';
   $('#pageDiscover').style.display = page === 'discover' ? '' : 'none';
