@@ -9,7 +9,7 @@ register('data:text/javascript,' + encodeURIComponent(`
   const stubs = {
     'partylock.js': "import { store } from './store.js'; const L = globalThis.__lock;" +
       "export const isOn = () => L.on; export function setOn(v) { L.on = v; } export function init() {}" +
-      "export const shouldAsk = () => L.on && !store.remoteTarget && !store.deskControlling && store.playerQueue.length > 0 && store.playerIndex >= 0;" +
+      "export const shouldAsk = () => L.on && (!!store.remoteTarget || (!store.deskControlling && store.playerQueue.length > 0 && store.playerIndex >= 0));" +
       "const ask = (kind) => (o = {}) => { L.asked.push({ kind, ...o }); return Promise.resolve().then(async () => { if (L.during) await L.during(); return L.answer; }); };" +
       "export const askReplace = ask('replace'), askSkip = ask('skip'), askClear = ask('clear');",
     'player_active.js': "export const getPlayerModule = async () => globalThis.__engine; export const playerModuleNow = () => globalThis.__engine; export const getPlayerEngine = () => 'classic';",
@@ -258,4 +258,84 @@ test('Library: Play All and Shuffle ask before the playlist becomes the context'
   await id('playLibPlaylist').fire('click'); await settle();
   assert.equal(store.playerQueue.length, 2);
   assert.deepEqual(played, ['n1']);
+});
+
+// ── Controlling another device: the same clicks, about the target's queue ──
+const ops = [];
+function control(cur = 1) {
+  store.remoteTarget = 'tv';
+  store.remoteDevices = { tv: { name: 'TV', index: cur, queue_len: 3, track: T('abc'[cur]) } };
+  store.remoteQueue = { queue: ['a', 'b', 'c'].map(T), current_index: cur, shuffle_order: null, playlist_mode: null };
+  ops.length = 0;
+  document.dispatchEvent = (e) => { if (e.detail?.value?.op) ops.push([e.detail.value.op, e.detail.value.index]); };
+}
+const row = (label, i, name) => act(label, 'queue-track', T(name), { queueIndex: i, remote: true });
+const remoteRows = {
+  'row click': [() => Q.remoteJump(2), ['jump', 2]],
+  'the playing row\'s ✕': [() => Q.remoteRemove(1), ['remove', 1]],
+  'menu: Play now': [() => row('Play now', 2, 'c'), ['jump', 2]],
+  'menu: Remove the playing row': [() => row('Remove from queue', 1, 'b'), ['remove', 1]],
+};
+for (const [name, [run, op]] of Object.entries(remoteRows)) {
+  test(`controller, ${name}: asked once; refused sends nothing, allowed sends it, off asks nothing`, async () => {
+    for (const [on, answer, asked] of [[true, false, 1], [true, true, 1], [false, false, 0]]) {
+      control();
+      Object.assign(lock, { on, answer }); lock.asked.length = 0;
+      await run(); await settle();
+      assert.equal(lock.asked.length, asked);
+      assert.deepEqual(ops, on && !answer ? [] : [op]);
+    }
+  });
+}
+
+test('controller: removing another row and moving one never ask', async () => {
+  control();
+  await Q.remoteRemove(2);
+  await Q.remoteMoveNext(0);
+  assert.deepEqual(lock.asked, []);
+  assert.deepEqual(ops.map((o) => o[0]), ['remove', 'move_next']);
+});
+
+test('controller: the row is found again after the answer', async () => {
+  lock.answer = true;
+  control();
+  lock.during = () => { store.remoteQueue = { ...store.remoteQueue, queue: ['b', 'c'].map(T) }; store.remoteDevices.tv.index = 0; };
+  await Q.remoteJump(2);
+  assert.deepEqual(ops, [['jump', 1]]);
+  control();
+  lock.during = () => { Object.assign(store.remoteDevices.tv, { index: 2, track: T('c') }); };   // it plays by now
+  await Q.remoteJump(2);
+  assert.deepEqual(ops, []);
+  control();
+  lock.during = () => { store.remoteQueue = { ...store.remoteQueue, queue: [T('z')] }; };
+  await Q.remoteJump(2);
+  assert.deepEqual(ops, []);
+});
+
+test('controller: a list, a radio, a menu Play and a recommendation ask once, before anything changes', async () => {
+  for (const run of [() => U.playTracks(two()), () => U.playRadio(two()), () => R.startRadio(T('s')),
+    () => act('Play', 'track', T('n')), () => E.playViewThroughUpNext(two())]) {
+    control(); lock.asked.length = 0;
+    await run(); await settle();
+    assert.equal(lock.asked.length, 1);
+    untouched('refused');
+  }
+  lock.answer = true; control(); lock.asked.length = 0;
+  await act('Play', 'track', T('n')); await settle();
+  assert.equal(lock.asked.length, 1);
+  assert.deepEqual(played, ['n'], 'sent as the new queue');
+  assert.equal(store.playlistMode, null, 'this device\'s Up Next stays out of it');
+});
+
+test('controller: Clear keeps its one question', async () => {
+  control();
+  const create = document.createElement;
+  document.createElement = () => Object.assign(new El(), { querySelector: () => new El() });
+  const p = Q.clearQueueAction(); await settle();
+  document.createElement = create;
+  assert.deepEqual(lock.asked, []);
+  assert.equal(store.dialogStack.length, 1);
+  store.dialogStack.at(-1).cancel(true);
+  assert.equal(await p, false);
+  assert.deepEqual(ops, []);
 });

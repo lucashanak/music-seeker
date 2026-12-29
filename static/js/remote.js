@@ -26,7 +26,7 @@ import { createSeekNudger } from './seekkeys.js';
 import { canListen } from './cuesignal.js';
 import { uaLabel, deviceLabel, orderDevices, controllersOf } from './devicelist.js';
 import { ab as _androidBridge } from './androidbridge.js';
-import { shouldAsk, askSkip } from './partylock.js';
+import { shouldAsk, askSkip, locksOut, paintLock, isOn as partyLockOn } from './partylock.js';
 import { devicesTitle, offerSpeakers, speakersSection } from './playelsewhere.js';
 
 // Modules owned by other files are loaded lazily and called through optional
@@ -590,6 +590,7 @@ async function reportState() {
     queue_rev: _queueRev,
     controlling: store.remoteTarget || null,
     radio: !!store.radioMode,
+    party_lock: partyLockOn(),
     cue_listen: canListen(),
     label: _ownLabel(),
     desk_host: getPlayerEngine() === 'dj' && !store.castDevice && !store.remoteTarget && !store.deskControlling,
@@ -1493,9 +1494,12 @@ function renderDevicesPanel() {
     btn.addEventListener('click', async (e) => {
       const act = btn.getAttribute('data-remote-action');
       const id = btn.getAttribute('data-remote-id');
-      // Party lock: both end the music on this device.
-      if ((act === 'control' || act === 'transfer') && shouldAsk()
-        && !(await askSkip({ title: _devName(id), okLabel: act === 'control' ? 'Control' : 'Send' }))) return;
+      // Party lock: both end the music on this device. While controlling, Control leaves
+      // that device playing and Send stops it. Send also replaces what `id` plays.
+      const asks = act === 'control' ? !store.remoteTarget && shouldAsk()
+        : act === 'transfer' && (shouldAsk() || locksOut(id));
+      if (asks && !(await askSkip({ title: _devName(id), okLabel: act === 'control' ? 'Control' : 'Send',
+        sendTo: act === 'transfer' ? id : null }))) return;
       if (act === 'control') enterRemoteMode(id);
       else if (act === 'transfer') transferTo(id);
       else if (act === 'stop') exitRemoteMode();
@@ -1640,6 +1644,7 @@ function exitRemoteMode() {
   const wasControlling = !!store.remoteTarget;
   store.remoteTarget = null;
   store.remoteQueue = null;
+  paintLock();
   _rqGen++;
   clearTimeout(_rqLater); _rqLater = null;
   _offlineSince = 0;
@@ -1798,6 +1803,7 @@ async function _fetchRemoteQueue() {
 // Paint the player bar and the full player from the target's reported state.
 function renderRemoteNowPlaying() {
   if (!store.remoteTarget) return;
+  paintLock();
   const dev = _targetDev();
   if (!dev) return;
   const tr = dev.track || {};
@@ -2061,6 +2067,8 @@ function installPlaybackBridge() {
   document.addEventListener('remote:report', () => _reportSoon());
   // A queue edit the target refused (queue.js, after its own optimistic edit).
   document.addEventListener('remote:refetch-queue', () => { if (store.remoteTarget) _maybeFetchRemoteQueue(true); });
+  // A device controlling this one asks by it.
+  window.addEventListener('partylockchange', _reportSoon);
   // The engine's queue PUT landed: a controller may refetch now.
   document.addEventListener('remote:queue-saved', () => {
     _sawSaveEvent = true;

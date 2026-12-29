@@ -513,7 +513,7 @@ async function _playNow(item) {
     // into a named playlist that is playing.
     const u = await import('./upnext.js');
     store.playlistMode = null;
-    await u.initUpNext();
+    if (!store.remoteTarget) await u.initUpNext();   // the target finds its own
     u.playTracks([item], 0, { allowed: true });
     return;
   }
@@ -546,7 +546,7 @@ function _playNext(item) {
 // even when that index is a moment old.
 function _remoteRow(op, idx, item) {
   if (typeof idx !== 'number' || !item) return;
-  import('./queue.js').then(m => m.sendQueueOp({ op, index: idx, name: item.name || '', artist: item.artist || '' }));
+  import('./queue.js').then(m => m.remoteRowOp(op, idx, item));
 }
 
 async function _playQueueIndex(idx) {

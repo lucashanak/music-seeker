@@ -397,6 +397,16 @@ test('Party lock: Control and Send to ask first; a refusal sends nothing and kee
       assert.equal(store.remoteTarget, null);
       assert.deepEqual(remoteCmds(), []);
     }
+    // Only the receiving device is locked: Send would replace what it plays.
+    localStorage.removeItem('ms_party_lock');
+    store.remoteDevices['dev-tgt'].party_lock = true;
+    btns[1].dispatchEvent(new Event('click'));
+    await settle();
+    assert.equal(store.dialogStack.at(-1)?.kind, 'confirm', 'send to a locked device');
+    store.dialogStack.at(-1).cancel(true);
+    await settle();
+    assert.deepEqual(remoteCmds(), []);
+    localStorage.setItem('ms_party_lock', '1');
     btns[0].dispatchEvent(new Event('click'));
     await settle();
     parts['.confirm-ok'].dispatchEvent(new Event('click'));
@@ -1684,4 +1694,54 @@ test('R2-4 the download dialog does not look a streamed mix up by title', async 
   } finally { document.querySelector = find; }
   assert.equal(calls.filter(c => c.url.startsWith('/api/discover/resolve')).length, 0);
   assert.ok(!elFor('#modalDownload').disabled);
+});
+
+test('Party lock: the state report carries it, and a switch is reported at once', async () => {
+  await startAsTarget();
+  const P = await import('../../static/js/partylock.js');
+  const reports = () => calls.filter(c => c.url === '/api/remote/state').map(c => c.body.party_lock);
+  try {
+    P.setOn(true); await tick(160); await settle();
+    assert.equal(reports().at(-1), true);
+    calls.length = 0;
+    P.setOn(false); await tick(160); await settle();
+    assert.equal(reports().at(-1), false);
+  } finally { localStorage.removeItem('ms_party_lock'); }
+});
+
+test('Party lock: a locked target carries out every command without asking', async () => {
+  await startAsTarget();
+  localStorage.setItem('ms_party_lock', '1');
+  try {
+    let id = 900;
+    const cmd = async (action, value) => {
+      es().emit('command', { id: ++id, ts: nowS(), action, value });
+      await settle(); await tick(20);
+      assert.equal(store.dialogStack.length, 0, `${action} ${value?.op || ''}`);
+    };
+    await cmd('queue_op', { op: 'jump', index: 1, name: 'L2', artist: 'L2-artist' });
+    assert.equal(store.playerIndex, 1);
+    await cmd('queue_op', { op: 'remove', index: 1, name: 'L2', artist: 'L2-artist' });
+    assert.deepEqual(store.playerQueue.map(t => t.name), ['L1', 'L3']);
+    await cmd('queue_op', { op: 'play_now', items: tracks('N') });
+    assert.equal(store.playerQueue[store.playerIndex].name, 'N');
+    await cmd('transfer', { queue: tracks('T1', 'T2'), current_index: 1, position_seconds: 0 });
+    assert.deepEqual(store.playerQueue.map(t => t.name), ['T1', 'T2']);
+    await cmd('queue_op', { op: 'clear' });
+    assert.equal(store.playerQueue.length, 0);
+  } finally { localStorage.removeItem('ms_party_lock'); }
+});
+
+test('Party lock: a click on a controller asks for a locked target, not for an older page', async () => {
+  for (const [lock, asks] of [[{ party_lock: true }, true], [{ party_lock: false }, false], [{}, false]]) {
+    await startControlling(targetDev(lock));
+    const p = U.playTracks(tracks('N1'));
+    await settle();
+    assert.equal(store.dialogStack.length, asks ? 1 : 0, JSON.stringify(lock));
+    assert.equal(transfers().length, asks ? 0 : 1);
+    if (asks) { store.dialogStack.at(-1).cancel(true); assert.equal(await p, false); }
+    await settle();
+    assert.equal(transfers().length, asks ? 0 : 1);
+  }
+  R.stopRemote();
 });

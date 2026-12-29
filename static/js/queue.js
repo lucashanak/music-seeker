@@ -174,16 +174,28 @@ export function sendQueueOp(op) {
   try { _optimistic(op); } catch (e) { console.warn('queue: optimistic remote edit failed', e); }
 }
 
-function _remoteRowOp(op, idx) {
-  const it = _queueItemAt(idx);
+/** `it`: the row as the caller drew it (its place may be a moment old). Party lock: a jump,
+ *  or removing the playing row, asks first. */
+export async function remoteRowOp(op, idx, it = _queueItemAt(idx)) {
   if (!it) return;
+  if ((op === 'jump' || op === 'remove') && shouldAsk()) {
+    const current = () => { const v = _remoteView(); return v.queue ? v.cur : (v.dev?.index ?? -1); };
+    const playing = idx === current();
+    if (op === 'jump' || playing) {
+      if (!(await askSkip({ title: it.name || '', okLabel: op === 'jump' ? 'Play now' : 'Remove' }))) return;
+      // The target's queue may have moved on under the question.
+      const q = _remoteView().queue;
+      if (q) idx = _nearestRow(q, idx, it);
+      if (idx < 0 || (op === 'jump' && !playing && idx === current())) return;
+    }
+  }
   sendQueueOp({ op, index: idx, name: it.name || '', artist: it.artist || '' });
 }
 
 /** Row actions on the target's queue, by row index (the contextmenu uses these). */
-export function remoteJump(idx) { _remoteRowOp('jump', idx); }
-export function remoteMoveNext(idx) { _remoteRowOp('move_next', idx); }
-export function remoteRemove(idx) { _remoteRowOp('remove', idx); }
+export function remoteJump(idx) { return remoteRowOp('jump', idx); }
+export function remoteMoveNext(idx) { return remoteRowOp('move_next', idx); }
+export function remoteRemove(idx) { return remoteRowOp('remove', idx); }
 
 // ── Shuffle order ───────────────────────────────────────────────────────────
 // Shuffle plays a PERMUTATION of the queue, so the panel has to draw that
@@ -1239,8 +1251,13 @@ function _resolveRow(op, strict = false) {
   const i = Number.isInteger(op.index) ? op.index : -1;
   const want = { name: op.name, artist: op.artist };
   if (op.name == null) return (i >= 0 && i < q.length) ? i : -1;
+  if (strict) return i >= 0 && i < q.length && _sameTrack(q[i], want) ? i : -1;
+  return _nearestRow(q, i, want);
+}
+
+// Where `want` is in `q`: at `i`, else the nearest row holding it, or -1.
+function _nearestRow(q, i, want) {
   if (i >= 0 && i < q.length && _sameTrack(q[i], want)) return i;
-  if (strict) return -1;
   let best = -1;
   for (let k = 0; k < q.length; k++) {
     if (_sameTrack(q[k], want) && (best < 0 || Math.abs(k - i) < Math.abs(best - i))) best = k;

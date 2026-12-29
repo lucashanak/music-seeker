@@ -1413,3 +1413,10 @@ def test_an_unnamed_offline_device_with_no_state_is_not_listed(broker):
     # Online, or with a recent report, it is listed whatever its name.
     remote.register_listener("alice", "old-e2e", "t1")
     assert "old-e2e" in remote.snapshot("alice")
+
+
+def test_the_party_lock_is_passed_on_as_a_bool():
+    assert remote.sanitize_state({"party_lock": True})["party_lock"] is True
+    for raw in ({}, {"party_lock": "yes"}, {"party_lock": 1}, {"party_lock": None}):
+        assert remote.sanitize_state(raw)["party_lock"] is False
+    assert "party_lock" in remote.STATE_FIELDS

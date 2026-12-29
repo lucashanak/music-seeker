@@ -483,6 +483,8 @@ def sanitize_state(raw: dict) -> dict:
         "blocked": _bool(raw.get("blocked")),
         "casting": _str(raw.get("casting")),
         "radio": _bool(raw.get("radio")),
+        # Party lock: a controller asks before it replaces what plays here.
+        "party_lock": _bool(raw.get("party_lock")),
         "cue_listen": _bool(raw.get("cue_listen")),
         # This tab can run the DJ desk for another device (DJ engine, not casting).
         "desk_host": _bool(raw.get("desk_host")),

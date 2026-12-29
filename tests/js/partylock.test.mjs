@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 
 const byId = new Map(), docOn = {}, winOn = {}, saved = {}, posts = [];
 let focused = null;
+const sent = [];                // remote:* events
 class El {
   constructor() {
     this.on = {}; this.attrs = {}; this.dataset = {}; this.children = []; this.className = ''; this._text = ''; this._html = '';
@@ -54,7 +55,7 @@ before(async () => {
     localStorage: { getItem: (k) => saved[k] ?? null, setItem: (k, v) => { saved[k] = String(v); }, removeItem: (k) => { delete saved[k]; } } });
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userAgent: '', wakeLock: { request: async () => new El() } } });
   globalThis.document = { hidden: false, visibilityState: 'visible', activeElement: null, body: new El(), documentElement: new El(),
-    addEventListener: (t, f) => { (docOn[t] ||= []).push(f); }, dispatchEvent() {},
+    addEventListener: (t, f) => { (docOn[t] ||= []).push(f); }, dispatchEvent: (e) => { sent.push([e.type, e.detail]); },
     removeEventListener: (t, f) => { docOn[t] = (docOn[t] || []).filter((g) => g !== f); },
     createElement: () => new El(), getElementById: (id) => byId.get(`#${id}`) || null, querySelector: (s) => byId.get(s) || null, querySelectorAll: () => [] };
   globalThis.fetch = async (url, o = {}) => {
@@ -77,7 +78,8 @@ beforeEach(() => {
   document.body.children = [];
   docOn.keydown = [];
   P.setOn(true);
-  posts.length = 0;
+  posts.length = sent.length = 0;
+  store.remoteDevices = {}; store.remoteQueue = null;
 });
 
 test('it asks only while it is on, music is loaded here and no other device is driven', async () => {
@@ -269,4 +271,118 @@ test('markup and styles: the button, the mark, one hold time', () => {
   assert.match(html, /id="playerLock"[^>]* hidden>/);
   assert.match(src('static/js/partylock.js'), /HOLD_MS = 1000/);
   assert.match(src('static/css/player.css'), /\.fp-lock-btn\.holding::before \{[^}]*transform 1s linear/);
+});
+
+const control = (dev = {}, rq = {}) => {
+  store.remoteDevices = { tv: { name: 'TV', queue_len: 2, party_lock: true, ...dev }, pc: { name: 'PC' } };
+  store.remoteQueue = { queue: ['a', 'b'].map(T), playlist_mode: null, ...rq };
+  store.remoteTarget = 'tv';
+};
+
+test('controller: either lock asks, about the music of the target only', () => {
+  P.setOn(false);
+  control();
+  assert.equal(P.shouldAsk(), true, 'target only');
+  store.playerQueue = []; store.playerIndex = -1;
+  assert.equal(P.shouldAsk(), true, 'the local scratch list says nothing');
+  store.deskControlling = true;
+  assert.equal(P.shouldAsk(), false, 'desk');
+  store.deskControlling = false;
+  for (const party_lock of [false, undefined]) {
+    control({ party_lock });
+    assert.equal(P.shouldAsk(), false, `neither (${party_lock})`);
+  }
+  P.setOn(true);
+  assert.equal(P.shouldAsk(), true, 'own only');
+  control({ queue_len: 0, track: null }, { queue: [] });
+  store.playerQueue = [T('x')]; store.playerIndex = 0;
+  assert.equal(P.shouldAsk(), false, 'nothing plays there');
+  control({ queue_len: 0, track: T('r') }, { queue: [] });
+  assert.equal(P.shouldAsk(), true, 'a track outside the queue');
+});
+
+test('controller: Play next and Add to queue go to the target', async () => {
+  control();
+  let p = P.askReplace({ tracks: [T('z')] });
+  assert.match(dialog().innerHTML, /replace the queue on TV\. What plays there now/);
+  dialog().querySelector('.plock-next').fire('click');
+  assert.equal(await p, false);
+  p = P.askReplace({ tracks: [T('y')] });
+  dialog().querySelector('.plock-add').fire('click');
+  assert.equal(await p, false);
+  const out = sent.filter(([t]) => t === 'remote:cmd' || t === 'remote:enqueue');
+  assert.deepEqual(out.map(([t, d]) => (t === 'remote:cmd' ? [d.value.op, d.value.items[0].name] : [t, d[0].name])),
+    [['insert_next', 'song z'], ['remote:enqueue', 'song y']]);
+  assert.equal(names(), 'ab');
+  assert.match(toast(), /to the queue on TV/);
+});
+
+test('controller: no Add to queue where the target would write it into its playlist', async () => {
+  for (const [mode, shown] of [[{ id: 'P', name: 'Mine' }, false], [{ id: 'U', name: 'Up Next' }, true], [{ id: 'U', name: '__upnext_x' }, true]]) {
+    control({}, { playlist_mode: mode });
+    const p = P.askReplace({ tracks: [T('z')] });
+    assert.equal(!!dialog().querySelector('.plock-add'), shown, mode.name);
+    assert.ok(dialog().querySelector('.plock-next'));
+    key('Escape'); await p;
+  }
+  control();
+  let p = P.askReplace({ tracks: [T('z')] });
+  store.remoteQueue = { queue: [], playlist_mode: { id: 'P', name: 'Mine' } };   // started meanwhile
+  dialog().querySelector('.plock-add').fire('click');
+  assert.equal(await p, false);
+  assert.deepEqual(sent.filter(([t]) => t === 'remote:enqueue'), []);
+  control();
+  p = P.askReplace({ tracks: Array.from({ length: 201 }, (_, i) => T(i)) });
+  assert.equal(dialog().querySelector('.plock-next'), null, 'more than one command takes');
+  key('Escape'); await p;
+});
+
+test('controller: another target under the question drops the answer', async () => {
+  for (const to of [null, 'pc']) {
+    for (const [ask, cls] of [[() => P.askReplace({ tracks: [T('z')] }), '.plock-replace'],
+      [() => P.askReplace({ tracks: [T('z')] }), '.plock-next'], [() => P.askSkip({ title: 'z' }), '.confirm-ok']]) {
+      control();
+      const p = ask();
+      store.remoteTarget = to;
+      dialog().querySelector(cls).fire('click');
+      assert.equal(await p, false, `${cls} ${to}`);
+    }
+  }
+  assert.deepEqual(sent.filter(([t]) => /^remote:/.test(t)), []);
+  assert.equal(names(), 'ab');
+});
+
+test('sending the music to a locked device that plays asks, with the own lock off too', async () => {
+  P.setOn(false);
+  control(); store.remoteTarget = null;
+  assert.equal(P.locksOut('tv'), true);
+  assert.equal(P.locksOut('pc'), false);
+  const p = P.askSkip({ sendTo: 'tv', okLabel: 'Send' });
+  assert.match(dialog().innerHTML + document.body.children[0].innerHTML, /TV/);
+  key('Escape');
+  assert.equal(await p, false);
+  assert.equal(await P.askSkip({ sendTo: 'pc' }), true);
+});
+
+test('controller: the padlock shows either lock; the one of the target is unlocked there', () => {
+  P.setOn(false);
+  control();
+  P.paintLock();
+  assert.equal(mark.hidden, false);
+  assert.equal(btn.attrs['aria-pressed'], 'true');
+  assert.match(btn.title, /on TV: unlock it there/);
+  press(); release();
+  assert.equal(toast(), 'Locked on TV. Unlock it there');
+  assert.equal(P.isOn(), false);
+  byId.get('#toastMsg').textContent = '';
+  btn.fire('click', { detail: 0 });
+  assert.equal(toast(), 'Locked on TV. Unlock it there');
+  P.setOn(true);
+  assert.match(btn.title, /on this device and on TV: hold to unlock this device/);
+  control({ party_lock: false }); P.paintLock();
+  assert.match(btn.title, /on this device: hold to unlock$/);
+  P.setOn(false);
+  assert.equal(mark.hidden, true);
+  press(); release();
+  assert.equal(P.isOn(), true, 'the own lock toggles as before');
 });
