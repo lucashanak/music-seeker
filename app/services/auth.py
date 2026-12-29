@@ -373,6 +373,11 @@ def delete_user(username: str) -> bool:
     return True
 
 
+def verify_user_password(username: str, password: str) -> bool:
+    user = _load_users().get(username)
+    return bool(user and user.get("password") and _verify_password(password, user["password"]))
+
+
 def change_password(username: str, new_password: str) -> bool:
     if len(new_password) < MIN_PASSWORD_LENGTH:
         raise ValueError(f"Password must be at least {MIN_PASSWORD_LENGTH} characters")

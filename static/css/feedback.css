@@ -46,6 +46,14 @@ body.keyboard-open #feedbackFab { display: none; }
     bottom: calc(var(--bottom-nav-height) + 68px + 16px + env(safe-area-inset-bottom, 0));
   }
 }
+/* Phones, tablets and any touch screen: the floating button sat on the ⋯, Play
+   or heart of whatever row or card passed under it (SEARCH-5, LIBRARY-15,
+   VISUAL-17, SHELL-19). There the report starts from Settings › Account
+   ("Report a problem", feedback.openReport). Only a wide mouse-driven window,
+   whose rows end well left of it, keeps the button. */
+@media (max-width: 1100px), (pointer: coarse) {
+  #feedbackFab { display: none; }
+}
 
 /* ── Admin triage list ── */
 .fb-row {

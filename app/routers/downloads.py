@@ -106,7 +106,10 @@ async def cancel_job(job_id: str, user: dict = Depends(auth.get_current_user)):
 
 @router.delete("/jobs")
 async def clear_history(user: dict = Depends(auth.get_current_user)):
-    count = jobs.clear_history(username=user["username"], is_admin=user.get("is_admin", False))
+    # Only the caller's own finished jobs, admins included: an admin's "Clear
+    # History" used to erase every user's failed downloads, and the Retry that
+    # went with them, from a list whose cards do not even say whose job it is.
+    count = jobs.clear_history(username=user["username"], is_admin=False)
     return {"status": "cleared", "count": count}
 
 

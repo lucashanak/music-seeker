@@ -107,12 +107,8 @@
   background: var(--accent-dim); padding: 3px 10px; border-radius: 20px; font-weight: 700;
   letter-spacing: 0.5px;
 }
-.user-row .btn-delete-user {
-  background: none; border: none; color: var(--text-dim); cursor: pointer; font-size: 18px;
-  width: 28px; height: 28px; display: flex; align-items: center; justify-content: center;
-  border-radius: 50%; transition: all var(--transition);
-}
-.user-row .btn-delete-user:hover { color: var(--red); background: rgba(239,68,68,.1); }
+/* Delete is a labelled text button like Edit (SHELL-14), red only on hover. */
+.user-row .btn-delete-user:hover { color: var(--red); border-color: var(--red); background: rgba(239,68,68,.1); }
 .add-user-form { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
 .add-user-form input {
   padding: 10px 14px; background: var(--bg-input); border: 1px solid var(--border);
@@ -121,6 +117,9 @@
   transition: border-color var(--transition);
 }
 .add-user-form input:focus { border-color: var(--accent); }
+/* The text-field rule above also sized the Admin and permission checkboxes to
+   120px, which floated each one far from its label (SHELL-14). */
+.add-user-form input[type="checkbox"] { flex: none; min-width: 0; width: auto; padding: 0; }
 .btn-add-user {
   padding: 10px 20px; background: var(--accent); color: #000;
   border: none; border-radius: var(--radius-sm); font-size: 13px;
@@ -169,6 +168,10 @@
   font-family: inherit; transition: all var(--transition);
 }
 .user-perm-edit:hover { border-color: var(--accent); color: var(--accent); }
+/* A touch screen gets real targets: they were 43x20 (Edit) and 28x28 (×). */
+@media (max-width: 640px), (pointer: coarse) {
+  .user-perm-edit { min-height: 40px; padding: 6px 14px; font-size: 12px; border-radius: 20px; }
+}
 
 /* ── Device List ── */
 .device-row {

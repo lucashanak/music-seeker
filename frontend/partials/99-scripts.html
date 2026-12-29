@@ -211,7 +211,9 @@ try {
       var latest = rel.tag_name.replace(/^v/, '');
       var el = document.getElementById('appCurrentVersion');
       if (!_inst) {
-        if (el) el.textContent = 'Latest: v' + latest;
+        // A browser runs the server's version (shown under Account); this is
+        // the downloadable app's, and must not read as "you are outdated".
+        if (el) el.textContent = 'Desktop/Android app: latest v' + latest;
         return;
       }
       if (el) el.textContent = 'v' + _inst + ' (latest: v' + latest + ')';
@@ -312,7 +314,8 @@ try {
     })
     .catch(function(e) {
       var el = document.getElementById('appCurrentVersion');
-      if (el) el.textContent = _inst ? 'v' + _inst : 'Update check failed: ' + e;
+      // No update applies to a browser, so a failed check (GitHub's 403) says nothing there.
+      if (el) el.textContent = _inst ? 'v' + _inst : 'macOS 10.15+ / Android 7.0+. Built with Tauri.';
     });
 } catch(e) {}
 </script>

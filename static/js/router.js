@@ -94,6 +94,11 @@ export function switchPage(page, fromPopstate) {
   if (page === 'library') {
     if ($('#libraryList')) $('#libraryList').style.display = '';
   }
+  // A page opened from the nav starts at its top (SHELL-1): it used to keep the
+  // previous page's offset, so Settings opened with its title scrolled away. Only
+  // AFTER pushState — the entry left behind keeps its own position for Back, and
+  // a Back (fromPopstate) is left to the browser's scroll restoration.
+  if (!fromPopstate) window.scrollTo(0, 0);
   // Call registered page loaders
   if (pageLoaders[page]) pageLoaders[page]();
 }

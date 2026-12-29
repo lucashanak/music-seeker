@@ -6,6 +6,7 @@ import { $, $$, esc, showToast, historyBack, setArt, showConfirmModal, rememberF
 import { apiJson } from './api.js';
 import { getPlayerModule } from './player_active.js';
 import { forgetBpmUnavailable } from './bpm.js';
+import { errorSentence } from './errorstate.js';
 
 // ── Download Modal ──
 // Shown when the item has no artwork (or it fails to load): an <img> without src is drawn
@@ -309,16 +310,26 @@ function _renderJobsEmpty() {
 // A failing /api/jobs used to leave the panel showing a stale list with no hint
 // that it had stopped updating — this instance returned 502 twice during the
 // audit. Say so, above whatever was last rendered.
-function _showJobsError(message) {
+function _showJobsError(err) {
   const list = $('#jobsList');
   if (!list) return;
   let box = list.querySelector('.jobs-error');
   if (!box) {
     box = document.createElement('div');
     box.className = 'jobs-error';
+    box.setAttribute('role', 'status');
+    const text = document.createElement('span');
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.className = 'job-retry';
+    retry.textContent = 'Try again';
+    retry.addEventListener('click', () => refreshJobs());
+    box.append(text, ' ', retry);
     list.prepend(box);
   }
-  box.textContent = `Downloads list is out of date — ${message}`;
+  // A sentence, not the HTTP status text ("Bad Gateway"): SHELL-9. The poll keeps
+  // retrying every 2 s; the button is for whoever does not want to wait.
+  box.firstChild.textContent = `This list is out of date. ${errorSentence(err, 'new progress')}`;
 }
 
 function _clearJobsError() {
@@ -336,7 +347,7 @@ export async function refreshJobs() {
     const data = await apiJson('/api/jobs');
     jobs = data.jobs || [];
   } catch (e) {
-    _showJobsError(e && e.message ? e.message : 'the server did not answer');
+    _showJobsError(e);
     return;
   }
   _clearJobsError();
@@ -347,8 +358,9 @@ export async function refreshJobs() {
   $('#jobsBadge').textContent = active.length || '';
   const mobileBadge = $('#jobsBadgeMobile');
   if (mobileBadge) mobileBadge.textContent = active.length || '';
-  if (!jobs.length) { _renderJobsEmpty(); return; }
   const finished = jobs.filter(j => !_ACTIVE.has(j.status));
+  _showClearHistory(finished);
+  if (!jobs.length) { _renderJobsEmpty(); return; }
   const html = _jobsGroup('In progress', active) + _jobsGroup('Finished', finished);
   if (html === _jobsHtml) return;
   _jobsHtml = html;
@@ -366,6 +378,33 @@ export async function refreshJobs() {
   $$('.job-retry', $('#jobsList')).forEach(btn => {
     btn.addEventListener('click', () => retryJob(btn.dataset.jobId));
   });
+}
+
+// Clear History removes only the caller's own finished jobs (the server scopes it,
+// admins included). The button counts those, hides when there are none, and asks
+// first (SHELL-6): it sits 8 px from the panel's ×, and a failed job carries the
+// only Retry for it.
+let _ownFinished = 0;
+function _showClearHistory(finished) {
+  const me = store.currentUser && store.currentUser.username;
+  _ownFinished = finished.filter(j => !me || !j.username || j.username === me).length;
+  const btn = $('#clearHistory');
+  if (btn) btn.style.display = _ownFinished ? '' : 'none';
+}
+
+async function _clearHistory() {
+  const n = _ownFinished;
+  if (!n) return;
+  const others = store.currentUser && store.currentUser.is_admin
+    ? '\nOther users\u2019 downloads stay in their lists.' : '';
+  const ok = await showConfirmModal(
+    `Remove ${n} finished download${n === 1 ? '' : 's'} from the list?`,
+    `Failed downloads lose their Retry button. Downloaded files stay in your library.${others}`,
+    { okLabel: 'Clear history' });
+  if (!ok) return;
+  try { await apiJson('/api/jobs', { method: 'DELETE' }); }
+  catch (e) { showToast('Could not clear history: ' + e.message, true); }
+  refreshJobs();
 }
 
 async function cancelJob(id) {
@@ -470,11 +509,7 @@ export function init() {
   $('#downloadsToggle').addEventListener('click', () => store.panelOpen ? closePanel() : openPanel());
   $('#panelClose').addEventListener('click', () => closePanel());
 
-  $('#clearHistory').addEventListener('click', async () => {
-    try { await apiJson('/api/jobs', { method: 'DELETE' }); }
-    catch (e) { showToast('Could not clear history: ' + e.message, true); }
-    refreshJobs();
-  });
+  $('#clearHistory').addEventListener('click', _clearHistory);
 
   // Modal play/queue buttons
   $('#modalPlay').addEventListener('click', async () => {

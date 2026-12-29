@@ -126,9 +126,10 @@ async function run(viewport, rep) {
     if (want('N13')) {
       const op = await page.evaluate(() => {
         const f = document.querySelector('#feedbackFab');
+        if (f && getComputedStyle(f).display === 'none') return 'hidden';   // touch/narrow since uxr-shell
         return f ? getComputedStyle(f).opacity : '(missing)';
       });
-      rep.check(`N13/${viewport}`, 'feedback button is not styled as disabled', parseFloat(op) >= 0.8, `opacity=${op}`);
+      rep.check(`N13/${viewport}`, 'feedback button is not styled as disabled', op === 'hidden' || parseFloat(op) >= 0.8, `opacity=${op}`);
     }
 
     // ── N6: a destructive confirm must not be one Enter away ──

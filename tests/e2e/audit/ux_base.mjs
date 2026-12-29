@@ -112,7 +112,9 @@ async function run(vp) {
     if (vp !== 'desktop') {
       const hit = await page.evaluate(() => {
         const rows = document.querySelectorAll('#libraryTracks .song-row');
-        const f = document.querySelector('#feedbackFab').getBoundingClientRect();
+        const fab = document.querySelector('#feedbackFab');
+        if (!fab || getComputedStyle(fab).display === 'none') return { gap: 'hidden', apart: true };   // hidden on touch/narrow since uxr-shell
+        const f = fab.getBoundingClientRect();
         const bs = [...rows[rows.length - 1].querySelectorAll('button')].map((b) => b.getBoundingClientRect()).filter((r) => r.width);
         return { gap: Math.round(f.top - Math.max(...bs.map((r) => r.bottom))), apart: bs.every((r) => r.bottom <= f.top || r.right <= f.left) };
       });
