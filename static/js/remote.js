@@ -24,7 +24,7 @@ import { apiJson, refreshStreamToken } from './api.js';
 import { getPlayerModule, getPlayerEngine } from './player_active.js';
 import { createSeekNudger } from './seekkeys.js';
 import { canListen } from './cuesignal.js';
-import { uaLabel, deviceLabel, orderDevices } from './devicelist.js';
+import { uaLabel, deviceLabel, orderDevices, controllersOf } from './devicelist.js';
 import { ab as _androidBridge } from './androidbridge.js';
 
 // Modules owned by other files are loaded lazily and called through optional
@@ -420,6 +420,7 @@ function _onCommand(c) {
   // (its engine turns a load into `remote:play`) — and two devices controlling each
   // other would ping-pong forever. Being controlled ends controlling.
   if (store.remoteTarget) exitRemoteMode();
+  if (typeof c.from === 'string') _announceController(c.from);
   // The same for a device showing another one's DJ desk: the desk closes (at once), or
   // its silence guard would refuse the very command it was sent.
   document.dispatchEvent(new Event('remote:inbound'));
@@ -1316,6 +1317,35 @@ async function _forgetDevice(id) {
   }
 }
 
+// ── Being controlled (PLAYER-5) ──
+// A device another one controls changed track or paused "by itself". It now says so: a
+// toast when a controller appears (or its first command arrives first), and the
+// Devices button is lit with the controller's name while it stays.
+const _announced = new Set();
+let _listedCtl = [];
+function _announceController(id) {
+  if (!id || id === store.deviceId || _announced.has(id)) return;
+  _announced.add(id);
+  const name = deviceLabel((store.remoteDevices || {})[id], id);
+  showToast(`${name} is controlling this device`, false, { duration: 5000 });
+}
+function _syncControlledBy() {
+  const ctl = store.remoteTarget ? [] : controllersOf(store.remoteDevices, store.deviceId);
+  // Forget only a controller that was listed and left: one announced by its first
+  // command may not be listed yet (its own report lags), and must not toast twice.
+  for (const id of _listedCtl) if (!ctl.includes(id)) _announced.delete(id);
+  _listedCtl = ctl;
+  for (const id of ctl) _announceController(id);
+  const names = ctl.map((id) => deviceLabel(store.remoteDevices[id], id));
+  for (const sel of ['#playerDevicesBtn', '#fpDevicesBtn']) {
+    const b = $(sel);
+    if (!b) continue;
+    b.style.color = names.length ? 'var(--accent)' : '';
+    b.title = names.length ? `Controlled from ${names.join(', ')}` : 'Remote devices';
+    b.setAttribute?.('aria-label', b.title);
+  }
+}
+
 function renderDevicesPanel() {
   const panel = $('#remoteDevicesPanel');
   if (!panel || panel.style.display === 'none') return;
@@ -1716,6 +1746,7 @@ function renderRemoteNowPlaying() {
 }
 
 function _onDevices() {
+  _syncControlledBy();
   if (_skipLock && _skipReleased(_targetDev())) { _skipLock = null; _paintSkipLock(); }
   _checkPending(_targetDev());
   _checkSeekRefused(_targetDev());
