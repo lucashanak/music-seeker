@@ -228,7 +228,11 @@
 .dd-help-bad { color: var(--red); }
 .dd-help-head #ddHelpClose { min-width: 40px; min-height: 40px; }
 .dd-help[hidden] { display: none; }
-.dd-help-head { display: flex; align-items: center; justify-content: space-between; font-weight: 700; font-size: 13px; margin-bottom: 4px; }
+/* Stays while the text scrolls: on a phone the sheet covers the desk, so its × is the way out. */
+.dd-help-head {
+  position: sticky; top: -12px; z-index: 1; margin: -12px -14px 4px; padding: 8px 14px 4px; background: var(--bg-elevated);
+  display: flex; align-items: center; justify-content: space-between; font-weight: 700; font-size: 13px;
+}
 .dd-help table { width: 100%; border-collapse: collapse; }
 .dd-help th { text-align: left; white-space: nowrap; padding: 3px 12px 3px 0; font-weight: 700; color: var(--text); }
 .dd-help td { padding: 3px 0; color: var(--text-muted); }
