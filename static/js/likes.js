@@ -78,6 +78,7 @@ export async function toggleLike(item) {
     album: item.album || '',
     id: item.id != null ? String(item.id) : undefined,
     image: item.image || '',
+    duration_ms: Math.round(Number(item.duration_ms)) || 0,
   };
 
   // Optimistic local update
@@ -86,7 +87,7 @@ export async function toggleLike(item) {
     _likedTracks = _likedTracks.filter(t => likeKey(t) !== key);
   } else {
     _likedKeys.add(key);
-    _likedTracks.unshift({ name: body.name, artist: body.artist, album: body.album, id: body.id, image: body.image, type: 'track' });
+    _likedTracks.unshift({ name: body.name, artist: body.artist, album: body.album, id: body.id, image: body.image, duration_ms: body.duration_ms, type: 'track' });
   }
   _emitChange(item);
 

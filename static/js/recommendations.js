@@ -1,7 +1,7 @@
 // recommendations.js — Virtual recommendation queue (plays after main queue ends)
 
 import { store } from './store.js';
-import { $, $$, esc, showToast, showPlaylistPicker } from './utils.js';
+import { $, $$, esc, showToast, showPlaylistPicker, trackLength } from './utils.js';
 import { singleAddMessage } from './pladdmsg.js';
 import { apiJson } from './api.js';
 import { attachContextMenu, wasLongPress, makeKebabButton } from './contextmenu.js';
@@ -561,8 +561,9 @@ function _recsHtml() {
       <img class="rec-img" src="${t.image || ''}" alt="" loading="lazy">
       <div class="rec-info">
         <div class="rec-name">${esc(t.name || '')}</div>
-        <div class="rec-artist">${esc(t.artist || '')}</div>
+        <div class="rec-artist" data-len="${trackLength(t)}">${esc(t.artist || '')}</div>
       </div>
+      <span class="track-len">${trackLength(t)}</span>
       <div class="rec-actions">
         <button class="rec-add-queue" title="Add to queue" data-rec-idx="${i}">+</button>
         <button class="rec-add-playlist" title="Add to Navidrome playlist" data-rec-idx="${i}">

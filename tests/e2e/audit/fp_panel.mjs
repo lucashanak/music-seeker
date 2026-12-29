@@ -149,6 +149,7 @@ async function run(name) {
     check('add-at-end-as-copy', q.n.length === 6 && q.n[5] === first && !q.same && q.i === 1, q);
     await press(`${row} >> .fpp-title`);
     check('row-opens-menu', await page.locator('.ctx-menu').count() === 1 && (await T(() => T.idx())) === 1);
+    await page.waitForTimeout(100);   // the menu starts listening a task after it is drawn
     await page.keyboard.press('Escape');
     check('menu-escape-keeps-player', await T(() => !document.querySelector('.ctx-menu') && T.store.fullPlayerOpen));
 

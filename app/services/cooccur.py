@@ -206,7 +206,7 @@ async def _playlist_tracks(pid: str) -> list[dict]:
     tracks = [
         {"name": t.get("name") or "", "artist": t.get("artist") or "",
          "album": t.get("album") or "", "image": t.get("image") or "",
-         "type": "track"}
+         "type": "track", "duration_ms": t.get("duration_ms") or 0}
         for t in (data.get("tracks") or [])
         if t.get("name")
     ]

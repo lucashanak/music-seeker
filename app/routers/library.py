@@ -576,6 +576,7 @@ async def like_track(req: LikeRequest, user: dict = Depends(bind_navidrome_creds
             "album": req.album,
             "id": song_id or req.id,
             "image": req.image,
+            "duration_ms": req.duration_ms,
             "ts": int(time.time()),
         }
         _save_likes(likes)
@@ -627,6 +628,7 @@ async def get_likes(user: dict = Depends(bind_navidrome_creds)):
             "album": t.get("album", ""),
             "id": t.get("id", ""),
             "image": t.get("image", ""),
+            "duration_ms": t.get("duration_ms", 0),
             "ts": t.get("ts", 0),
             "type": "track",
         }

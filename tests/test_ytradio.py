@@ -115,7 +115,7 @@ async def _fill(*pairs):
 def test_watch_rows_are_normalised():
     data = {"tracks": [
         _song("seed", "I Don't Wanna Know", "Massimo Scalici"),            # the seed
-        _song("a1", "Mario - Let Me Love You (Kizomba RMX)", "Malcom Beatz"),
+        {**_song("a1", "Mario - Let Me Love You (Kizomba RMX)", "Malcom Beatz"), "length": "3:45"},
         {**_song("a2", "Earned it", "Dj Kayel"),
          "artists": [{"name": "Dj Kayel"}, {"name": "The Weeknd"}]},
         _song("", "No Id", "X"),                                          # no videoId
@@ -132,7 +132,8 @@ def test_watch_rows_are_normalised():
     ]
     assert rows[0] == {"name": "Mario - Let Me Love You (Kizomba RMX)", "artist": "Malcom Beatz",
                        "album": "Alb", "image": "https://yt/a1.jpg", "type": "track",
-                       "via": "ytmusic", "match": 1.0}
+                       "via": "ytmusic", "duration_ms": 225000, "match": 1.0}
+    assert rows[1]["duration_ms"] == 0   # not known: the row shows nothing
     assert rows[1]["match"] < 1.0
     # The player resolves by name + artist; a videoId would be dead weight.
     assert not any("video" in k.lower() or k == "id" for r in rows for k in r)

@@ -49,7 +49,7 @@ def test_matches_the_downloader_file_names_and_shape(tmp_path):
     data, got = rows(tmp_path, "me", [entry("What? Now", "AC/DC")])
     assert got == [{"name": "What? Now", "artist": "AC/DC", "bpm": 84.0, "tempo_feel": 84.0,
                     "camelot": "8A", "energy": 0.4, "feature_version": 5, "confidence": 0.9,
-                    "key_confidence": 0.7}]
+                    "key_confidence": 0.7, "duration_ms": None}]
     assert data["fields"] == desklib.FIELDS
 
 

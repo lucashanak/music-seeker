@@ -7,7 +7,7 @@
 // On a phone the panel does nothing at all: no rendering, no request.
 
 import { store } from './store.js';
-import { $, $$, formatDuration, showToast, keyActivate } from './utils.js';
+import { $, $$, trackLength, showToast, keyActivate } from './utils.js';
 import { apiJson } from './api.js';
 import { songKey } from './deskpool.js';
 import { hydrateBpmByName, getDjData, energyBadgeFor, bpmBadgeFor } from './bpm.js';
@@ -186,9 +186,8 @@ function _trackRow(item) {
   const kebab = makeKebabButton(() => _menuInfo(item), { label: `More actions for ${item.name}` });
   _onPress(next, () => _next(item));
   _onPress(add, () => _add([item]));
-  const length = item.duration_ms > 0 ? formatDuration(item.duration_ms) : '';
   // Meter, tempo and length share the artist's line, so the title keeps the whole width.
-  info.lastChild.append(_el('span', 'fpp-length', length));
+  info.lastChild.append(_el('span', 'track-len', trackLength(item)));
   row.append(grip, _art(item.image), info, next, add, kebab);
   // Nothing in the panel stops the music by a stray tap: the row only opens its menu.
   row.addEventListener('click', (e) => { if (!e.target.closest('button')) { e.stopPropagation(); kebab.click(); } });
@@ -198,7 +197,7 @@ function _trackRow(item) {
 
 function _paintBadges(row) {
   const { name, artist } = row._track;
-  const before = row.querySelector('.fpp-length');
+  const before = row.querySelector('.track-len');
   if (!row.querySelector('.energy-badge')) { const e = energyBadgeFor(name, artist); if (e) before.before(e); }
   if (!row.querySelector('.bpm-badge')) { const b = bpmBadgeFor(name, artist); if (b) before.before(b); }
 }

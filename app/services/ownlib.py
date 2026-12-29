@@ -18,6 +18,7 @@ from app.services import desklib, library, mixes
 PAGE = 500          # songs per search3 call
 MAX_CALLS = 40      # per list build: 20 000 songs in the shared library
 TTL = 60.0
+LENGTHS_TIMEOUT = 3.0  # the DJ desk waits no longer for a nicety
 
 _lists: dict[str, tuple[float, list]] = {}
 _locks: dict[str, asyncio.Lock] = {}
@@ -108,6 +109,15 @@ def _match(rows: list[tuple[str, dict]], q: str) -> list[dict]:
     # Titles and artists that begin with what was typed come before a match inside.
     hits.sort(key=lambda h: not any(line.startswith(phrase) for line in h[0].split("\n")[:2]))
     return [t for _, t in hits]
+
+
+async def lengths(music_dir: str, username: str) -> dict[tuple[str, str], int]:
+    """Track lengths in ms by desklib key. Nice to have: {} when Navidrome is slow or down."""
+    try:
+        rows = await asyncio.wait_for(_list(music_dir, username), LENGTHS_TIMEOUT)
+    except (LibraryUnavailable, asyncio.TimeoutError):
+        return {}
+    return {desklib._key(t["artist"], t["name"]): t["duration_ms"] for _, t in rows if t["duration_ms"]}
 
 
 async def tracks(music_dir: str, username: str, q: str, offset: int, limit: int) -> dict:

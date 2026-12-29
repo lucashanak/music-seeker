@@ -3,7 +3,7 @@
 import { mirrorIndex } from './deskpool.js';
 import { matchRows, orderAfterMove } from './plorder.js';
 import { store } from './store.js';
-import { $, $$, esc, historyBack, showToast, showInputModal, showConfirmModal, rememberFocus, returnFocus } from './utils.js';
+import { $, $$, esc, historyBack, showToast, showInputModal, showConfirmModal, rememberFocus, returnFocus, trackLength, fmtTotal } from './utils.js';
 import { getCachedBpm, isBpmUnavailable, energyBadgeFor, displayBpm } from './bpm.js';
 import { attachContextMenu, wasLongPress, makeKebabButton } from './contextmenu.js';
 import { makeHeartButton } from './likes.js';
@@ -597,7 +597,7 @@ const _bpmLoadState = new WeakMap();
 // on .qi-remove lands past them, while a cached one sits before the heart — the same
 // badge in two different slots depending on when the number showed up.
 function _badgeAnchor(qi) {
-  return qi.querySelector('.like-btn') || qi.querySelector('.kebab-btn') || qi.querySelector('.qi-remove');
+  return qi.querySelector('.track-len') || qi.querySelector('.like-btn') || qi.querySelector('.kebab-btn') || qi.querySelector('.qi-remove');
 }
 // The energy meter sits just before the BPM number. Added after render (not in the row
 // template) so a row drawn before its analysis arrived gets it too.
@@ -676,9 +676,10 @@ function _rowHtml(item, i, pos, isCur, draggable) {
       <img class="qi-img" ${item.image ? `src="${esc(item.image)}"` : ''} alt="" onerror="this.style.background='var(--bg-elevated)'">
       <div class="qi-info">
         <div class="qi-title">${esc(item.name || '')}</div>
-        <div class="qi-artist">${esc(item.artist || '')}${item.smartAdded ? ' <span class="qi-smart">Smart pick</span>' : ''}</div>
+        <div class="qi-artist" data-len="${trackLength(item)}">${esc(item.artist || '')}${item.smartAdded ? ' <span class="qi-smart">Smart pick</span>' : ''}</div>
       </div>
       ${(() => { const b = getCachedBpm(item.name, item.artist); return b ? `<span class="qi-bpm">${Math.round(b)}</span>` : (isBpmUnavailable(item.name, item.artist) ? _noBpmBadgeHtml() : ''); })()}
+      <span class="track-len">${trackLength(item)}</span>
       <button class="qi-remove" data-qi-rm="${i}" title="Remove">&times;</button>
     </div>
   `;
@@ -779,8 +780,30 @@ function _renderRemoteQueueInto(el) {
   _wireRows(el);
 }
 
+/** The line above a queue: how many tracks, and how long the ones from the playing row on
+ *  take. The length only when at most a few of them do not know theirs. */
+export function queueTotal(rows, from) {
+  if (!rows.length) return '';
+  const count = `${rows.length} track${rows.length === 1 ? '' : 's'}`;
+  const ahead = rows.slice(Math.max(0, from));
+  const known = ahead.filter((t) => t && t.duration_ms > 0);
+  const unknown = ahead.length - known.length;
+  if (unknown > 3 || unknown * 5 > ahead.length) return count;
+  const total = fmtTotal(known.reduce((sum, t) => sum + Number(t.duration_ms), 0) / 1000);
+  return total ? `${count} \u00b7 ${total} left` : count;
+}
+
+function _paintTotal(el, rows, from) {
+  const line = el.previousElementSibling;
+  if (line && line.classList.contains('queue-total')) line.textContent = queueTotal(rows, from);
+}
+
 export function renderQueueInto(el) {
   if (!el) return;
+  if (store.remoteTarget) {
+    const v = _remoteView();
+    _paintTotal(el, v.queue ? v.order.map((i) => v.queue[i]) : [], v.order ? v.order.indexOf(v.cur) : 0);
+  } else _paintTotal(el, playOrder().map((i) => store.playerQueue[i]), _currentPos());
   if (store.remoteTarget) { _renderRemoteQueueInto(el); return; }
   if (!store.playerQueue.length) {
     el.innerHTML = '<div class="empty-state"><p>Queue is empty</p></div>';

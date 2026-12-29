@@ -49,8 +49,6 @@
 .fpp-title { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fpp-line { display: flex; align-items: center; gap: 8px; margin-top: 2px; }
 .fpp-artist { flex: 1; min-width: 0; font-size: 12px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fpp-length { flex-shrink: 0; color: var(--text-dim); font-size: 11.5px; font-variant-numeric: tabular-nums; }
-.fpp-length:empty { display: none; }
 .fpp-row .bpm-badge, .fpp-row .energy-badge { position: static; flex-shrink: 0; margin: 0; }
 .fpp-row .kebab-btn { flex-shrink: 0; min-width: 30px; width: 30px; margin: 0 -6px 0 -4px; background: none; }
 .fpp-input::-webkit-search-cancel-button { filter: grayscale(1) brightness(1.7); cursor: pointer; }
@@ -85,10 +83,14 @@
   .panel-header { padding: 14px 16px; gap: 8px; }
 }
 @container fpqueue (max-width: 460px) {
-  .queue-item .like-btn { display: none; }
+  .queue-item .like-btn, .queue-item .track-len, .rec-item .track-len { display: none; }
+  .queue-item .qi-artist::before, .rec-item .rec-artist::before { content: attr(data-len); float: right; margin-left: 8px; color: var(--text-dim); font-variant-numeric: tabular-nums; }   /* as on a phone */
 }
 @container fpqueue (max-width: 400px) {
   .queue-item .qi-bpm { display: none; }
+}
+@container fpqueue (max-width: 350px) {
+  .queue-item .cue-btn:not(.active) { display: none; }
 }
 @container fpfinder (max-width: 420px) {
   .fpp-row .bpm-badge { display: none; }

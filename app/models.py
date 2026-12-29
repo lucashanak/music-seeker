@@ -207,6 +207,7 @@ class LikeRequest(BaseModel):
     album: str = ""
     id: str = ""
     image: str = ""
+    duration_ms: int = Field(0, ge=0)
 
 
 class PodcastSubRequest(BaseModel):

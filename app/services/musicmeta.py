@@ -864,6 +864,7 @@ def _cooccur_similar(track: str, artist: str, limit: int) -> list[dict]:
         "name": rows[k].get("name", ""), "artist": rows[k].get("artist", ""),
         "album": rows[k].get("album", ""), "image": rows[k].get("image", ""),
         "type": "track", "match": round(c / n, 4),
+        "duration_ms": rows[k].get("duration_ms") or 0,
     } for k, c in ranked]
 
 
@@ -1032,6 +1033,7 @@ async def get_tag_tracks(tag: str, limit: int = 20, page: int = 1, *,
         "name": r.get("name", ""), "artist": r.get("artist", ""),
         "album": r.get("album", ""), "image": r.get("image", ""),
         "type": "track", "url": "", "listeners": 0, "co_count": r["co_count"],
+        "duration_ms": r.get("duration_ms") or 0,
     } for r in _page(rows, limit, page)]
 
 

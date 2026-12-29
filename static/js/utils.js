@@ -47,9 +47,25 @@ export function setArt(el, url) {
 }
 
 export function formatDuration(ms) {
-  const m = Math.floor(ms / 60000);
+  const h = Math.floor(ms / 3600000);
+  const m = Math.floor((ms % 3600000) / 60000);
   const s = Math.floor((ms % 60000) / 1000);
-  return `${m}:${s.toString().padStart(2, '0')}`;
+  return `${h ? `${h}:${String(m).padStart(2, '0')}` : m}:${String(s).padStart(2, '0')}`;
+}
+
+/** The length of a track as a row shows it; '' when it is not known. */
+export function trackLength(item) {
+  const ms = Number(item && item.duration_ms);
+  return ms >= 1000 ? formatDuration(ms) : '';
+}
+
+/** A total length (seconds), coarsely: "1 h 23 min" / "42 min". */
+export function fmtTotal(seconds) {
+  seconds = Math.round(seconds || 0);
+  if (seconds <= 0) return '';
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  return h > 0 ? `${h} h ${m} min` : `${m} min`;
 }
 
 export function fmtTime(s) {
