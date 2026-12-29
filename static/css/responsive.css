@@ -20,21 +20,99 @@
   .fp-actions-divider { display: none; }
   #fpRemoveFromPlaylist { display: none !important; }
 }
-/* Desktop full player — split layout */
-@media (min-width: 641px) {
-  .full-player { flex-direction: row; }
-  .fp-player-side { flex: 1; max-width: 60%; }
-  .fp-queue-side { display: flex; flex: 1; min-width: 320px; max-width: 40%; }
-  .fp-art { max-width: 280px; }
+/* ── Full player above 640 px ──
+   Which layout it is decides fplayout.js alone (#fullPlayer[data-fp-layout]); the only thing
+   asked of the window here is its height, for the compact arrangement of the player side. */
+.full-player:not([data-fp-layout="phone"]) {
+  display: grid;
+  --fp-queue-w: clamp(360px, 25vw, 480px);
+  --fp-finder-w: clamp(340px, 22vw, 420px);
+  grid-template: "player side" minmax(0, 1fr) / minmax(0, 1fr) clamp(340px, 32vw, 480px);
+}
+.full-player[data-fp-layout="three"] { grid-template-columns: minmax(0, 1fr) calc(var(--fp-queue-w) + var(--fp-finder-w)); }
+.full-player[data-fp-layout="stack"] { grid-template: "player" min(56%, 660px) "side" minmax(0, 1fr) / minmax(0, 1fr); }
+
+.full-player:not([data-fp-layout="phone"]) .fp-backdrop { display: block; }
+.full-player:not([data-fp-layout="phone"]) .fp-queue-side {
+  grid-area: side; display: flex; position: relative; z-index: 1; min-width: 0; background: rgba(10,10,16,.75);
+}
+.full-player[data-fp-layout="stack"] .fp-queue-side { border-left: none; border-top: 1px solid var(--border); }
+/* The cover shines through behind the texts, and it may be white: one brighter grey for all of
+   them keeps 4.5:1 on it (the scrim is in player.css). */
+.full-player:not([data-fp-layout="phone"]) .fp-player-side {
+  --text-muted: #c8c8d8; --text-dim: #c8c8d8;
+  grid-area: player; position: relative; z-index: 1; min-width: 0; overflow-x: hidden; overflow-y: auto;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.full-player:not([data-fp-layout="phone"]) .fp-drag-handle,
+.full-player:not([data-fp-layout="phone"]) #fpRemoteNext { display: none !important; }   /* the Next chip says it */
+.full-player:not([data-fp-layout="phone"]) #fpQueueTop { visibility: hidden; }            /* its place keeps the label centred */
+
+/* The art is a square as large as the room that is left. */
+.full-player:not([data-fp-layout="phone"]) .fp-art-wrap { width: 100%; min-height: 96px; padding: 4px 32px 0; overflow: visible; container-type: size; }
+.full-player:not([data-fp-layout="phone"]) .fp-art { width: min(100%, 40vh); max-width: none; flex: none; }
+@supports (width: 1cqh) {
+  .full-player:not([data-fp-layout="phone"]) .fp-art { width: min(100cqw, 100cqh, 680px); }
+}
+.full-player:not([data-fp-layout="phone"]) .fp-info { padding-top: 20px; }
+.full-player:not([data-fp-layout="phone"]) .fp-title { font-size: clamp(24px, 2.6vw, 40px); line-height: 1.2; }
+.full-player:not([data-fp-layout="phone"]) .fp-artist-row { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.full-player:not([data-fp-layout="phone"]) .fp-artist { min-width: 0; font-size: clamp(15px, 1.3vw, 20px); }
+.full-player:not([data-fp-layout="phone"]) .fp-artist-row > :not(.fp-artist) { flex: none; margin: 0; }
+.full-player:not([data-fp-layout="phone"]) .fp-chips { display: flex; }
+.full-player:not([data-fp-layout="phone"]) .fp-progress { padding-top: 18px; }
+/* As high without a wave as with one: nothing moves when the wave arrives. */
+.full-player:not([data-fp-layout="phone"]) .fp-progress-bar { height: 40px; }
+.full-player:not([data-fp-layout="phone"]) .fp-times { margin-top: 4px; font-size: 13px; }
+.full-player:not([data-fp-layout="phone"]) .fp-controls { padding: 10px 0; }
+/* The row of up to ten buttons and the volume wraps where it does not fit. */
+.full-player:not([data-fp-layout="phone"]) .fp-actions { padding: 0 12px 16px; gap: 4px 12px; flex-wrap: wrap; }
+.full-player:not([data-fp-layout="phone"]) .fp-actions-group { gap: 8px; }
+.full-player:not([data-fp-layout="phone"]) .fp-vol-wrap { flex: none; width: 160px; margin-left: 8px; }
+.full-player:not([data-fp-layout="phone"]) .fp-awake-btn.available { display: flex; }
+@media (max-width: 1279px) {
+  .full-player:not([data-fp-layout="phone"]) .fp-actions { column-gap: 8px; }
+  .full-player:not([data-fp-layout="phone"]) .fp-actions-group { gap: 0; }
+  .full-player:not([data-fp-layout="phone"]) .fp-actions-divider { display: none; }
+  .full-player:not([data-fp-layout="phone"]) .fp-vol-wrap { width: 126px; }
 }
 
-/* The player side is 60 % of the window at most: the row of up to nine buttons and the
-   volume ran off both edges. Compact, and wrapping where even that is too wide. */
-@media (min-width: 641px) and (max-width: 1279px) {
-  .fp-actions { padding: 0 12px 24px; gap: 4px 8px; flex-wrap: wrap; }
-  .fp-actions-group { gap: 0; }
-  .fp-actions-divider { display: none; }
-  .fp-vol-wrap { max-width: 130px; margin-left: 8px; }
+.fp-header { grid-area: head; } .fp-art-wrap { grid-area: art; } .fp-info { grid-area: info; } .fp-progress { grid-area: prog; }
+.fp-controls { grid-area: ctl; } .fp-actions { grid-area: act; } .fp-cast-vol { grid-area: cast; }   /* only where the side is a grid */
+/* Portrait: the art beside the title, everything else under them. */
+.full-player[data-fp-layout="stack"] .fp-player-side {
+  display: grid; align-items: center; justify-items: center;
+  grid-template: "head head" auto "art info" minmax(96px, 1fr) "prog prog" auto "ctl ctl" auto "act act" auto "cast cast" auto / minmax(0, 46%) minmax(0, 1fr);
+}
+.full-player[data-fp-layout="stack"] .fp-art-wrap { height: 100%; padding: 0 0 0 32px; }
+.full-player[data-fp-layout="stack"] .fp-info { padding: 0 32px 0 24px; text-align: left; }
+.full-player[data-fp-layout="stack"] .fp-artist-row, .full-player[data-fp-layout="stack"] .fp-chips { justify-content: flex-start; }
+.full-player[data-fp-layout="stack"] .fp-title { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.full-player[data-fp-layout="stack"] .fp-chips { flex-wrap: wrap; }
+
+/* A low window (a phone on its side, a short laptop window, the on-screen keyboard): the same
+   arrangement, tighter. What still does not fit scrolls. */
+@media (max-height: 640px) {
+  .full-player:not([data-fp-layout="phone"]) .fp-player-side {
+    display: grid; align-items: center; justify-items: center;
+    grid-template: "head head" auto "art info" minmax(72px, 1fr) "prog prog" auto "ctl ctl" auto "act act" auto "cast cast" auto / minmax(0, 38%) minmax(0, 1fr);
+  }
+  .full-player:not([data-fp-layout="phone"]) .fp-header { padding: 4px 16px; }
+  .full-player:not([data-fp-layout="phone"]) .fp-art-wrap { height: 100%; min-height: 72px; padding: 0 0 0 20px; }
+  .full-player:not([data-fp-layout="phone"]) .fp-info { padding: 0 20px 0 16px; text-align: left; }
+  .full-player:not([data-fp-layout="phone"]) .fp-title { font-size: 20px; margin-bottom: 2px; }
+  .full-player:not([data-fp-layout="phone"]) .fp-artist { font-size: 14px; }
+  .full-player:not([data-fp-layout="phone"]) .fp-artist-row, .full-player:not([data-fp-layout="phone"]) .fp-chips { justify-content: flex-start; }
+  .full-player:not([data-fp-layout="phone"]) .fp-chips { margin-top: 6px; min-height: 24px; flex-wrap: wrap; row-gap: 4px; }
+  .full-player:not([data-fp-layout="phone"]) .fp-chip { height: 24px; padding: 0 9px; font-size: 12px; }
+  .full-player:not([data-fp-layout="phone"]) .fp-chip-next { line-height: 22px; }
+  .full-player:not([data-fp-layout="phone"]) .fp-progress { padding: 4px 20px 0; }
+  .full-player:not([data-fp-layout="phone"]) .fp-progress-bar { height: 28px; }
+  .full-player:not([data-fp-layout="phone"]) .fp-times { margin-top: 0; font-size: 12px; }
+  .full-player:not([data-fp-layout="phone"]) .fp-controls { padding: 0; }
+  .full-player:not([data-fp-layout="phone"]) .fp-play-btn { width: 52px; height: 52px; }
+  .full-player:not([data-fp-layout="phone"]) .fp-actions { padding: 0 8px 4px; row-gap: 0; }
+  .full-player:not([data-fp-layout="phone"]) .fp-cast-vol { padding-bottom: 8px; }
 }
 
 /* ── Responsive ── */
