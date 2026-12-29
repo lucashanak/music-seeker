@@ -6,7 +6,7 @@ import { batchAddMessage } from './pladdmsg.js';
 import { apiJson, libraryWritesInFlight } from './api.js';
 import { renderSongList } from './search.js';
 import { renderCollRows, collSkeleton } from './collrow.js';
-import { fetchPlaylistBpm, addBpmBadges, createBpmFilter, removeTempoFilter, addScanButton, hydrateBpmByName, initTempoFilter } from './bpm.js';
+import { fetchPlaylistBpm, addBpmBadges, createBpmFilter, removeTempoFilter, mountedTempoFilter, addScanButton, hydrateBpmByName, initTempoFilter } from './bpm.js';
 import { mountEnergySort, applyEnergySort, renderEnergySummary, clearEnergySummary, inViewOrder, energySortMode, playViewThroughUpNext, energySortFor, viewRange } from './plenergy.js';
 import { attachContextMenu, buildActionsFor, showContextMenu, wasLongPress, makeKebabButton, playNext } from './contextmenu.js';
 import { getPlayerModule } from './player_active.js';
@@ -1291,13 +1291,16 @@ let _likedSig = '';
 
 async function _likedTempo(tracks) {
   _likedSig = tracks.map(t => `${t.artist}\u0000${t.name}`).join('\n');
-  removeTempoFilter('#likedSongsTracks');
-  if (!tracks.length) return;
+  if (!tracks.length) { removeTempoFilter('#likedSongsTracks'); return; }
+  // Liking the song that plays redraws the open list: a chosen tempo stays chosen, and
+  // applies to the new rows at once, before the BPM of a new one is known.
+  const kept = mountedTempoFilter('#likedSongsTracks');
+  if (kept) { addBpmBadges('#likedSongsTracks'); kept._refreshCoverage(); }
   try {
     await hydrateBpmByName(tracks);
     if (!_likedViewOpen) return;
     addBpmBadges('#likedSongsTracks');
-    const filter = initTempoFilter('#likedSongsTracks', { allowAnalyze: false });
+    const filter = mountedTempoFilter('#likedSongsTracks') || initTempoFilter('#likedSongsTracks', { allowAnalyze: false });
     if (filter && filter._refreshCoverage) filter._refreshCoverage();
   } catch {}
 }
@@ -1341,6 +1344,7 @@ export async function openLikedSongs() {
   _likedViewOpen = true;
   history.pushState({ layer: 'likedSongs' }, '');
   const tracksEl = $('#likedSongsTracks');
+  removeTempoFilter('#likedSongsTracks');   // a fresh visit starts at "All"
   tracksEl.classList.remove('grid');
   tracksEl.innerHTML = Array(10).fill('<div class="skeleton skeleton-row"></div>').join('');
   await loadLikes();
@@ -1607,7 +1611,7 @@ export function init() {
     const tracks = _getLikedTracksForPlayer();
     if (!tracks.length) return;
     const shuffled = tracks.slice().sort(() => Math.random() - 0.5);
-    import('./upnext.js').then(m => m.playTracks(shuffled));
+    playViewThroughUpNext(shuffled);
   });
 
   // Play All
