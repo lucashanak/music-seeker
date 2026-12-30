@@ -1,0 +1,25 @@
+/* appupdate.css — the strip that offers a new version of the installed app (appupdate.js):
+   at the top of the page and as a card in Settings → App. */
+.app-update {
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--accent);
+  padding: 8px 28px;
+  padding-top: calc(8px + env(safe-area-inset-top, 0px));
+  font-size: 14px;
+}
+.app-update[hidden], .app-update-track[hidden] { display: none; }
+.app-update-card { margin-top: 12px; padding: 8px 14px; border: 1px solid var(--accent); border-radius: 12px; }
+.app-update-row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; min-height: 40px; }
+.app-update-text { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
+.app-update.is-error { border-color: var(--red); }
+.app-update.is-error .app-update-text { color: var(--red); }
+.app-update-actions { display: flex; align-items: center; gap: 4px; margin-left: auto; }
+.app-update-btn, .app-update-close {
+  background: none; border: none; cursor: pointer; font: inherit; font-weight: 600;
+  color: var(--accent); min-height: 40px; min-width: 40px; padding: 0 12px; border-radius: var(--radius-sm);
+}
+.app-update-btn.quiet, .app-update-close { color: var(--text-muted); font-weight: 500; }
+.app-update-btn:hover, .app-update-close:hover { background: var(--bg-card); }
+.app-update-track { height: 4px; margin: 4px 0; border-radius: 2px; background: var(--border); overflow: hidden; }
+.app-update-fill { height: 100%; width: 0; background: var(--accent); transition: width .2s linear; }
+@media (max-width: 640px) { #appUpdateBar { padding-left: 16px; padding-right: 8px; } }

@@ -1128,21 +1128,6 @@ export function init() {
     urlEl.dispatchEvent(new Event('input', { bubbles: true }));
   });
 
-  // Update checker is now in inline script in index.html (no module dependency)
-
-  // Store version when downloading app from Settings links
-  document.querySelectorAll('#desktopAppSection a[href*="/releases/"]').forEach(a => {
-    a.addEventListener('click', async () => {
-      try {
-        const res = await fetch('https://api.github.com/repos/lucashanak/music-seeker/releases/latest');
-        if (res.ok) {
-          const r = await res.json();
-          localStorage.setItem('app_version', r.tag_name.replace(/^v/, ''));
-        }
-      } catch(e) {}
-    });
-  });
-
   // Reload app (cache only, keep login) — preserve app_version param
   $('#refreshCacheBtn').addEventListener('click', async () => {
     try {

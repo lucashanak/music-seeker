@@ -265,6 +265,8 @@ jobs:
         run: |
           TAG="${{ needs.version.outputs.tag }}"
           FILE="MusicSeeker-linux"
+          # The jobs finish together: whoever comes second must find the release, not fail.
+          gh release create "$TAG" --title "$TAG" --notes "" 2>/dev/null || true
           if gh release view "$TAG" &>/dev/null; then
             EXISTING_BODY=$(gh release view "$TAG" --json body -q '.body')
             NEW_BODY="${EXISTING_BODY}
@@ -343,6 +345,8 @@ jobs:
         run: |
           TAG="${{ needs.version.outputs.tag }}"
           FILE="MusicSeeker-manjaro-x86_64.pkg.tar.zst"
+          # The jobs finish together: whoever comes second must find the release, not fail.
+          gh release create "$TAG" --title "$TAG" --notes "" 2>/dev/null || true
           if gh release view "$TAG" &>/dev/null; then
             EXISTING_BODY=$(gh release view "$TAG" --json body -q '.body')
             NEW_BODY="${EXISTING_BODY}
@@ -567,51 +571,81 @@ jobs:
                       }
                   }
 
+                  // Pages older than installApkChecked call this one.
                   @JavascriptInterface
-                  fun installApk(downloadUrl: String) {
-                      Thread {
+                  fun installApk(downloadUrl: String) = downloadApk(downloadUrl, null)
+
+                  // sha256: what GitHub publishes for the file; a different download is not installed.
+                  @JavascriptInterface
+                  fun installApkChecked(downloadUrl: String, sha256: String) = downloadApk(downloadUrl, sha256)
+              }
+
+              private val updating = java.util.concurrent.atomic.AtomicBoolean(false)
+
+              private fun apkProgress(pct: Int, text: String) {
+                  evaluateJs("window._apkProgress && window._apkProgress(\$pct, \${org.json.JSONObject.quote(text)})")
+              }
+
+              private fun downloadApk(downloadUrl: String, sha256: String?) {
+                  if (!updating.compareAndSet(false, true)) return
+                  Thread {
+                      try {
+                          // Any page in the WebView reaches the bridge, so only the project's own files.
+                          if (!Regex("https://github[.]com/lucashanak/music-seeker/releases/(latest/download|download/v[0-9.]+)/MusicSeeker[.]apk").matches(downloadUrl))
+                              throw Exception("not a MusicSeeker release")
+                          val updateDir = File(cacheDir, "updates")
+                          updateDir.mkdirs()
+                          val apkFile = File(updateDir, "update.apk")
+                          val conn = URL(downloadUrl).openConnection() as HttpURLConnection
+                          conn.instanceFollowRedirects = true
+                          conn.connectTimeout = 20000
+                          conn.readTimeout = 30000
+                          val digest = java.security.MessageDigest.getInstance("SHA-256")
+                          var downloaded = 0L
+                          val total: Long
                           try {
-                              evaluateJs("window._apkProgress && window._apkProgress(0, 'Downloading...')")
-                              val updateDir = File(cacheDir, "updates")
-                              updateDir.mkdirs()
-                              val apkFile = File(updateDir, "update.apk")
-                              val conn = URL(downloadUrl).openConnection() as HttpURLConnection
-                              conn.instanceFollowRedirects = true
                               conn.connect()
-                              val total = conn.contentLength.toLong()
-                              var downloaded = 0L
+                              total = conn.contentLength.toLong()
+                              var shown = -1
                               conn.inputStream.use { input ->
                                   apkFile.outputStream().use { output ->
-                                      val buf = ByteArray(8192)
+                                      val buf = ByteArray(65536)
                                       while (true) {
                                           val n = input.read(buf)
                                           if (n < 0) break
                                           output.write(buf, 0, n)
+                                          digest.update(buf, 0, n)
                                           downloaded += n
-                                          if (total > 0) {
-                                              val pct = (downloaded * 100 / total).toInt()
-                                              val dlKb = downloaded / 1024
-                                              val totKb = total / 1024
-                                              evaluateJs("window._apkProgress && window._apkProgress(\$pct, 'Downloading: \$dlKb/\$totKb KB')")
+                                          val pct = if (total > 0) (downloaded * 99 / total).toInt() else 0
+                                          if (pct != shown) {
+                                              shown = pct
+                                              apkProgress(pct, String.format(java.util.Locale.US, "Downloading %.1f / %.1f MB",
+                                                  downloaded / 1048576.0, total / 1048576.0))
                                           }
                                       }
                                   }
                               }
+                          } finally {
                               conn.disconnect()
-                              evaluateJs("window._apkProgress && window._apkProgress(100, 'Installing...')")
-                              val pkgName = packageName
-                              val uri = FileProvider.getUriForFile(this@MainActivity, "\$pkgName.fileprovider", apkFile)
-                              val intent = Intent(Intent.ACTION_VIEW).apply {
-                                  setDataAndType(uri, "application/vnd.android.package-archive")
-                                  flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION
-                              }
-                              startActivity(intent)
-                          } catch (e: Exception) {
-                              val msg = e.message ?: "Unknown error"
-                              evaluateJs("window._apkProgress && window._apkProgress(-1, 'Failed: \$msg')")
                           }
-                      }.start()
-                  }
+                          val actual = digest.digest().joinToString("") { b -> "%02x".format(b) }
+                          if ((total > 0 && downloaded != total) || (sha256 != null && actual != sha256.lowercase())) {
+                              apkFile.delete()
+                              throw Exception("the download is damaged (checksum mismatch)")
+                          }
+                          val uri = FileProvider.getUriForFile(this@MainActivity, "\$packageName.fileprovider", apkFile)
+                          val intent = Intent(Intent.ACTION_VIEW).apply {
+                              setDataAndType(uri, "application/vnd.android.package-archive")
+                              flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION
+                          }
+                          startActivity(intent)
+                          apkProgress(100, "Installer opened")
+                      } catch (e: Exception) {
+                          apkProgress(-1, "Failed: " + (e.message ?: "unknown error"))
+                      } finally {
+                          updating.set(false)
+                      }
+                  }.start()
               }
 
               override fun onCreate(savedInstanceState: Bundle?) {
@@ -1246,6 +1280,8 @@ jobs:
             FILES="$FILES ${{ steps.delta.outputs.patch_file }}"
           fi
           # Check if release already exists (macOS job may have created it)
+          # The jobs finish together: whoever comes second must find the release, not fail.
+          gh release create "$TAG" --title "$TAG" --notes "" 2>/dev/null || true
           if gh release view "$TAG" &>/dev/null; then
             # Append APK + patch to existing release, update body with APK hash
             EXISTING_BODY=$(gh release view "$TAG" --json body -q '.body')

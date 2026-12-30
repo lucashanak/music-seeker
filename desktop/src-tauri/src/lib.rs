@@ -3,6 +3,8 @@ use std::process::Command;
 
 #[cfg(desktop)]
 mod keep_awake;
+#[cfg(desktop)]
+mod update;
 
 // ── Configurable server address ─────────────────────────────────────
 // The app is a thin wrapper around a MusicSeeker instance, and until now that
@@ -189,16 +191,6 @@ fn current_server_url(app: tauri::AppHandle) -> String {
     stored_server_url(&app).unwrap_or_else(|| DEFAULT_SERVER_URL.to_string())
 }
 
-/// Hand a release download to the system browser.
-///
-/// `window.location.href = <binary url>` is what the web app used to do, and it
-/// cannot work inside a webview: there is no download manager, so it either does
-/// nothing or navigates the app away from itself. The clipboard fallback was
-/// gated to Android, which left desktop users with a button that silently did
-/// nothing.
-///
-/// Restricted to this project's release URLs on purpose. Any origin holding IPC
-/// can call this, so it must not become a general "open any URL" primitive.
 /// In-app update for Linux.
 ///
 /// Two install shapes exist and they need different handling, so the choice is
@@ -216,17 +208,16 @@ fn current_server_url(app: tauri::AppHandle) -> String {
 ///   owns it, so the package is handed to a graphical installer which raises its
 ///   own polkit prompt. Same approach claude-remote takes.
 ///
-/// Takes no URL, unlike install_macos_update: a page-supplied URL means any
-/// origin holding IPC can choose what gets installed. The asset is derived from
-/// the install shape and fetched from the fixed releases path.
+/// `async`: a plain command runs on the main thread, and the window froze for the
+/// whole download.
 #[cfg(target_os = "linux")]
-#[tauri::command]
-fn install_linux_update() -> Result<String, String> {
+#[tauri::command(async)]
+fn install_linux_update(window: tauri::WebviewWindow) -> Result<String, String> {
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
-    use std::path::PathBuf;
 
-    const RELEASES: &str = "https://github.com/lucashanak/music-seeker/releases/latest/download";
+    let _running = update::Running::start()?;
+    let report = |pct: u8, text: &str| report_update(&window, pct, text);
 
     let exe = std::env::current_exe().map_err(|e| format!("Cannot locate the app: {e}"))?;
     let dir = exe
@@ -246,15 +237,13 @@ fn install_linux_update() -> Result<String, String> {
             Err(_) => false,
         }
     };
-
-    let tmp_dir = std::env::temp_dir().join("musicseeker-update");
-    fs::create_dir_all(&tmp_dir).map_err(|e| e.to_string())?;
+    let tmp_dir = update::work_dir()?;
 
     if !portable {
         // Packaged install: fetch the pacman package and let a GUI installer
         // prompt for authorisation.
         let pkg = tmp_dir.join("music-seeker.pkg.tar.zst");
-        download(&format!("{RELEASES}/MusicSeeker-manjaro-x86_64.pkg.tar.zst"), &pkg)?;
+        update::fetch("MusicSeeker-manjaro-x86_64.pkg.tar.zst", &pkg, &report)?;
         // Bound to locals with .as_str(): `&[&format!(..)]` is `&[&String; 1]`,
         // which does not coerce to the `&[&str]` the helper takes.
         let path = pkg.to_string_lossy().to_string();
@@ -265,27 +254,18 @@ fn install_linux_update() -> Result<String, String> {
         if launched {
             return Ok("installer".into());
         }
-        let _ = try_spawn(
-            "xdg-open",
-            &["https://github.com/lucashanak/music-seeker/releases/latest"],
-        );
-        return Err("No package installer found — opened the releases page instead".into());
+        return Err("No package installer found".into());
     }
 
     // Portable install: swap the binary underneath ourselves and relaunch.
-    let staged: PathBuf = dir.join(".MusicSeeker.new");
-    download(&format!("{RELEASES}/MusicSeeker-linux"), &staged)?;
-
-    let meta = fs::metadata(&staged).map_err(|e| e.to_string())?;
-    if meta.len() < 1_000_000 {
-        let _ = fs::remove_file(&staged);
-        return Err("Downloaded file is too small to be the app — aborting".into());
-    }
+    let staged = dir.join(".MusicSeeker.new");
+    update::fetch("MusicSeeker-linux", &staged, &report)?;
     fs::set_permissions(&staged, fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
     // Same directory, so this is an atomic replace on one filesystem.
     fs::rename(&staged, &exe).map_err(|e| format!("Could not replace the app: {e}"))?;
 
-    relaunch_after_exit(&exe)?;
+    let start = format!("exec {}", update::quoted(&exe));
+    update::relaunch(&tmp_dir, &update::relaunch_script(std::process::id(), None, &start))?;
     std::process::exit(0);
 }
 
@@ -294,57 +274,32 @@ fn try_spawn(program: &str, args: &[&str]) -> bool {
     Command::new(program).args(args).spawn().is_ok()
 }
 
-/// curl rather than an HTTP crate: it is already how the macOS updater fetches,
-/// and it keeps the dependency list unchanged.
-#[cfg(target_os = "linux")]
-fn download(url: &str, dest: &std::path::Path) -> Result<(), String> {
-    // Bound to a String first: an array literal must be homogeneous, and
-    // `&dest.to_string_lossy()` is `&Cow<str>`, not `&str`.
-    let dest_arg = dest.to_string_lossy().to_string();
-    let out = Command::new("curl")
-        .args(["-fSL", "-o", dest_arg.as_str(), url])
-        .output()
-        .map_err(|e| format!("Download failed: {e}"))?;
-    if !out.status.success() {
-        return Err(format!(
-            "Download failed: {}",
-            String::from_utf8_lossy(&out.stderr)
-        ));
-    }
-    Ok(())
+/// Tell the page how far the update is (static/js/appupdate.js). Plain script rather than
+/// an event: listening to events would need another permission on every configured server.
+#[cfg(desktop)]
+fn report_update(window: &tauri::WebviewWindow, pct: u8, text: &str) {
+    let text = serde_json::Value::from(text);
+    let _ = window.eval(&format!(
+        "window._appUpdateProgress && window._appUpdateProgress({pct}, {text})"
+    ));
 }
 
-/// Wait for this process to exit, then start the (already replaced) binary.
-#[cfg(target_os = "linux")]
-fn relaunch_after_exit(exe: &std::path::Path) -> Result<(), String> {
-    use std::io::Write;
-    let script = std::env::temp_dir().join("musicseeker-relaunch.sh");
-    let mut f = std::fs::File::create(&script).map_err(|e| e.to_string())?;
-    write!(
-        f,
-        "#!/bin/bash
-while kill -0 {} 2>/dev/null; do sleep 0.5; done
-exec '{}'
-",
-        std::process::id(),
-        exe.to_string_lossy()
-    )
-    .map_err(|e| e.to_string())?;
-    let script_arg = script.to_string_lossy().to_string();
-    let _ = Command::new("chmod").args(["+x", script_arg.as_str()]).status();
-    Command::new("/bin/bash")
-        .arg(&script_arg)
-        .spawn()
-        .map_err(|e| format!("Could not schedule the relaunch: {e}"))?;
-    Ok(())
-}
-
-
+/// Hand a release download to the system browser.
+///
+/// `window.location.href = <binary url>` is what the web app used to do, and it
+/// cannot work inside a webview: there is no download manager, so it either does
+/// nothing or navigates the app away from itself. The clipboard fallback was
+/// gated to Android, which left desktop users with a button that silently did
+/// nothing.
+///
+/// Restricted to this project's release URLs on purpose. Any origin holding IPC
+/// can call this, so it must not become a general "open any URL" primitive.
 #[cfg(desktop)]
 #[tauri::command]
 fn open_external(url: String) -> Result<(), String> {
     const RELEASES: &str = "https://github.com/lucashanak/music-seeker/releases/";
-    if !url.starts_with(RELEASES) {
+    // ".." would leave the project again on GitHub's side.
+    if !url.starts_with(RELEASES) || url.contains("..") || url.contains('%') {
         return Err("Refusing to open a URL outside the project's releases".into());
     }
     #[cfg(target_os = "macos")]
@@ -362,90 +317,56 @@ fn open_external(url: String) -> Result<(), String> {
 }
 
 
+/// In-app update for macOS: the DMG of the latest release, copied beside the installed app and
+/// swapped by rename. Older pages pass a `url`; it is ignored, the file is chosen here.
 #[cfg(desktop)]
-#[tauri::command]
-async fn install_macos_update(url: String) -> Result<String, String> {
-    use std::fs;
-    use std::io::Write;
-    use std::path::PathBuf;
+#[tauri::command(async)]
+fn install_macos_update(window: tauri::WebviewWindow) -> Result<String, String> {
+    use std::path::Path;
 
-    let tmp_dir = std::env::temp_dir().join("musicseeker-update");
-    fs::create_dir_all(&tmp_dir).map_err(|e| e.to_string())?;
+    let _running = update::Running::start()?;
+    let tmp_dir = update::work_dir()?;
+    let dmg = tmp_dir.join("MusicSeeker.dmg");
+    update::fetch("MusicSeeker.dmg", &dmg, &|pct, text| report_update(&window, pct, text))?;
 
-    // Download DMG
-    let dmg_path = tmp_dir.join("MusicSeeker.dmg");
-    let output = Command::new("curl")
-        .args(["-fSL", "-o", dmg_path.to_str().unwrap(), &url])
+    let out = Command::new("hdiutil")
+        .args(["attach", "-nobrowse", "-readonly"])
+        .arg(&dmg)
         .output()
-        .map_err(|e| format!("Download failed: {}", e))?;
-    if !output.status.success() {
-        return Err(format!("Download failed: {}", String::from_utf8_lossy(&output.stderr)));
-    }
-
-    // Mount DMG silently
-    let output = Command::new("hdiutil")
-        .args(["attach", "-nobrowse", dmg_path.to_str().unwrap()])
-        .output()
-        .map_err(|e| format!("Mount failed: {}", e))?;
-    let attach_output = String::from_utf8_lossy(&output.stdout);
-    let mount_point = attach_output
+        .map_err(|e| format!("Mount failed: {e}"))?;
+    let mount_point = String::from_utf8_lossy(&out.stdout)
         .lines()
-        .filter_map(|line| {
-            let idx = line.find("/Volumes/")?;
-            Some(line[idx..].trim().to_string())
-        })
+        .filter_map(|line| line.find("/Volumes/").map(|i| line[i..].trim().to_string()))
         .last()
-        .ok_or("Could not find mount point in hdiutil output")?;
+        .ok_or_else(|| format!("Mount failed: {}", String::from_utf8_lossy(&out.stderr).trim()))?;
 
-    // Find .app bundle
-    let entries = fs::read_dir(&mount_point).map_err(|e| e.to_string())?;
-    let app_bundle = entries
-        .filter_map(|e| e.ok())
-        .find(|e| e.file_name().to_string_lossy().ends_with(".app"))
-        .ok_or("No .app found in DMG")?;
-    let app_name = app_bundle.file_name();
-    let dest = PathBuf::from("/Applications").join(&app_name);
+    let installed = install_from_dmg(Path::new(&mount_point));
+    let _ = Command::new("hdiutil").args(["detach", mount_point.as_str(), "-quiet"]).status();
+    let installed = installed?;
 
-    // Copy to /Applications with ditto (atomic overwrite)
-    let status = Command::new("ditto")
-        .args([app_bundle.path().to_str().unwrap(), dest.to_str().unwrap()])
-        .status()
-        .map_err(|e| format!("Copy failed: {}", e))?;
-    if !status.success() {
-        let _ = Command::new("hdiutil").args(["detach", &mount_point, "-quiet"]).status();
-        return Err("ditto copy failed".to_string());
-    }
-
-    // Remove quarantine attribute
-    let _ = Command::new("xattr")
-        .args(["-cr", dest.to_str().unwrap()])
-        .status();
-
-    // Detach DMG
-    let _ = Command::new("hdiutil")
-        .args(["detach", &mount_point, "-quiet"])
-        .status();
-
-    // Create relaunch script
-    let pid = std::process::id();
-    let script_path = tmp_dir.join("relaunch.sh");
-    let mut script = fs::File::create(&script_path).map_err(|e| e.to_string())?;
-    write!(
-        script,
-        "#!/bin/bash\nwhile kill -0 {} 2>/dev/null; do sleep 0.5; done\nopen '{}'\n",
-        pid,
-        dest.to_str().unwrap()
-    )
-    .map_err(|e| e.to_string())?;
-
-    // Make executable and launch
-    let _ = Command::new("chmod").args(["+x", script_path.to_str().unwrap()]).status();
-    let _ = Command::new("/bin/bash")
-        .arg(script_path.to_str().unwrap())
-        .spawn();
-
-    // Exit process — relaunch script will open new version
+    let start = format!("open {}", update::quoted(&installed.app));
+    let script = update::relaunch_script(std::process::id(), installed.replaced.as_deref(), &start);
+    update::relaunch(&tmp_dir, &script)?;
     std::process::exit(0);
+}
+
+#[cfg(desktop)]
+fn install_from_dmg(volume: &std::path::Path) -> Result<update::Installed, String> {
+    let bundle = std::fs::read_dir(volume)
+        .map_err(|e| e.to_string())?
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|x| x == "app"))
+        .ok_or("No .app found in the DMG")?;
+    let exe = std::env::current_exe().map_err(|e| format!("Cannot locate the app: {e}"))?;
+    update::swap_bundle(&bundle, &update::installed_app(&exe), &|from, to| {
+        let out = Command::new("ditto").arg(from).arg(to).output().map_err(|e| e.to_string())?;
+        if !out.status.success() {
+            return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+        }
+        let _ = Command::new("xattr").arg("-cr").arg(to).status();
+        Ok(())
+    })
 }
 
 /// Keep the display on (`on`) or let it sleep again. Off the main thread: on Linux

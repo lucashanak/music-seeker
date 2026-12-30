@@ -118,7 +118,8 @@ export async function serveWorktree(context, root, opts = {}) {
   // scripts/build-index.sh — jinak dostane stránka starý shell a nová značka
   // v něm nebude.
   const index = path.join(root, 'static', 'index.html');
-  await context.route(URL + '/', async (route) => {
+  // I s parametry: aplikace otevírají `/?app_version=…`.
+  await context.route((u) => u.href.startsWith(URL + '/') && u.pathname === '/', async (route) => {
     if (route.request().resourceType() !== 'document' || !fs.existsSync(index)) return route.continue();
     const body = fs.readFileSync(index, 'utf8').replace(/__CACHE_BUST__/g, stamp);
     podano.push('index.html');
