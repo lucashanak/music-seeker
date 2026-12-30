@@ -1427,7 +1427,7 @@ function renderDevicesPanel() {
   if (!ids.length) {
     html += '<div class="remote-device-row"><div class="rdr-info"><div class="rdr-track">No devices found</div></div></div>';
   }
-  // This device first, then the ones online (latest report first); the offline ones
+  // This device first, then the ones online (by name); the offline ones
   // are folded under "Offline (n)" and can be forgotten.
   const ord = orderDevices(devices, store.deviceId);
   const rowIds = [...(ord.self ? [ord.self] : []), ...ord.online, ...(_offlineOpen ? ord.offline : [])];

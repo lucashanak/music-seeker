@@ -31,13 +31,16 @@ export function deviceLabel(dev, id) {
   return d.name || d.label || `Device ${String(id || '').slice(0, 6)}`;
 }
 
-/** This device first, then devices online (most recently reporting first), then the
- *  offline ones — those are folded away in the popover. */
+/** This device first, then devices online by name, then the offline ones (last seen first,
+ *  folded away in the popover). Never order the online ones by `updated_at`: each reports
+ *  every few seconds, so the rows kept changing places under the finger. */
 export function orderDevices(devices, thisId) {
   const all = devices || {};
   const ids = Object.keys(all);
   const t = (id) => Number((all[id] || {}).updated_at) || 0;
-  const online = ids.filter((id) => id !== thisId && all[id] && all[id].online).sort((a, b) => t(b) - t(a));
+  const byName = (a, b) => deviceLabel(all[a], a).localeCompare(deviceLabel(all[b], b), undefined, { numeric: true })
+    || (a < b ? -1 : 1);
+  const online = ids.filter((id) => id !== thisId && all[id] && all[id].online).sort(byName);
   const offline = ids.filter((id) => id !== thisId && !(all[id] && all[id].online)).sort((a, b) => t(b) - t(a));
   return { self: ids.includes(thisId) ? thisId : null, online, offline };
 }

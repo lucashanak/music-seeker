@@ -18,15 +18,18 @@ test('a row is called by its Settings name, else its label, else the id', () => 
   assert.equal(deviceLabel({}, '3f9a1c77-x'), 'Device 3f9a1c');
 });
 
-test('this device first, online by latest report, offline apart', () => {
+test('this device first, online by name whoever reported last, offline apart', () => {
   const devs = {
     a: { online: false, updated_at: 50 },
     me: { online: true, updated_at: 1 },
-    b: { online: true, updated_at: 10 },
-    c: { online: true, updated_at: 30 },
+    b: { online: true, updated_at: 10, name: 'Phone' },
+    c: { online: true, updated_at: 30, name: 'Tablet' },
+    e: { online: true, updated_at: 20, name: 'Phone' },
     d: { online: false, updated_at: 90 },
   };
-  assert.deepEqual(orderDevices(devs, 'me'), { self: 'me', online: ['c', 'b'], offline: ['d', 'a'] });
+  assert.deepEqual(orderDevices(devs, 'me'), { self: 'me', online: ['b', 'e', 'c'], offline: ['d', 'a'] });
+  devs.c.updated_at = 5; devs.e.updated_at = 99;
+  assert.deepEqual(orderDevices(devs, 'me').online, ['b', 'e', 'c'], 'a report moves nothing');
   assert.deepEqual(orderDevices({}, 'me'), { self: null, online: [], offline: [] });
 });
 
