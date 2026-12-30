@@ -142,8 +142,9 @@
 /* The seek bar itself gets 200px; the two times beside it take the rest. */
 @media (min-width: 641px) { .player-bar .player-progress-wrap { min-width: 284px; } }
 @media (min-width: 641px) and (max-width: 767px) {
-  .player-bar .player-progress-wrap { min-width: 200px; }
+  .player-bar .player-progress-wrap { min-width: 190px; }
   .player-bar .player-time { display: none; }
+  .player-bar #playerSourceBadge, .player-bar .prefetch-status { display: none !important; }   /* the artist needs the row */
   .fp-controls { gap: 10px; }
 }
 @media (max-width: 640px) {
@@ -299,6 +300,7 @@
   .song-list .song-row.card :is(.card-play-btn, .card-addpl-btn, .like-btn) { position: relative; inset: auto; }
   .song-list .song-row .like-btn::after,
   .card-play-btn::after, .card-dl-btn::after, .card-radio-btn::after, .card-addpl-btn::after { content: ''; position: absolute; inset: -4px; }
+  .card-dl-btn::after { inset: -5px; }   /* counted from inside its border */
   /* The same for two text buttons that are lower than a finger. */
   .section-showall, .tag-back-btn { position: relative; }
   .section-showall::after { content: ''; position: absolute; inset: -9px -6px; }

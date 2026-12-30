@@ -160,7 +160,7 @@ body.player-active .player-bar { display: flex; }
 .fp-vol-wrap svg { width: 18px; height: 18px; color: var(--text-muted); flex-shrink: 0; }
 .fp-vol { flex: 1; min-width: 0; height: 4px; accent-color: var(--accent); cursor: pointer; }
 /* Clear of the screen edge: the system gesture area is there. */
-.fp-cast-vol { display: flex; align-items: center; gap: 10px; padding: 0 24px calc(20px + env(safe-area-inset-bottom, 0px)); flex-shrink: 0; width: 100%; box-sizing: border-box; }
+.fp-cast-vol { display: flex; align-items: center; gap: 10px; padding: 0 24px calc(28px + env(safe-area-inset-bottom, 0px)); flex-shrink: 0; width: 100%; box-sizing: border-box; }
 .fp-cast-vol svg { flex-shrink: 0; color: var(--accent); }
 .fp-cast-vol .fp-vol { flex: 1; }
 

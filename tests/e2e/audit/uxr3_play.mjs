@@ -55,6 +55,9 @@ async function run(vp) {
     await page.evaluate(async () => {
       const src = document.querySelector('script[src*="/static/js/app.js"]').src;
       window.__t = { store: (await import(src.replace('app.js', 'store.js'))).store };
+      // The page signed in before the routes above, so its live event stream would overwrite a plain value.
+      const fake = { 'uxr3-kitchen': { name: 'Kitchen', online: true, updated_at: Date.now() / 1000 } };
+      Object.defineProperty(window.__t.store, 'remoteDevices', { get: () => fake, set() {} });
     });
 
     // ── Play on… ──

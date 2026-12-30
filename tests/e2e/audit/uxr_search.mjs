@@ -216,6 +216,7 @@ async function run(vp) {
       await page.waitForSelector('#tagResults .card[data-item]'); await wait(800);
       const aria = await page.evaluate(() => document.querySelector('#tagFilter').getAttribute('aria-label'));
       check('SEARCH-6 the filter has a name', !!aria, String(aria));
+      await page.evaluate(() => { const f = document.querySelector('#tagFilter'); if (!f.offsetParent) document.querySelector('[aria-controls][aria-expanded="false"][id^=tag]')?.click(); }); await wait(300);   // folded on a phone
       await page.fill('#tagFilter', 'kizomba'); await wait(300);
       const e = await page.evaluate(() => {
         const box = document.querySelector('#tagFilterEmpty');
