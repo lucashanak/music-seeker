@@ -6,6 +6,52 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="theme-color" content="#0a0a0f">
 <title>MusicSeeker</title>
+<script>
+// Start-up guard. About 3 % of page loads over the public domain never started: one
+// request out of ~120 failed or hung, and a failed module is never asked for again by the
+// same page. Before the stylesheets on purpose: a hanging one blocks every later script.
+// app.js sets __msBooted. At most two reloads in a row, then a button.
+(function () {
+  var KEY = 'ms_boot_reloads', IDLE_MS = 12000, done = false, seen = -1, since = Date.now();
+  function tries() { try { return +sessionStorage.getItem(KEY) || 0; } catch (e) { return 2; } }
+  function again(why) {
+    if (done || window.__msBooted) return;
+    done = true;
+    var n = tries();
+    if (n < 2) {
+      try { sessionStorage.setItem(KEY, n + 1); } catch (e) {}
+      console.warn('start-up: ' + why + ', reloading');
+      setTimeout(function () { location.reload(); }, n * 1500);
+      return;
+    }
+    try { sessionStorage.removeItem(KEY); } catch (e) {}
+    var b = document.createElement('button');
+    b.id = 'bootRetry';
+    b.textContent = 'MusicSeeker did not load. Tap to try again';
+    b.style.cssText = 'position:fixed;z-index:99999;left:16px;right:16px;top:40%;padding:18px;font:600 16px sans-serif;border:0;border-radius:12px;background:#a2e640;color:#000';
+    b.onclick = function () { location.reload(); };
+    (document.body || document.documentElement).appendChild(b);
+  }
+  addEventListener('error', function (e) {
+    var t = e.target;
+    if (!t || t === window) return;
+    if (t.tagName === 'SCRIPT' && t.type === 'module') again('a module failed');
+    else if (t.tagName === 'LINK' && /\/static\/css\//.test(t.href) && !t.dataset.retry) {
+      var l = t.cloneNode();
+      l.dataset.retry = '1';
+      l.href = t.href + '&retry=1';
+      t.after(l);
+    }
+  }, true);
+  // Nothing new has arrived for a while: a slow line keeps finishing files and is left alone.
+  var timer = setInterval(function () {
+    if (window.__msBooted) { clearInterval(timer); try { sessionStorage.removeItem(KEY); } catch (e) {} return; }
+    var n = performance.getEntriesByType('resource').length;
+    if (n !== seen || document.hidden || !navigator.onLine) { seen = n; since = Date.now(); return; }
+    if (Date.now() - since > IDLE_MS) { clearInterval(timer); again('nothing arrived for 12 s'); }
+  }, 1000);
+})();
+</script>
 <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=__CACHE_BUST__">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">

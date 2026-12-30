@@ -92,3 +92,4 @@ initVirtualKeyboard();
 
 // Auth init last (triggers initApp which depends on everything above)
 initAuth();
+window.__msBooted = true;   // the start-up guard in the page head stands down
