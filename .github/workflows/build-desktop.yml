@@ -171,6 +171,27 @@ jobs:
           hdiutil detach "$MNT"
           exit $STATUS
 
+      # Trial builds only: the real app, on a real Mac, has to open the page from its own server.
+      - name: Start the app
+        if: needs.version.outputs.trial == 'true'
+        timeout-minutes: 6
+        run: bash tests/e2e/audit/offline_mac.sh desktop/src-tauri/target/release/bundle/dmg/MusicSeeker.dmg "$RUNNER_TEMP/shots"
+
+      - name: Start the previous trial
+        if: always() && needs.version.outputs.trial == 'true'
+        continue-on-error: true
+        timeout-minutes: 4
+        run: |
+          curl -sLo "$RUNNER_TEMP/prev.dmg" https://github.com/lucashanak/music-seeker/releases/download/offline-trial-1/MusicSeeker-Offline.dmg
+          bash tests/e2e/audit/offline_mac.sh "$RUNNER_TEMP/prev.dmg" "$RUNNER_TEMP/shots/prev"
+
+      - name: Upload screenshots
+        if: always() && needs.version.outputs.trial == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-shots
+          path: ${{ runner.temp }}/shots
+
       - name: Compute SHA-256
         id: sha_dmg
         run: |
@@ -518,6 +539,13 @@ jobs:
           printf '%s\n' '<?xml version="1.0" encoding="utf-8"?>' '<network-security-config>' '    <domain-config cleartextTrafficPermitted="true"><domain includeSubdomains="false">127.0.0.1</domain></domain-config>' '</network-security-config>' > "$RES/xml/network_security.xml"
           sed -i 's|<application|<application android:networkSecurityConfig="@xml/network_security"|' "$MANIFEST"
           grep -q 'networkSecurityConfig' "$MANIFEST"
+
+          # Stored music and the database with the sign-in stay on the device: Android would put
+          # them in the owner's cloud backup (25 MB in all, so the music would also crowd out the rest).
+          printf '%s\n' '<?xml version="1.0" encoding="utf-8"?>' '<full-backup-content>' '    <exclude domain="root" path="offline" />' '</full-backup-content>' > "$RES/xml/backup_rules.xml"
+          printf '%s\n' '<?xml version="1.0" encoding="utf-8"?>' '<data-extraction-rules>' '    <cloud-backup><exclude domain="root" path="offline" /></cloud-backup>' '    <device-transfer><exclude domain="root" path="offline" /></device-transfer>' '</data-extraction-rules>' > "$RES/xml/data_extraction_rules.xml"
+          sed -i 's|<application|<application android:fullBackupContent="@xml/backup_rules" android:dataExtractionRules="@xml/data_extraction_rules"|' "$MANIFEST"
+          grep -q 'dataExtractionRules' "$MANIFEST"
 
           # FileProvider paths config
           mkdir -p "$RES/xml"
