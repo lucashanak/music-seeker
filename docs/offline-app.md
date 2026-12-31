@@ -25,3 +25,16 @@ Trial app = own identifier/name beside the current one, published as a PRERELEAS
    - playable(item) = offline file or prefetched blob; both engines skip unplayable rows while offline (also in the browser, from prefetched blobs).
 4. **Apps** `lib.rs`: start local server, open `http://127.0.0.1:<port>/__local/enter?...`; fallback to the server URL when it does not come up or offline mode is switched off (command `set_offline_mode`).
    Android: cleartext to 127.0.0.1 only; macOS: NSAllowsLocalNetworking.
+
+## As built
+
+- **First start:** the app opens the server's page; after sign-in that page passes its localStorage to the shell
+  (`offline_handover`), which starts the local server and moves the window there. Later starts go straight to the local
+  address. If the local server does not start, or offline mode is off, the app opens the server directly.
+- **Ports:** 17620-17622 regular app, 17640-17642 trial app. Below 32768, outside the range lent to outgoing connections.
+- **Data:** one folder per server address, so typing in another one deletes nothing. `signed-out` in it tells the next direct
+  page to drop its old sign-in.
+- **Edits:** sent as they were until confirmed (`edits::to_send`), later changes follow as the next edit (`edits::merged`).
+  An edit the server refuses is kept as a new playlist "… (offline)".
+- **While a track plays its source does not change**, even when a download or another quality of it arrives.
+- **Server load:** `/api/offline/audio` never asks YouTube, two builds at a time, a 200 MB cache of its own, page cache dropped.
