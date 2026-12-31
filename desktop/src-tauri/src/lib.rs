@@ -80,6 +80,7 @@ fn grant_ipc<R: tauri::Runtime>(app: &tauri::AppHandle<R>, name: &str, url: &str
         .permission("allow-set-keep-awake")
         .permission("allow-offline-mode")
         .permission("allow-offline-handover")
+        .permission("allow-offline-signed-out")
         .permission("allow-set-offline-mode");
     #[cfg(target_os = "linux")]
     {
