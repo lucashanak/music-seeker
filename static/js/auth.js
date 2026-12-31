@@ -19,6 +19,8 @@ export async function checkVersion() {
   try {
     const r = await fetch('/api/version');
     const d = await r.json();
+    // An error answer has no version; taking that for a new one reloaded the page for ever.
+    if (!r.ok || !d.version) return;
     // The version this page is talking to (SHELL-15): Settings › App only ever
     // showed the downloadable app's release, so a bug report could not say what ran.
     const sv = $('#serverVersion');
@@ -63,6 +65,8 @@ export async function logout() {
   if (store.jobsInterval) clearInterval(store.jobsInterval);
   if (store.streamTokenInterval) { clearInterval(store.streamTokenInterval); store.streamTokenInterval = null; }
   try { stopRemote(); } catch {}
+  // The app's local server forgets the session too (it downloads with it in the background).
+  if (window.__msLocal) { try { await fetch('/__local/logout', { method: 'POST' }); } catch {} }
   try {
     Object.keys(localStorage).forEach(k => {
       if (USER_KEYS.includes(k) || USER_KEY_PREFIXES.some(pre => k.startsWith(pre))) localStorage.removeItem(k);
@@ -208,6 +212,7 @@ export async function initApp() {
     _showConnecting();
     await checkVersion();   // the one at page load failed along with /me
   }
+  import('./offline.js').then((m) => m.handOver()).catch(() => {});   // the installed app only
   // From here on nothing is retried: this part starts timers, SSE and the queue restore,
   // and must run once. A failure in it leaves the app open.
   try {

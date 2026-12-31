@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-reset-server-url"
+description = "Enables the reset_server_url command without any pre-configured scope."
+commands.allow = ["reset_server_url"]
+
+[[permission]]
+identifier = "deny-reset-server-url"
+description = "Denies the reset_server_url command without any pre-configured scope."
+commands.deny = ["reset_server_url"]

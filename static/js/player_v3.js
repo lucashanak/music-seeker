@@ -2,6 +2,7 @@
 // Drop-in replacement for player.js — same exports, same API.
 
 import { store, remoteTrack, playsElsewhere } from './store.js';
+import { playable, limited, isLocal, nextInOrder } from './offlinestate.js';
 import { $, $$, fmtTime, showToast, setArt} from './utils.js';
 import { apiJson, refreshStreamToken, streamToken, freshStreamToken, mixPlayUrl, MIX_TOKEN_MAX_AGE_MS, freshStreamTokenWithin } from './api.js';
 import { mixLog, watchMixSrc, watchMixEvents } from './mixlog.js';
@@ -117,12 +118,10 @@ function _upcomingIdx() {
   // index may name another track, and the commit would then pick afresh.
   if (_smartOn() && _predictedNextIdx != null && _predictedNextIdx >= 0
       && _predictedNextIdx < q.length && _predictedNextIdx !== i
-      && _smartKey(q[_predictedNextIdx]) === _predictedNextKey) {
+      && _smartKey(q[_predictedNextIdx]) === _predictedNextKey && playable(q[_predictedNextIdx])) {
     return _predictedNextIdx;
   }
-  if (i + 1 < q.length) return i + 1;
-  if (store.repeatMode === 'all' && q.length > 1) return 0;
-  return null;
+  return nextInOrder(q, i, store.repeatMode === 'all');
 }
 function _upcomingItem() {
   const idx = _upcomingIdx();
@@ -144,7 +143,7 @@ function _canAdvance() {
   if (_deskForcedIdx() != null) return true;
   if (store.shuffleEnabled && store.playerQueue.length > 1) return peekShuffleNext() != null;
   if (_djSetting('smart_queue', 'off') !== 'off') return true; // may pick an unplayed earlier track
-  return store.playerIndex < store.playerQueue.length - 1;
+  return nextInOrder(store.playerQueue, store.playerIndex, false) != null;
 }
 // Shuffle: tell prefetch the real running order, so its look-ahead window and its
 // eviction follow the permutation instead of the queue's storage order.
@@ -861,7 +860,8 @@ function _stallWatchdog() {
     console.warn(`[DJ guard] active deck frozen at ${t.toFixed(1)}s (readyState=${deck.readyState}) — advancing`);
   }
   // Not a user skip: 'error' is neither throttled nor recorded as a dislike.
-  if (navigator.onLine === false) return; // no network at all — skipping would only burn the queue
+  // No network and nothing here to go to: skipping would only burn the queue.
+  if (limited() && !playable(_upcomingItem())) return;
   nextTrack({ reason: 'error' });
 }
 
@@ -1986,6 +1986,7 @@ function _skipAfterError(errCode) {
   const _generic = _errStreak > 1 ? `Stream error${_codeTxt}, retrying in ${Math.round(delay / 1000)}s...` : `Stream error${_codeTxt}, skipping...`;
   // The audio element only says "error"; for a streamed mix the server knows why (429, 502, 503).
   if (failedItem && failedItem.mix_url) explainMixFailure(failedItem, _generic);
+  else if (limited() && failedItem && !playable(failedItem)) showToast(`Not on this device: ${_decodeEntities(failedItem.name || '')}`);
   else showToast(_generic);
   if (localStorage.getItem('ms_dj_debug')) console.warn(`[DJ guard] load failed (streak ${_errStreak}) — next attempt in ${delay}ms`);
   _errRetryTimer = setTimeout(() => {
@@ -1995,7 +1996,12 @@ function _skipAfterError(errCode) {
     // The user moved on by hand in the meantime (a queue row, a new playlist) —
     // that playback is theirs; skipping now would drop the track they just chose.
     if (store.playerIndex !== failedIdx || store.playerQueue[failedIdx] !== failedItem) return;
-    if (navigator.onLine === false) { loadAndPlay(); return; } // offline: same track again
+    // No connection: on to a track that is here; with none, a browser tab asks for the same
+    // one again until the network returns, and the app stops.
+    if (limited() && !(_canAdvance() && playable(_upcomingItem()))) {
+      if (!isLocal()) { loadAndPlay(); return; }
+      _errStreak = 0; _noNextTrack(); return;
+    }
     nextTrack({ reason: 'error' });
   }, delay);
 }
@@ -2559,7 +2565,7 @@ function _nextTrackInQueue() {
           && _predictedNextIdx >= 0 && _predictedNextIdx < store.playerQueue.length
           && _predictedNextIdx !== store.playerIndex) {
         const cand = store.playerQueue[_predictedNextIdx];
-        if (cand && _smartKey(cand) === _predictedNextKey) smartIdx = _predictedNextIdx;
+        if (cand && _smartKey(cand) === _predictedNextKey && playable(cand)) smartIdx = _predictedNextIdx;
       }
       if (smartIdx == null) {
         // Prediction rejected → recompute. Any _inDjData warmed for the predicted (now
@@ -2591,12 +2597,13 @@ function _nextTrackInQueue() {
     // Smart returned null (or smart is off). If a forward track exists, advance
     // sequentially as before. Otherwise (last index) fall through to the same
     // repeat-all / radio / rec terminal handling the non-smart path uses.
-    if (store.playerIndex < store.playerQueue.length - 1) {
+    const following = nextInOrder(store.playerQueue, store.playerIndex, false);
+    if (following != null) {
       // M(#12): in smart mode, mark the outgoing track played even on the SEQUENTIAL
       // fallback (pickSmartNext returned null) — otherwise the energy-arc clock stalls
       // and an already-heard track can be re-selected later. Don't mark when smart is off.
       if (smartMode !== 'off') markPlayed(store.playerQueue[store.playerIndex]);
-      store.playerIndex++;
+      store.playerIndex = following;
       loadAndPlay();
       return;
     }
@@ -2610,7 +2617,13 @@ function _nextTrackInQueue() {
 // repeat-all wrap, radio auto-fill, or virtual recommendations. Extracted so both the
 // non-smart last-index path and the smart-returned-null last-index path share it.
 function _nextTrackTerminal() {
-  if (store.repeatMode === 'all') {
+  if (limited() && isLocal()) {
+    // More music would have to come from the server.
+    const at = store.repeatMode === 'all' ? nextInOrder(store.playerQueue, -1, false) : null;
+    if (at == null) { _noNextTrack(); return; }
+    store.playerIndex = at;
+    loadAndPlay();
+  } else if (store.repeatMode === 'all') {
     store.playerIndex = 0;
     loadAndPlay();
   } else if (store.radioMode && store.radioLoading) {

@@ -11,6 +11,7 @@ import { mountEnergySort, applyEnergySort, renderEnergySummary, clearEnergySumma
 import { attachContextMenu, buildActionsFor, showContextMenu, wasLongPress, makeKebabButton, playNext } from './contextmenu.js';
 import { getPlayerModule } from './player_active.js';
 import { loadLikes, getLikedTracks, likedCount } from './likes.js';
+import { menuActions as offlineActions, available as offlineAvailable } from './offline.js';
 import { playlistMenuActions } from './libmenu.js';
 import { addOutsidePlaylist, remoteDeviceName } from './queue.js';
 import { icon } from './icons.js';
@@ -453,6 +454,7 @@ function _playlistActions(pl, inHero) {
     duplicate: () => _duplicateLibPlaylist(pl),
     merge: () => _mergeIntoLibPlaylist(pl),
     share: () => _exportLibPlaylist(pl),
+    offline: offlineActions('playlist', pl),
     remove: () => (inHero ? _deleteOpenLibPlaylist() : _deleteLibraryPlaylist(pl)),
   }, { inHero });
 }
@@ -548,7 +550,7 @@ function _restoreLibraryGrid() {
 // ── Playlist Detail ──
 // `again` = { name }: opened by the router on the entry it had before a reload.
 export async function loadLibraryDetail(id, again) {
-  currentLibPlaylistId = id;
+  currentLibPlaylistId = id; store.openLibPlaylistId = id;
   // A reload of the open detail keeps its history entry: a second one is a dead Back.
   const reload = _visible('#libraryDetail');
   $('#libraryList').style.display = 'none';
@@ -1137,7 +1139,7 @@ function _initBpmFilter(playlistId) {
 export function closeLibraryDetail(fromPopstate) {
   $('#libraryDetail').style.display = 'none';
   $('#libraryList').style.display = '';
-  currentLibPlaylistId = null;
+  currentLibPlaylistId = null; store.openLibPlaylistId = null;
   if (!fromPopstate) historyBack();
   if (_gridDirty) _quietReloadGrid();
 }
@@ -1685,6 +1687,10 @@ export function init() {
   // Everything else the hero used to spell out, behind one ⋯ button.
   const heroActions = $('#libHeroActions');
   if (heroActions) heroActions.appendChild(makeKebabButton(_libPlaylistMenu, { className: 'kebab-hero' }));
+
+  // Liked Songs has one thing of its own there: offline, in the installed app.
+  const likedActions = $('#likedSongsDetail .playlist-hero-actions');
+  if (likedActions && offlineAvailable()) likedActions.appendChild(makeKebabButton(() => ({ title: 'Liked Songs', actions: offlineActions('liked', {}) }), { className: 'kebab-hero' }));
 
   $('#libraryTracks').addEventListener('ms-tempo-filter', _dropHiddenSelection);
 

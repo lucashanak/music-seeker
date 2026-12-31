@@ -29,6 +29,7 @@ export function playlistMenuActions(h, opts = {}) {
     { label: 'Duplicate…', icon: icon('duplicate'), onClick: h.duplicate },
     { label: 'Merge in…', icon: icon('merge'), onClick: h.merge },
     { label: 'Share for Spotify…', icon: icon('share'), onClick: h.share },
+    ...(h.offline || []),
     { divider: true },
     { label: 'Delete playlist', icon: icon('trash'), danger: true, onClick: h.remove },
   );

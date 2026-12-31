@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-offline-mode"
+description = "Enables the set_offline_mode command without any pre-configured scope."
+commands.allow = ["set_offline_mode"]
+
+[[permission]]
+identifier = "deny-set-offline-mode"
+description = "Denies the set_offline_mode command without any pre-configured scope."
+commands.deny = ["set_offline_mode"]

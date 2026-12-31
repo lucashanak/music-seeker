@@ -43,6 +43,7 @@ export function renderCollRows(container, items, opts = {}) {
     const row = document.createElement('div');
     row.className = 'coll-row';
     row.dataset.collIdx = String(i);
+    if (it.id) row.dataset.collId = String(it.id);   // offline.js: its counter
     const src = opts.thumb ? opts.thumb(it) : '';
     const meta = opts.meta ? opts.meta(it) : '';
     row.innerHTML = `

@@ -19,6 +19,9 @@ fn main() {
                 "reset_server_url",
                 "current_server_url",
                 "set_keep_awake",
+                "offline_mode",
+                "offline_handover",
+                "set_offline_mode",
             ]),
         ),
     )

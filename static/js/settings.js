@@ -1024,7 +1024,7 @@ export function init() {
     const btn = $('#spotifyOAuth');
     btn.disabled = true;
     try {
-      const data = await apiJson('/api/spotify/auth-url?origin=' + encodeURIComponent(window.location.origin));
+      const data = await apiJson('/api/spotify/auth-url?origin=' + encodeURIComponent((window.__msLocal && window.__msLocal.server) || window.location.origin));
       window.location.href = data.url;
     } catch (e) {
       $('#spotifyOAuthStatus').textContent = e.message || 'Failed';

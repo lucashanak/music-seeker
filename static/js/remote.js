@@ -304,7 +304,8 @@ async function connectSSE() {
     const url = `/api/remote/events?token=${encodeURIComponent(token)}`
       + `&device_id=${encodeURIComponent(store.deviceId)}`
       + `&tab_id=${encodeURIComponent(store.tabId)}`;
-    const es = new EventSource(url);
+    const at = window.__msLocal && window.__msLocal.events;   // the app's local server: see offlinestate/prefetch
+    const es = at ? new EventSource(at + url, { withCredentials: true }) : new EventSource(url);
     // A reconnect that raced this one left a live stream nobody would ever close.
     const prev = store.remoteEventSource;
     if (prev && prev !== _retiring) { try { prev.close(); } catch {} }

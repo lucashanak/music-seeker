@@ -17,6 +17,9 @@
     "allow-set-server-url",
     "allow-reset-server-url",
     "allow-current-server-url",
-    "allow-set-keep-awake"
+    "allow-set-keep-awake",
+    "allow-offline-mode",
+    "allow-offline-handover",
+    "allow-set-offline-mode"
   ]
 }

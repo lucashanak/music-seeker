@@ -2,12 +2,17 @@
 // 2 concurrent downloads, priority queue, progress tracking.
 
 import { store } from './store.js';
+import { onFetched, limited, isLocal, isStored } from './offlinestate.js';
 import { refreshStreamToken, streamToken } from './api.js';
 
 const _cache = new Map();       // "artist:name" → { blobUrl, size }
 const _fetching = new Map();    // key → { priority, controller, progress }
 const MAX_CONCURRENT = 3;
 const IDLE_ABORT_MS = 30000;
+// Until the answer starts. The server may be making the MP3 first (`wait=1`), so this is longer
+// than the gap allowed between two pieces of a body. Without it a request nobody answered held
+// one of the three slots for good. Exported so the tests do not wait real minutes.
+export const LIMITS = { headersMs: 90000 };
 const _queue = [];              // priority-sorted FIFO
 // A download that FAILED (link dropped, body cut short, server 5xx) is tried again.
 // It used to be dropped for good: nothing asked for that track again until the next
@@ -318,8 +323,14 @@ function _isStreamedMix(entry) {
   return q.some(t => t && t.mix_url && _key(t.name, t.artist, t.id) === entry.key);
 }
 
+// In the installed app: a second address of its local server. A browser opens six connections
+// to one address, and the page and the decks need those.
+function _bulk() { return (typeof window !== 'undefined' && window.__msLocal && window.__msLocal.bulk) || ''; }
+onFetched((it) => _cache.has(_key(it.name, it.artist, it.id)));
+
 async function _startFetch(entry) {
   if (_isStreamedMix(entry)) return;
+  if (limited() && isLocal() && !isStored(entry.item)) return;   // no connection: nothing to fetch it from
   const controller = new AbortController();
   const state = { priority: entry.priority, controller, progress: 0, idleAbort: false };
   _fetching.set(entry.key, state);
@@ -330,16 +341,20 @@ async function _startFetch(entry) {
   try {
     const cleanName = _decodeEntities(entry.item.name || '');
     const cleanArtist = _decodeEntities(entry.item.artist || '');
-    const url = () => `/api/player/stream?${new URLSearchParams({ name: cleanName, artist: cleanArtist, token: streamToken() })}&quality=${streamQuality()}`;
+    const url = () => `${_bulk()}/api/player/stream?${new URLSearchParams({ name: cleanName, artist: cleanArtist, token: streamToken() })}&quality=${streamQuality()}&wait=1`;
     // Plain fetch, not apiFetch. The stream endpoint authenticates by the token in the
     // URL, and a 401 here means THAT token expired — apiFetch reads every 401 as "the
     // session is over", logs the user out and reloads the page: the music stopped
     // mid-set because a background download was refused. Mint a new token, try once.
-    let res = await fetch(url(), { signal: controller.signal });
-    if (res.status === 401) {
-      await refreshStreamToken();
-      if (controller.signal.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
-      res = await fetch(url(), { signal: controller.signal });
+    let res = null;
+    for (const again of [false, true]) {
+      if (again) {
+        if (res.status !== 401) break;
+        await refreshStreamToken();
+        if (controller.signal.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+      }
+      const late = setTimeout(() => { state.idleAbort = true; try { controller.abort(); } catch (e) {} }, LIMITS.headersMs);
+      try { res = await fetch(url(), { signal: controller.signal, ...(_bulk() ? { credentials: 'include' } : {}) }); } finally { clearTimeout(late); }
     }
     if (!res.ok) {
       drop();
@@ -356,7 +371,7 @@ async function _startFetch(entry) {
     // Track download progress via ReadableStream
     const total = parseInt(res.headers.get('content-length')) || 0;
     let blob;
-    if (total && res.body) {
+    if (res.body && res.body.getReader) {
       const reader = res.body.getReader();
       const chunks = [];
       let received = 0;
@@ -374,14 +389,14 @@ async function _startFetch(entry) {
           arm();
           chunks.push(value);
           received += value.length;
-          state.progress = Math.round((received / total) * 100);
+          if (total) state.progress = Math.round((received / total) * 100);
         }
       } finally { clearTimeout(idle); }
       // A body that ends early WITHOUT throwing (proxy cut, server-side stream
       // giving up) would otherwise be cached as a complete track. The container
       // header still declares the full duration, so playback would run out of
       // audio partway and play silence to the shown end — never cache a short read.
-      if (received !== total) { drop(); _retryLater(entry); _processNext(); return; }
+      if (total && received !== total) { drop(); _retryLater(entry); _processNext(); return; }
       blob = new Blob(chunks);
     } else {
       blob = await res.blob();

@@ -1,6 +1,7 @@
 // player.js — Audio playback, controls, media session, queue persistence
 
 import { store, remoteTrack, playsElsewhere } from './store.js';
+import { limited, isLocal, nextInOrder } from './offlinestate.js';
 import { $, $$, fmtTime, showToast, setArt} from './utils.js';
 import { apiJson, mixPlayUrl, freshStreamToken, freshStreamTokenWithin, MIX_TOKEN_MAX_AGE_MS } from './api.js';
 import { mixLog, watchMixSrc, watchMixEvents } from './mixlog.js';
@@ -730,9 +731,12 @@ function _nextTrackInQueue() {
     if (next == null) { _autofillFromRecs(); return; }
     store.playerIndex = next;
     loadAndPlay();
-  } else if (store.playerIndex < store.playerQueue.length - 1) {
-    store.playerIndex++;
+  } else if (nextInOrder(store.playerQueue, store.playerIndex, store.repeatMode === 'all') != null) {
+    store.playerIndex = nextInOrder(store.playerQueue, store.playerIndex, store.repeatMode === 'all');
     loadAndPlay();
+  } else if (limited() && isLocal()) {
+    // Nothing more on this device: more music would have to come from the server.
+    if (audio.error || audio.ended) updatePlayPauseIcon(false);
   } else if (store.repeatMode === 'all') {
     store.playerIndex = 0;
     loadAndPlay();

@@ -35,7 +35,7 @@ start)
   chmod 700 "$DIR"
   # The tree, minus what the image never ships either.
   tar -C "$TREE" --exclude='.git' --exclude='data' --exclude='__pycache__' \
-      --exclude='node_modules' --exclude='notes' --exclude='screenshots' -cf - . \
+      --exclude='node_modules' --exclude='target' --exclude='notes' --exclude='screenshots' -cf - . \
     | tar -C "$DIR/app" -xf - || { echo "copy of $TREE failed" >&2; exit 2; }
   STAMP=$(date +%s)
   sed -i "s/__CACHE_BUST__/${STAMP}/g" "$DIR/app/static/index.html"

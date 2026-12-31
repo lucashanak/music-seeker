@@ -74,6 +74,7 @@
 <link rel="stylesheet" href="/static/css/cue.css?v=__CACHE_BUST__">
 <link rel="stylesheet" href="/static/css/fppanel.css?v=__CACHE_BUST__">
 <link rel="stylesheet" href="/static/css/appupdate.css?v=__CACHE_BUST__">
+<link rel="stylesheet" href="/static/css/offline.css?v=__CACHE_BUST__">
 <style>
   /* ── Visible kebab (⋯) button: opens the context menu (mobile-friendly) ── */
   .kebab-btn {
@@ -170,6 +171,8 @@
 
 <!-- An update of the installed app (appupdate.js); a browser never shows it. -->
 <div id="appUpdateBar" class="app-update" hidden></div>
+<!-- No connection to the server (offline.js); the installed app only. -->
+<div id="offlineBar" class="offline-bar" role="status" hidden></div>
 
 <nav aria-label="Main">
   <button class="nav-btn active" data-page="search" aria-current="page">Search</button>
@@ -1136,6 +1139,8 @@
     </details>
     </div><!-- /settings-group: Playback & Devices -->
 
+    <!-- Offline mode of the installed app; filled by offline.js, hidden in a browser. -->
+    <div class="settings-group" id="offlineSettings" hidden></div>
     <div class="settings-group">
     <div class="settings-group-label">Library &amp; Downloads</div>
     <details class="setting-section" id="librarySection">

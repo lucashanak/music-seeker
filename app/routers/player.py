@@ -390,7 +390,7 @@ async def player_stream_duration(name: str, artist: str = "", quality: str = "st
 
 @router.get("/stream")
 async def player_stream(request: Request, name: str, artist: str = "", quality: str = "standard",
-                         progressive: int = 0, user: dict = Depends(_stream_auth)):
+                         progressive: int = 0, wait: int = 0, user: dict = Depends(_stream_auth)):
     # A Range that does not start at 0 is a seek or a resumed download: it needs the
     # real file, never a from-the-top progressive body.
     _rng = (request.headers.get("range") or "").replace(" ", "").lower()
@@ -427,6 +427,14 @@ async def player_stream(request: Request, name: str, artist: str = "", quality: 
             # under that play 416s the remaining bytes and silences the track's
             # last stretch (see pin_raw_local in services/player.py).
             cached = player.local_transcode_cached_path(path)
+            # A prefetch takes the whole file in one request and has the time: it waits for
+            # the MP3 (~10 MB) rather than pull a 50-70 MB FLAC. The pin is about a playback
+            # that goes on asking for ranges, which this never does.
+            if wait and not _rng:
+                cached = cached or await player.cache_local_transcode(path)
+                if cached:
+                    player.touch_cache_file(cached)
+                    return _ServedFile(cached, media_type="audio/mpeg", headers=file_headers)
             if cached and not player.raw_pinned(path):
                 player.touch_cache_file(cached)
                 return _ServedFile(cached, media_type="audio/mpeg", headers=file_headers)

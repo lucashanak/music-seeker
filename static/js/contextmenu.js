@@ -9,6 +9,7 @@
 // The getItem callback receives the deepest element with `data-ctx-item` (or a
 // fallback selector). Returning null cancels the menu.
 
+import { menuActions as offlineActions } from './offline.js';
 import { $, esc, showToast, showPlaylistPicker, historySettled } from './utils.js';
 import { singleAddMessage, batchAddMessage } from './pladdmsg.js';
 import { apiJson } from './api.js';
@@ -304,6 +305,7 @@ export function buildActionsFor(item, type, context = {}) {
       onClick: () => _addToQueue([it]),
     });
     _pushRadio(actions, it);
+    if (type !== 'episode' && !it.mix_url) actions.push(...offlineActions('track', it));
     actions.push({ divider: true });
   } else if (type === 'album') {
     actions.push({
@@ -322,6 +324,7 @@ export function buildActionsFor(item, type, context = {}) {
       label: 'Add all to playlist…', icon: icon('playlistAdd'),
       onClick: () => _addAlbumToNavidromePlaylist(it),
     });
+    actions.push(...offlineActions('album', it, () => _fetchAlbumTracks(it)));
     actions.push({ divider: true });
   } else if (type === 'artist') {
     actions.push({

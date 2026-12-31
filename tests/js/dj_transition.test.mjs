@@ -395,6 +395,34 @@ test('a prefetch that failed on the network is tried again — and a 4xx is not'
   }
 });
 
+test('a prefetch nobody answers gives its slot back and is tried again', async () => {
+  const realFetch = globalThis.fetch;
+  const saved = [...P.RETRY_DELAYS_MS], limit = P.LIMITS.headersMs;
+  P.RETRY_DELAYS_MS.splice(0, 3, 50, 50, 50);
+  P.LIMITS.headersMs = 60;
+  const urls = [];
+  globalThis.fetch = (url, opts) => {
+    urls.push(String(url));
+    if (urls.length > 1) return realFetch(url, opts);
+    return new Promise((_, reject) => opts.signal.addEventListener('abort', () => reject(Object.assign(new Error('x'), { name: 'AbortError' }))));
+  };
+  try {
+    store.playerQueue = tracks(2);
+    store.playerIndex = 0;
+    P.pausePrefetch(); P.clearAll(); P.resumePrefetch();
+    await new Promise(r => setTimeout(r, 350));
+    await settle();
+    assert.equal(P.getStatus('t1', 'a')?.state, 'ready');
+    assert.equal(urls.length, 2);
+    assert.ok(urls.every(u => u.includes('wait=1')), 'the MP3 is waited for, not the raw FLAC');
+  } finally {
+    globalThis.fetch = realFetch;
+    P.RETRY_DELAYS_MS.splice(0, 3, ...saved);
+    P.LIMITS.headersMs = limit;
+    P.clearAll();
+  }
+});
+
 test('a failed prefetch is not retried for a track that left the queue, and gives up in the end', async () => {
   const realFetch = globalThis.fetch;
   const saved = [...P.RETRY_DELAYS_MS];

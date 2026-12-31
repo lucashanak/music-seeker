@@ -1,5 +1,8 @@
 use tauri::Manager;
+#[cfg(desktop)]
 use std::process::Command;
+
+mod offline;
 
 #[cfg(desktop)]
 mod keep_awake;
@@ -54,7 +57,12 @@ fn validate_server_url(url: &str) -> Result<String, String> {
 /// the address the user entered — no wildcard, so nothing else gains access, and
 /// the in-app updater keeps working on a self-hosted instance too.
 fn grant_server_ipc<R: tauri::Runtime>(app: &tauri::AppHandle<R>, url: &str) {
-    let mut capability = tauri::ipc::CapabilityBuilder::new("configured-server")
+    grant_ipc(app, "configured-server", url);
+}
+
+fn grant_ipc<R: tauri::Runtime>(app: &tauri::AppHandle<R>, name: &str, url: &str) {
+    #[allow(unused_mut)]
+    let mut capability = tauri::ipc::CapabilityBuilder::new(name)
         .remote(format!("{}/*", url.trim_end_matches('/')))
         .window(MAIN_WINDOW)
         .permission("core:default")
@@ -69,7 +77,10 @@ fn grant_server_ipc<R: tauri::Runtime>(app: &tauri::AppHandle<R>, url: &str) {
         .permission("allow-set-server-url")
         .permission("allow-reset-server-url")
         .permission("allow-current-server-url")
-        .permission("allow-set-keep-awake");
+        .permission("allow-set-keep-awake")
+        .permission("allow-offline-mode")
+        .permission("allow-offline-handover")
+        .permission("allow-set-offline-mode");
     #[cfg(target_os = "linux")]
     {
         capability = capability.permission("allow-install-linux-update");
@@ -96,11 +107,21 @@ const SETUP_WINDOW: &str = "setup";
 /// initial URL is the documented case whereas matching after a client-side
 /// navigation is not.
 fn open_main_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>, url: &str) -> Result<(), String> {
-    let target = format!(
-        "{}/?app_version={}",
-        url.trim_end_matches('/'),
-        app.package_info().version
-    );
+    let query = version_query(app);
+    let target = offline::start_url(app, url, &query)
+        .unwrap_or_else(|| format!("{}/?{query}", url.trim_end_matches('/')));
+    show_main(app, &target)
+}
+
+fn version_query<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> String {
+    format!("app_version={}", app.package_info().version)
+}
+
+fn server_url<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> String {
+    stored_server_url(app).unwrap_or_else(|| DEFAULT_SERVER_URL.to_string())
+}
+
+fn show_main<R: tauri::Runtime>(app: &tauri::AppHandle<R>, target: &str) -> Result<(), String> {
     if let Some(existing) = app.get_webview_window(MAIN_WINDOW) {
         // Already showing the app — just point it at the new address.
         let parsed = target
@@ -188,7 +209,7 @@ fn reset_server_url(app: tauri::AppHandle) -> Result<(), String> {
 /// The address the app is pointing at, for the setup page to prefill.
 #[tauri::command]
 fn current_server_url(app: tauri::AppHandle) -> String {
-    stored_server_url(&app).unwrap_or_else(|| DEFAULT_SERVER_URL.to_string())
+    server_url(&app)
 }
 
 /// In-app update for Linux.
@@ -407,7 +428,10 @@ pub fn run() {
             open_external,
             set_server_url,
             reset_server_url,
-            current_server_url
+            current_server_url,
+            offline::offline_mode,
+            offline::offline_handover,
+            offline::set_offline_mode
         ]);
     }
     #[cfg(all(desktop, not(target_os = "linux")))]
@@ -418,7 +442,10 @@ pub fn run() {
             open_external,
             set_server_url,
             reset_server_url,
-            current_server_url
+            current_server_url,
+            offline::offline_mode,
+            offline::offline_handover,
+            offline::set_offline_mode
         ]);
     }
     #[cfg(desktop)]
@@ -438,7 +465,10 @@ pub fn run() {
         builder = builder.invoke_handler(tauri::generate_handler![
             set_server_url,
             reset_server_url,
-            current_server_url
+            current_server_url,
+            offline::offline_mode,
+            offline::offline_handover,
+            offline::set_offline_mode
         ]);
     }
 
@@ -448,8 +478,7 @@ pub fn run() {
             // runtime data. No stored address -> DEFAULT_SERVER_URL, which is the
             // pre-existing behaviour, and the static capability already covers it.
             let handle = app.handle().clone();
-            let server = stored_server_url(&handle)
-                .unwrap_or_else(|| DEFAULT_SERVER_URL.to_string());
+            let server = server_url(&handle);
             // Granted for the default too, not just a configured address. The
             // static capability in capabilities/default.json was written for a
             // window declared in tauri.conf.json; whether it also attaches to one

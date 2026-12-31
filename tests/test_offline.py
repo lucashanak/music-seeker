@@ -1,0 +1,164 @@
+"""The server side of the apps' offline mode (docs/offline-app.md)."""
+import asyncio
+import gzip
+import io
+import tarfile
+
+import pytest
+
+from app.services import library, offline, player
+from test_playlist_ownership import FakeNavidrome, env  # noqa: F401
+
+
+@pytest.mark.parametrize("base,mine,theirs,want", [
+    ("abc", "abc", "abcd", "abcd"),          # changed there only
+    ("abc", "cab", "abc", "cab"),            # reordered here only
+    ("abc", "ab", "abcd", "abd"),            # removed here, added there
+    ("abc", "abcx", "cba", "cbax"),          # their order stands, ours comes last
+    ("abc", "abcx", "abcx", "abcx"),         # added on both sides
+    ("aab", "ab", "ab", "ab"),               # a repeat of an edit that already landed
+    ("aab", "ab", "aabz", "abz"),            # one of two copies removed
+    ("abc", "", "abcd", "d"),
+    ("", "xy", "", "xy"),
+    ("abc", "bc", "bca", "bc"),
+])
+def test_merge(base, mine, theirs, want):
+    assert "".join(offline.merge_rows(list(base), list(mine), list(theirs))) == want
+
+
+def test_merge_never_loses_an_added_row():
+    import random
+    rnd = random.Random(7)
+    for _ in range(3000):
+        base = [rnd.choice("abcdef") for _ in range(rnd.randint(0, 6))]
+        mine, theirs = base[:], base[:]
+        new = iter("STUVWXYZ")
+        for side in (mine, theirs):
+            for _ in range(rnd.randint(0, 3)):
+                act = rnd.random()
+                if act < .4:
+                    side.insert(rnd.randint(0, len(side)), next(new))
+                elif act < .7 and side:
+                    side.pop(rnd.randrange(len(side)))
+                else:
+                    rnd.shuffle(side)
+        out = offline.merge_rows(base, mine, theirs)
+        for sid in set(mine) | set(theirs):
+            if sid.isupper():
+                assert out.count(sid) == 1, (base, mine, theirs, out)
+        for sid in set(base):
+            keep = base.count(sid) - (base.count(sid) - mine.count(sid)) - (base.count(sid) - theirs.count(sid))
+            assert out.count(sid) >= max(0, keep), (base, mine, theirs, out)
+
+
+def test_bundle_holds_the_page_and_is_stable(tmp_path):
+    (tmp_path / "js").mkdir()
+    (tmp_path / "index.html").write_text("<html>")
+    (tmp_path / "js" / "app.js").write_text("1")
+    a, b = offline.build_bundle(str(tmp_path)), offline.build_bundle(str(tmp_path))
+    assert a.data == b.data and a.build == b.build
+    names = tarfile.open(fileobj=io.BytesIO(gzip.decompress(a.data))).getnames()
+    assert names == ["static/index.html", "static/js/app.js"]
+    (tmp_path / "js" / "app.js").write_text("2")
+    assert offline.build_bundle(str(tmp_path)).build != a.build
+
+
+def _run(coro):
+    return asyncio.run(coro)
+
+
+def test_audio_waits_for_the_mp3_and_refuses_what_is_not_owned(monkeypatch, tmp_path):
+    flac, mp3 = tmp_path / "a.flac", tmp_path / "a.mp3"
+    flac.write_bytes(b"f"), mp3.write_bytes(b"m")
+
+    async def local(name, artist):
+        return {"source": "local", "path": str(flac)}
+
+    async def transcode(path):
+        return str(mp3)
+    monkeypatch.setattr(player, "resolve_stream", local)
+    monkeypatch.setattr(player, "cache_local_transcode", transcode)
+    assert _run(offline.audio_file("a", "b", "mp3")) == (str(mp3), "audio/mpeg")
+    assert _run(offline.audio_file("a", "b", "original")) == (str(flac), "audio/flac")
+
+    async def youtube(name, artist):
+        return {"source": "youtube", "url": "x"}
+    monkeypatch.setattr(player, "resolve_stream", youtube)
+    with pytest.raises(offline.NotInLibrary):
+        _run(offline.audio_file("a", "b", "mp3"))
+
+
+class Store:
+    """Navidrome reduced to one playlist."""
+
+    def __init__(self, monkeypatch, ids, tmp_path):
+        self.ids, self.created, self.fail_details, self.writes = list(ids), 0, False, 0
+        monkeypatch.setattr(offline, "DATA_DIR", str(tmp_path))
+        monkeypatch.setattr(offline, "_ops_lock", asyncio.Lock())
+
+        async def get(pid):
+            return {"id": pid, "name": "P", "owner": "u", "tracks": [{"id": i} for i in self.ids]} if pid == "p" else None
+
+        async def reorder(pid, ids):
+            self.ids, self.writes = list(ids), self.writes + 1
+            return True
+
+        async def update(pid, song_ids_to_add=None, song_indices_to_remove=None):
+            self.ids = [x for i, x in enumerate(self.ids) if i not in set(song_indices_to_remove or [])]
+            return True
+
+        async def create(name, description=None):
+            self.created += 1
+            self.ids = []
+            return "p"
+
+        async def details(pid, name=None, comment=None):
+            return not self.fail_details
+
+        async def find(name, artist, album=""):
+            return {"Known": "k"}.get(name)
+        for n, f in (("get_playlist", get), ("reorder_playlist", reorder), ("update_playlist", update),
+                     ("create_playlist_and_get_id", create), ("update_playlist_details", details),
+                     ("find_song_id", find)):
+            monkeypatch.setattr(library, n, f)
+
+    def merge(self, op="op-00001", pid="p", details=None, base="", mine="", owner="u"):
+        rows = mine if isinstance(mine, list) else [{"id": c, "name": "", "artist": ""} for c in mine]
+        return _run(offline.merge_playlist({"username": "u"}, owner, op, pid, details, list(base), rows))
+
+
+def test_the_same_op_twice_changes_the_playlist_once(monkeypatch, tmp_path):
+    s = Store(monkeypatch, "aab", tmp_path)
+    first = s.merge(base="aab", mine="abx")
+    s.ids.append("z")
+    assert s.merge(base="aab", mine="abx") == first
+    assert s.ids == list("abxz") and s.writes == 1
+
+
+def test_a_failure_after_the_rows_does_not_repeat_them(monkeypatch, tmp_path):
+    s = Store(monkeypatch, "aab", tmp_path)
+    s.fail_details = True
+    with pytest.raises(library.TransferError):
+        s.merge(base="aab", mine="ab", details={"name": "N"})
+    s.ids = list("abz")
+    s.fail_details = False
+    s.merge(base="aab", mine="ab", details={"name": "N"})
+    assert s.ids == list("abz")
+
+
+def test_created_offline_and_rows_by_name(monkeypatch, tmp_path):
+    s = Store(monkeypatch, "", tmp_path)
+    out = s.merge(pid="", details={"name": "New"}, mine=[
+        {"id": "a", "name": "A", "artist": ""}, {"id": "", "name": "Known", "artist": ""},
+        {"id": "", "name": "Nowhere", "artist": "X", "album": ""}])
+    assert out == {"id": "p", "missing": [{"name": "Nowhere", "artist": "X", "album": ""}]}
+    assert s.ids == ["a", "k"] and s.created == 1
+
+
+def test_someone_elses_or_gone(monkeypatch, tmp_path):
+    s = Store(monkeypatch, "a", tmp_path)
+    with pytest.raises(library.TransferForbidden):
+        s.merge(base="a", mine="", owner="other")
+    with pytest.raises(library.TransferMissing):
+        s.merge(pid="gone", base="a", mine="")
+    assert s.ids == ["a"]

@@ -21,3 +21,7 @@ test_bpm.py
 /*.png
 /*.jpeg
 /*.jpg
+desktop/local-server/target/
+desktop/src-tauri/icons/icon.png
+desktop/src-tauri/gen/
+desktop/src-tauri/target/

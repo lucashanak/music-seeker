@@ -3,6 +3,7 @@
 import { mirrorIndex } from './deskpool.js';
 import { matchRows, orderAfterMove } from './plorder.js';
 import { store } from './store.js';
+import { nextInTail } from './offlinestate.js';
 import { $, $$, esc, historyBack, showToast, showInputModal, showConfirmModal, rememberFocus, returnFocus, trackLength, fmtTotal } from './utils.js';
 import { getCachedBpm, isBpmUnavailable, energyBadgeFor, displayBpm, getDjData, hydrateBpmByName } from './bpm.js';
 import { attachContextMenu, wasLongPress, makeKebabButton } from './contextmenu.js';
@@ -298,8 +299,8 @@ export function shuffleNext() {
   _syncShuffleOrder();
   const cur = store.playerIndex >= 0 ? store.playerQueue[store.playerIndex] : null;
   if (cur && _shufPlayed[_shufPlayed.length - 1] !== cur) _shufPlayed.push(cur);
-  const next = _shufTail.shift();
-  return next === undefined ? null : _idx(next);
+  const at = nextInTail(_shufTail);   // without a connection: the first one that can play
+  return at < 0 ? null : _idx(_shufTail.splice(at, 1)[0]);
 }
 
 /** The index shuffleNext() would return, WITHOUT consuming it — null when the order is
@@ -307,8 +308,8 @@ export function shuffleNext() {
  *  the engine warmed queue[index + 1], which under shuffle is never the track played. */
 export function peekShuffleNext() {
   _syncShuffleOrder();
-  const next = _shufTail[0];
-  return next === undefined ? null : _idx(next);
+  const at = nextInTail(_shufTail);
+  return at < 0 ? null : _idx(_shufTail[at]);
 }
 
 /** Previous index from the play history, or null when there is none. */

@@ -12,6 +12,7 @@
 
 // Single source of truth for BPM/DJ data: bpm.js cache
 // No separate _djCache — getDjData reads from bpm._cache, fetchTrackBpm populates it
+import { playable } from './offlinestate.js';
 import { getDjData, fetchTrackBpm, displayBpm } from './bpm.js';
 
 /** Re-export fetchTrackBpm as fetchDjData for player_v2.js compatibility */
@@ -850,6 +851,7 @@ export function rankSmartCandidates(queue, currentIndex, currentDjData, mode = '
     for (let i = 0; i < queue.length; i++) {
       if (i === currentIndex) continue;
       const item = queue[i];
+      if (!playable(item)) continue;
       const key = _trackKey(item);
       if (played(key)) continue;
       const d = lookup(item);
@@ -868,7 +870,7 @@ export function rankSmartCandidates(queue, currentIndex, currentDjData, mode = '
     for (let i = 0; i < queue.length && !_steerActive; i++) {
       if (i === currentIndex) continue;
       const item = queue[i];
-      if (played(_trackKey(item))) continue;
+      if (played(_trackKey(item)) || !playable(item)) continue;
       const d = lookup(item);
       if (!d || (_bandActive && !_bandOk(displayBpm(d)))) continue;
       const near = !Number.isFinite(d.bpm) || Math.abs(d.bpm - target) <= 2 * BAND;
@@ -888,7 +890,7 @@ export function rankSmartCandidates(queue, currentIndex, currentDjData, mode = '
     const item = queue[i];
     const key = _trackKey(item);
     // Skip already-played tracks, unless repeat=all and EVERYTHING has been played.
-    if (played(key)) continue;
+    if (played(key) || !playable(item)) continue;
 
     // Decode entities before lookup so a title/artist with an HTML entity resolves
     // its DJ data (bpm.js keys the cache under entity-decoded values via _key).
