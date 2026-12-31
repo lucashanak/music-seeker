@@ -811,6 +811,15 @@ jobs:
                   }
               }
 
+              // Before the first page loads. A JavaScript interface only appears to pages loaded
+              // AFTER it is added: added from onResume alone, a page that loads within those
+              // 300 ms had no bridge until the next start (no background playback, no update).
+              override fun onWebViewCreate(webView: WebView) {
+                  super.onWebViewCreate(webView)
+                  webViewRef = WeakReference(webView)
+                  webView.addJavascriptInterface(bridge, "AndroidBridge")
+              }
+
               override fun onResume() {
                   super.onResume()
                   // Re-inject bridge every time activity resumes — WebView binding
