@@ -194,9 +194,8 @@
   .player-bar { padding: 0 12px; padding-bottom: var(--safe-bottom); gap: 10px; height: calc(68px + var(--safe-bottom)); }
   .player-progress-wrap { display: none; }
   .player-volume { display: none !important; }
-  /* Both badges are in the full player; here they covered the artist and Previous. Previous
-     itself gives its place to the title (the full player and a swipe on its art have it). */
-  .player-bar .source-badge, .player-bar .prefetch-status, #playerPrev { display: none; }
+  /* Both badges are in the full player; here they covered the artist and Previous. */
+  .player-bar .source-badge, .player-bar .prefetch-status { display: none; }
   /* Declutter the mini-bar: keep only play/pause + like + queue. All hidden
      controls remain available in the full player, so nothing is lost. */
   #playerCastBtn, #playerDevicesBtn, #playerShuffle, #playerRepeat,
@@ -306,3 +305,6 @@
   .section-showall::after { content: ''; position: absolute; inset: -9px -6px; }
   .tag-back-btn::after { content: ''; position: absolute; inset: -4px; }
 }
+
+/* The narrowest phones: the title needs the place, Previous is in the full player. */
+@media (max-width: 379px) { #playerPrev { display: none; } }

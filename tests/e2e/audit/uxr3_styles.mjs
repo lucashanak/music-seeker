@@ -61,7 +61,7 @@ async function run(vp) {
       (await mod('queue.js')).renderQueue?.();
     });
     if (touch) {
-      for (const b of phone ? ['playerNext', 'playerLike', 'playerQueueBtn'] : ['playerPrev', 'playerPlayPause', 'playerNext', 'playerLike', 'playerQueueBtn', 'playerDevicesBtn']) await target(`VISUAL-${phone ? 3 : 2} player bar: ${b}`, `#${b}`);
+      for (const b of phone ? ['playerPrev', 'playerNext', 'playerLike', 'playerQueueBtn'] : ['playerPrev', 'playerPlayPause', 'playerNext', 'playerLike', 'playerQueueBtn', 'playerDevicesBtn']) await target(`VISUAL-${phone ? 3 : 2} player bar: ${b}`, `#${b}`);
       if (!phone) { await target('VISUAL-2 player bar: seek', '#playerProgressBar', 150, 43); await target('VISUAL-2 player bar: volume', '#playerVolume', 70, 40); }
     }
     const widths = phone ? [360, 390] : vp === 'tablet' ? [768, 1024] : [1280];
