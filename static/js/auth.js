@@ -1,6 +1,6 @@
 // auth.js — Login, logout, initApp, checkVersion, token management
 
-import { store } from './store.js';
+import { store, forgetUser } from './store.js';
 import { $, $$, autoFocus, searchPlaceholder} from './utils.js';
 import { apiJson, refreshStreamToken } from './api.js';
 import { showToast, historyBack } from './utils.js';
@@ -49,8 +49,7 @@ export async function checkVersion() {
 // Everything here that belongs to the person signing out. ms_device_id,
 // ms_player_engine and ms_dj_* describe the device, not the account, so they
 // stay — the next person to sign in on this phone keeps its own settings.
-const USER_KEYS = ['ms_token', 'ms_party_session', 'ms_recs_feedback_v1', 'ms_route'];
-const USER_KEY_PREFIXES = ['ms_recent_searches'];
+// The list is in store.js (forgetUser).
 
 export async function logout() {
   // The queue is written on a debounce, so without this flush the last seconds
@@ -67,11 +66,9 @@ export async function logout() {
   try { stopRemote(); } catch {}
   // The app's local server forgets the session too (it downloads with it in the background).
   if (window.__msLocal) { try { await fetch('/__local/logout', { method: 'POST' }); } catch {} }
-  try {
-    Object.keys(localStorage).forEach(k => {
-      if (USER_KEYS.includes(k) || USER_KEY_PREFIXES.some(pre => k.startsWith(pre))) localStorage.removeItem(k);
-    });
-  } catch {}
+  // On the server's page in the installed app: the offline page must not open as this person either.
+  else if (window.__TAURI__?.core) { try { await window.__TAURI__.core.invoke('offline_signed_out', { local: false }); } catch {} }
+  forgetUser();
   // Reload rather than hide the app: just swapping the screens left the audio
   // playing, the system notification showing the signed-out user's track, and
   // every module holding its own copy of their state. A fresh document is the
@@ -359,7 +356,7 @@ export function init() {
   // Which server this is. The published apps default to the author's instance,
   // so a self-hoster could not tell from the login screen which one answered.
   const instance = $('#loginInstance');
-  if (instance) instance.textContent = location.host;
+  if (instance) instance.textContent = window.__msLocal ? new URL(window.__msLocal.server).host : location.host;
 
   // Auto-login if token exists
   if (store.authToken) {

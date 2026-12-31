@@ -20,6 +20,7 @@
     "allow-set-keep-awake",
     "allow-offline-mode",
     "allow-offline-handover",
+    "allow-offline-signed-out",
     "allow-set-offline-mode"
   ]
 }

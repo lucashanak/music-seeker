@@ -21,6 +21,7 @@ fn main() {
                 "set_keep_awake",
                 "offline_mode",
                 "offline_handover",
+                "offline_signed_out",
                 "set_offline_mode",
             ]),
         ),

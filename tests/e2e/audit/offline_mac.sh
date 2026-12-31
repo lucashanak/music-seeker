@@ -1,13 +1,13 @@
 #!/bin/bash
 # The real macOS app on a build machine: does WKWebView open the page from the app's own server,
 # and does the app open the server directly when its port is taken? No sign-in.
-#   bash offline_mac.sh <dmg> <folder for screenshots> [previous dmg to compare]
+#   bash offline_mac.sh <dmg> <folder for screenshots>
 set -u
 DMG=$1 OUT=$2 ID=org.hanaktech.musicseeker.offline PORT=17640 FAIL=0
 mkdir -p "$OUT"
 D="$HOME/Library/Application Support/$ID/offline"
 say() { echo "$1 $2"; [ "$1" = PASS ] || FAIL=1; }
-page() { lsof -nP -iTCP:$PORT -sTCP:ESTABLISHED 2>/dev/null | grep -ci webkit; }
+page() { lsof +c 0 -nP -iTCP:$PORT -sTCP:ESTABLISHED 2>/dev/null | grep -ci 'com.apple.WebKit'; }
 MNT=$(mktemp -d); hdiutil attach -quiet -nobrowse -readonly -mountpoint "$MNT" "$DMG"
 APP=$(mktemp -d)/app.app; cp -R "$MNT"/*.app "$APP"; hdiutil detach -quiet "$MNT"
 BIN=$(ls "$APP"/Contents/MacOS/* | head -1)

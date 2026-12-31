@@ -50,7 +50,17 @@ pub fn start_url<R: tauri::Runtime>(app: &tauri::AppHandle<R>, server: &str, que
 /// Somebody signed out on the local page: the server's page must not open as them.
 pub fn direct_query<R: tauri::Runtime>(app: &tauri::AppHandle<R>, server: &str) -> &'static str {
     let Some(mark) = dir(app).map(|d| d.join(folder(server)).join("signed-out")) else { return "" };
-    if std::fs::remove_file(mark).is_ok() { "&ms_signed_out=1" } else { "" }
+    // The mark stays until the page says it has dropped the sign-in: it may not load at all.
+    if mark.exists() { "&ms_signed_out=1" } else { "" }
+}
+
+/// `local`: the server's page has dropped the sign-in that ended on the local one. Otherwise
+/// somebody signed out on the server's page: the local one must not open as them, so the next
+/// sign-in is handed over whole.
+#[tauri::command]
+pub fn offline_signed_out<R: tauri::Runtime>(app: tauri::AppHandle<R>, local: bool) {
+    let Some(base) = dir(&app) else { return };
+    let _ = std::fs::remove_file(if local { base.join(folder(&crate::server_url(&app))).join("signed-out") } else { base.join("server") });
 }
 
 struct Opened(String);
@@ -93,10 +103,13 @@ pub fn offline_handover<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: Stri
     let server = crate::server_url(&app);
     let base = dir(&app).ok_or("No data folder")?;
     if off_file(&app).is_none_or(|f| f.exists()) { return Err("Offline mode is off".into()); }
+    let whole = state.trim() != "{}";
+    // The page thinks it has handed over, but the local side last belonged to another server or sign-in.
+    if !whole && !std::fs::read_to_string(base.join("server")).is_ok_and(|s| s.trim() == server) { return Err("send all".into()); }
     let opened = open(&app, &server, Some(state)).ok_or_else(|| lock(&PROBLEM).clone())?;
     std::fs::create_dir_all(&base).map_err(|e| e.to_string())?;
     std::fs::write(base.join("server"), &server).map_err(|e| e.to_string())?;
-    let _ = std::fs::remove_file(base.join(folder(&server)).join("signed-out"));
+    if whole { let _ = std::fs::remove_file(base.join(folder(&server)).join("signed-out")); }
     crate::show_main(&app, &opened.enter_url(&crate::version_query(&app)))
 }
 

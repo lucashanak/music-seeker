@@ -261,9 +261,18 @@ export async function handOver() {
     // this page is only passed through (the return from Spotify, a start without the local server).
     const who = store.currentUser && store.currentUser.username;
     const all = {};
-    if (localStorage.getItem('ms_handed') !== who) for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); all[k] = localStorage.getItem(k); }
-    delete all.ms_handed;
-    try { await _invoke('offline_handover', { state: JSON.stringify(all) }); if (who) localStorage.setItem('ms_handed', who); return; } catch (e) { mode = String(e); }
+    const fill = () => { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k !== 'ms_handed') all[k] = localStorage.getItem(k); } };
+    const go = async () => {
+      // Noted first: the call takes this page away.
+      if (who) localStorage.setItem('ms_handed', who);
+      try { await _invoke('offline_handover', { state: JSON.stringify(all) }); } catch (e) { localStorage.removeItem('ms_handed'); throw e; }
+    };
+    const before = localStorage.getItem('ms_handed') === who;
+    if (!before) fill();
+    try {
+      try { await go(); } catch (e) { if (!before || String(e) !== 'send all') throw e; fill(); await go(); }
+      return;
+    } catch (e) { mode = String(e); }
   }
   const box = $('#offlineSettings');
   box.hidden = false;

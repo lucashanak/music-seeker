@@ -56,7 +56,8 @@ pub async fn watch_server(app: A) {
                 let user = app.user();
                 app.db().reconnected(&user);
                 *app.lock(&app.full_pass) = None;
-                flush(&app).await;
+                // Not for long: the rest follows from keep_lists, and what waits is shown from here anyway.
+                let _ = tokio::time::timeout(Duration::from_secs(20), flush(&app)).await;
             }
             app.probed.store(true, Ordering::Relaxed);
             app.reachable.store(is, Ordering::Relaxed);
@@ -129,14 +130,18 @@ pub async fn flush(app: &A) {
         let taken = edits::taken(&app.db(), &user, &e.pid);
         for t in v["missing"].as_array().into_iter().flatten().filter(|t| !taken.contains(&item_key(t))) {
             match took(call(app, &w, Method::POST, &format!("{}/add-and-download", edits::list_key(&real)), 60).json(t).send().await) {
-                Ok(_) => edits::note_taken(&app.db(), &user, &e.pid, t),
+                Ok(r) => {
+                    if !r.status().is_success() { app.lock(&app.notices).push(format!("“{}” could not be added to the playlist.", text(t, "name"))); }
+                    edits::note_taken(&app.db(), &user, &e.pid, t)
+                }
                 Err(STOP) => return,
                 Err(_) => all = false,
             }
         }
         if !all { continue; }
         let d = app.db();
-        edits::merged(&d, &user, &e.pid, &real);
+        let ids: Vec<String> = v["ids"].as_array().into_iter().flatten().filter_map(|i| i.as_str().map(String::from)).collect();
+        edits::merged(&d, &user, &e.pid, &real, &ids);
         more = more || d.edit(&user, &real).is_some();
     }
     // What was changed while the above was on its way goes at once.
@@ -225,7 +230,7 @@ async fn lists(app: &A) {
     }
     { let d = app.db(); let _ = d.refresh_wanted(&user); }
     app.work.notify_waiters();
-    if !full || metered(app) { return; }
+    if !full || metered(app) || !w.still(app) { return; }
     *app.lock(&app.full_pass) = Some(std::time::Instant::now());
     let _ = read(app, &w, edits::LIKES).await;
     for id in open {

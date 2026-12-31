@@ -431,6 +431,7 @@ pub fn run() {
             current_server_url,
             offline::offline_mode,
             offline::offline_handover,
+            offline::offline_signed_out,
             offline::set_offline_mode
         ]);
     }
@@ -445,6 +446,7 @@ pub fn run() {
             current_server_url,
             offline::offline_mode,
             offline::offline_handover,
+            offline::offline_signed_out,
             offline::set_offline_mode
         ]);
     }
@@ -468,6 +470,7 @@ pub fn run() {
             current_server_url,
             offline::offline_mode,
             offline::offline_handover,
+            offline::offline_signed_out,
             offline::set_offline_mode
         ]);
     }

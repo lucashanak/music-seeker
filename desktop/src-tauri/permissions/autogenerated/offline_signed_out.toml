@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-offline-signed-out"
+description = "Enables the offline_signed_out command without any pre-configured scope."
+commands.allow = ["offline_signed_out"]
+
+[[permission]]
+identifier = "deny-offline-signed-out"
+description = "Denies the offline_signed_out command without any pre-configured scope."
+commands.deny = ["offline_signed_out"]

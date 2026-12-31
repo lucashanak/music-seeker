@@ -220,7 +220,8 @@ async def merge_playlist(user: dict, owner: str, op_id: str, playlist_id: str, d
                         raise library.TransferError("details refused")
         except httpx.HTTPError as e:
             raise library.TransferError(str(e))
-        result = {"id": playlist_id, "missing": missing}
+        # In the order they came: the app learns which song a row added by name is.
+        result = {"id": playlist_id, "missing": missing, "ids": [r.get("id") or "" for r in mine]}
         await _remember(key, result)
         return result
 

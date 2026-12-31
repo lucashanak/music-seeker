@@ -202,7 +202,7 @@ def test_created_offline_and_rows_by_name(monkeypatch, tmp_path):
     out = s.merge(pid="", details={"name": "New"}, mine=[
         {"id": "a", "name": "A", "artist": ""}, {"id": "", "name": "Known", "artist": ""},
         {"id": "", "name": "Nowhere", "artist": "X", "album": ""}])
-    assert out == {"id": "p", "missing": [{"name": "Nowhere", "artist": "X", "album": ""}]}
+    assert out == {"id": "p", "missing": [{"name": "Nowhere", "artist": "X", "album": ""}], "ids": ["a", "k", ""]}
     assert s.ids == ["a", "k"] and s.created == 1
 
 

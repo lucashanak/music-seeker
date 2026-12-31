@@ -140,13 +140,13 @@ fn an_unconfirmed_edit_is_repeated_as_it_was_and_the_rest_follows() {
     add(&d, "p", "three");
     apply(&d, "u", "PUT", &format!("{}/details", list_key("p")), &json!({"name": "New"}));
     assert_eq!(to_send(&d, "u", "p").unwrap(), first);
-    merged(&d, "u", "p", "p");
+    merged(&d, "u", "p", "p", &[]);
     let next = to_send(&d, "u", "p").unwrap();
     assert_ne!(next["op_id"], first["op_id"]);
     assert_eq!(next["base"], json!(["1", "2"]));
     assert_eq!(next["mine"].as_array().unwrap().len(), 3);
     assert_eq!(next["details"], json!({"name": "New"}));
-    merged(&d, "u", "p", "p");
+    merged(&d, "u", "p", "p", &[]);
     assert_eq!(d.pending("u"), 0);
 }
 
@@ -159,7 +159,7 @@ fn a_new_list_changed_while_it_is_being_sent_keeps_the_change() {
     d.set_pin_tracks("u", "playlist", &pid, &[]).unwrap();
     to_send(&d, "u", &pid).unwrap();
     add(&d, &pid, "two");
-    merged(&d, "u", &pid, "real");
+    merged(&d, "u", &pid, "real", &[]);
     assert_eq!(names(&d, "real"), ["two"]);
     assert_eq!(d.pins("u")[0].id, "real");
     let next = to_send(&d, "u", "real").unwrap();
@@ -174,7 +174,7 @@ fn a_new_list_deleted_while_it_is_being_sent_is_deleted_there_too() {
     let body = to_send(&d, "u", &pid).unwrap();
     apply(&d, "u", "DELETE", &list_key(&pid), &json!({}));
     assert_eq!(to_send(&d, "u", &pid).unwrap(), body);
-    merged(&d, "u", &pid, "real");
+    merged(&d, "u", &pid, "real", &[]);
     assert!(d.edit("u", "real").unwrap().deleted && to_send(&d, "u", "real").is_none());
 }
 
@@ -256,4 +256,19 @@ fn a_track_accepted_for_download_is_not_asked_for_again() {
     note_taken(&d, "u", "p", &t("", "far"));
     assert_eq!(taken(&d, "u", "p"), [tkey("far", "A")]);
     assert_eq!(to_send(&d, "u", "p").unwrap(), body);
+}
+
+#[test]
+fn a_track_added_by_name_and_taken_away_while_it_was_being_sent_stays_away() {
+    let d = db();
+    with_list(&d, "p", &[t("1", "one")]);
+    add(&d, "p", "two");
+    add(&d, "p", "three");
+    to_send(&d, "u", "p").unwrap();
+    assert_eq!(apply(&d, "u", "POST", &format!("{}/remove-by-name", list_key("p")), &json!({"name": "two", "artist": "A"})).unwrap().0, 200);
+    merged(&d, "u", "p", "p", &["1".into(), "22".into(), "33".into()]);
+    let next = to_send(&d, "u", "p").unwrap();
+    assert_eq!(next["base"], json!(["1", "22", "33"]));
+    let mine: Vec<&str> = next["mine"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect();
+    assert_eq!(mine, ["1", "33"]);
 }

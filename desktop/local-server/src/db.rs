@@ -107,6 +107,9 @@ impl Db {
     pub fn set(&self, user: &str, key: &str, val: &str) {
         let _ = self.c.execute("INSERT OR REPLACE INTO kv VALUES(?,?,?)", [user, key, val]);
     }
+    pub fn del_all(&self, key: &str) {
+        let _ = self.c.execute("DELETE FROM kv WHERE key=?", [key]);
+    }
     pub fn del(&self, user: &str, key: &str) {
         let _ = self.c.execute("DELETE FROM kv WHERE user=? AND key=?", [user, key]);
     }

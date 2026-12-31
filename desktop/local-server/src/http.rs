@@ -125,7 +125,7 @@ fn inject(app: &App, html: &str) -> String {
     let v = json!({"server": app.cfg.server, "events": at(app.cfg.ports[1]), "bulk": at(app.cfg.ports[2])});
     // Before any module of the page reads its storage.
     let moved = app.lock(&app.handover).take().and_then(|h| serde_json::from_str::<Value>(&h).ok()).filter(Value::is_object)
-        .map(|h| format!("(function(h){{for(var k in h)try{{localStorage.setItem(k,h[k])}}catch(e){{}}}})({});", h.to_string().replace('<', "\\u003c"))).unwrap_or_default();
+        .map(|h| format!("(function(h){{if(h.ms_token)for(var i of Object.keys(localStorage))if(/^ms_(token|party_session|recs_feedback|route|recent_searches)/.test(i))localStorage.removeItem(i);for(var k in h)try{{localStorage.setItem(k,h[k])}}catch(e){{}}}})({});", h.to_string().replace('<', "\\u003c"))).unwrap_or_default();
     html.replacen("<head>", &format!("<head>\n<script>window.__msLocal={v};{moved}</script>"), 1)
 }
 
@@ -426,6 +426,9 @@ async fn forward_to(app: &A, req: Request, path: &str, keep: Option<(String, Str
                     if orig == edits::LISTS && d.pending(&user) > 0 {
                         if let Ok(mut v) = serde_json::from_slice::<Value>(&b) { edits::with_unsent(&d, &user, &mut v); b = v.to_string().into(); }
                     }
+                    // Changed here while the answer was on its way: it is from before that.
+                    let busy = edits::playlist_path(&orig).is_some_and(|(p, _)| d.edit(&user, p).is_some()) || (orig == edits::LIKES && !d.likes_out(&user).is_empty());
+                    if busy && d.copy(&user, &key).is_some() { drop(d); return stored_answer(app, &user, &orig, &q); }
                     // The queue of a restart without a connection is the one last saved here.
                     if !(orig == "/api/player/queue" && d.get(&user, "queue_out").is_some()) { d.save_copy(&user, &key, "application/json", &b, orig == "/api/player/queue"); }
                     let mut parts = parts;

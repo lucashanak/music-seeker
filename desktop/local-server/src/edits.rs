@@ -165,6 +165,7 @@ fn add_row(all: &mut Vec<Value>, pid: &str, name: &str, desc: &str) {
     for (_, v) in p.as_object_mut().into_iter().flatten() {
         *v = match v { Value::Number(_) => json!(0), Value::String(_) => json!(""), Value::Bool(_) => json!(false), _ => Value::Null };
     }
+    if p.get("songCount").is_none() { p["songCount"] = json!(0); }
     p["id"] = json!(pid); p["name"] = json!(name); p["description"] = json!(desc); p["own"] = json!(true);
     all.insert(0, p);
 }
@@ -368,8 +369,9 @@ pub fn to_send(db: &Db, user: &str, pid: &str) -> Option<Value> {
 }
 
 /// The server took what `to_send` gave: the list is `real` there. What was changed since then
-/// becomes an edit of its own, on top of what was sent.
-pub fn merged(db: &Db, user: &str, pid: &str, real: &str) {
+/// becomes an edit of its own, on top of what was sent. `ids`: what the server found the sent rows
+/// to be; a row added by name has no id here, and taking it away again has to say which song it was.
+pub fn merged(db: &Db, user: &str, pid: &str, real: &str, ids: &[String]) {
     let Some(e) = db.edit(user, pid) else { return };
     if e.created && pid != real {
         db.set(user, &format!("alias:{pid}"), real);
@@ -384,7 +386,16 @@ pub fn merged(db: &Db, user: &str, pid: &str, real: &str) {
     db.drop_edit(user, pid);
     if json!(e.rev) == e.sent["rev"] { return; }
     let body = &e.sent["body"];
-    let base: Vec<&str> = body["mine"].as_array().into_iter().flatten().map(|t| text(t, "id")).filter(|i| !i.is_empty()).collect();
+    let sent: Vec<&str> = body["mine"].as_array().into_iter().flatten().map(|t| text(t, "id")).collect();
+    let found = |i: usize| if ids.len() == sent.len() { ids[i].as_str() } else { sent[i] };
+    let base: Vec<&str> = (0..sent.len()).map(found).filter(|i| !i.is_empty()).collect();
+    // The rows still here get the same ids, or the next edit would read as taking them away.
+    if let Some(mut c) = db.copy_json(user, &list_key(real)) {
+        for (i, t) in body["mine"].as_array().into_iter().flatten().enumerate().filter(|(i, _)| sent[*i].is_empty() && !found(*i).is_empty()) {
+            for r in c["tracks"].as_array_mut().into_iter().flatten().filter(|r| text(r, "id").is_empty() && item_key(r) == item_key(t)) { r["id"] = json!(found(i)); }
+        }
+        db.save_json(user, &list_key(real), &c);
+    }
     let details: serde_json::Map<String, Value> = e.details.as_object().into_iter().flatten()
         .filter(|(k, v)| body["details"].get(k.as_str()) != Some(v)).map(|(k, v)| (k.clone(), v.clone())).collect();
     db.save_edit(user, &Edit { pid: real.into(), op: new_op(), base: json!(base), details: Value::Object(details), created: false, deleted: e.deleted, rev: 0, sent: Value::Null });

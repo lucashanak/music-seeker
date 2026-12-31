@@ -98,6 +98,8 @@ impl App {
     }
     /// `state`: a JSON object of localStorage entries.
     pub fn hand_over(&self, state: String) {
+        // The server's page was in use: a queue still waiting here is the older one.
+        if state.trim() != "{}" { self.db().del_all("queue_out"); }
         *self.lock(&self.handover) = Some(state);
     }
     pub fn origin(&self) -> String {

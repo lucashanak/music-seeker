@@ -21,13 +21,21 @@ function _loadTabId() {
   } catch { return newTabId(); }
 }
 
+// What belongs to the account and not to the device.
+const USER_KEYS = ['ms_token', 'ms_handed', 'ms_party_session', 'ms_recs_feedback_v1', 'ms_route'];
+export function forgetUser() {
+  try {
+    Object.keys(localStorage).forEach(k => { if (USER_KEYS.includes(k) || k.startsWith('ms_recent_searches')) localStorage.removeItem(k); });
+  } catch {}
+}
+
 // The installed app opens this page with ms_signed_out after somebody signed out on its offline
 // page, which has another address and so another storage (offline.js handOver).
 function _token() {
   try {
     if (/[?&]ms_signed_out=1/.test(location.search)) {
-      localStorage.removeItem('ms_token');
-      localStorage.removeItem('ms_handed');
+      forgetUser();
+      window.__TAURI__?.core?.invoke('offline_signed_out', { local: true }).catch(() => {});
       history.replaceState(history.state, '', location.href.replace(/&ms_signed_out=1/, ''));
     }
   } catch {}
