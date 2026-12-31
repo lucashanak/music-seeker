@@ -162,7 +162,8 @@ export async function install() {
         if (!info.sha256) throw new Error('the release has no checksum to verify the download');
         bridge.installApkChecked(info.url, info.sha256);
       } else if (bridge && bridge.installApk) bridge.installApk(info.url);
-      else throw new Error('this app cannot install updates itself');
+      // Apps up to 1.12.25 sometimes start without the bridge; the next start has it.
+      else throw new Error('close the app completely, open it again and tap Install');
       return;
     }
     if (!_tauri()) throw new Error('this app cannot install updates itself');
