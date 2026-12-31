@@ -8,6 +8,7 @@ import { apiJson } from './api.js';
 import { icon } from './icons.js';
 import { store } from './store.js';
 import * as state from './offlinestate.js';
+import { primeBpmCache } from './bpm.js';
 
 const LOCAL = typeof window !== 'undefined' ? window.__msLocal : null;
 let _st = null;            // the last status of the local server
@@ -76,6 +77,32 @@ function _take(st) {
   }
   _paint();
   if (!was || was.online !== st.online) _paintRows();
+}
+
+// Tempo, energy and the beat grid are stored with each track once. When the server computes them
+// anew (a better analysis for the DJ mode), its answer passing through replaces what is stored:
+// so all of them are asked for once a day, or by hand. The audio itself is not fetched again.
+const FRESH = 'ms_offline_analysis_at', DAY = 86400_000;
+let _freshing = false;
+async function _refreshAnalysis(byHand) {
+  if (_freshing || !_st || !_st.online || !_st.user) return;
+  const key = `${FRESH}:${_st.user}`;
+  if (!byHand && Date.now() - Number(localStorage.getItem(key) || 0) < DAY) return;
+  _freshing = true;
+  try {
+    const r = await fetch('/__local/files');
+    if (!r.ok) throw new Error('Offline mode does not answer');
+    const all = (await r.json()).tracks.map(([name, artist]) => ({ name, artist }));
+    let n = 0;
+    for (let i = 0; i < all.length; i += 60) {
+      const data = await apiJson('/api/bpm/lookup-by-name', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tracks: all.slice(i, i + 60) }) });
+      primeBpmCache(data.tracks || []);
+      n += (data.tracks || []).length;
+    }
+    localStorage.setItem(key, String(Date.now()));
+    if (byHand) showToast(`Tempo and beats of ${n} ${n === 1 ? 'track' : 'tracks'} are up to date`);
+  } catch (e) { if (byHand) throw e; }
+  finally { _freshing = false; }
 }
 
 // Connected again. The local server has already sent what was changed here.
@@ -198,42 +225,52 @@ const _pick = (id, label, now, opts) => `<div class="setting-group"><label class
   <select class="setting-select" id="${id}">${opts.map(([v, t]) => _opt(v, now, t)).join('')}</select></div>`;
 const KIND = { playlist: 'Playlist', album: 'Album', track: 'Track', liked: 'Liked Songs', recent: 'Automatic' };
 
+const _q = (q) => (q === 'mp3' ? 'MP3 320k' : 'Original');
+
 function _pinRow(p) {
   const left = p.total - p.ready;
-  const why = left && p.error && p.failed ? ` · ${p.failed} failed: ${p.error}` : p.converting ? ` · ${p.converting} changing quality` : '';
+  const why = left && p.error && p.failed ? ` · ${p.failed} failed: ${p.error}` : p.converting ? ` · ${p.converting} still ${_q(p.quality === 'mp3' ? 'original' : 'mp3')}` : '';
   return `<div class="off-pin" data-kind="${escAttr(p.kind)}" data-id="${escAttr(p.id)}"><div class="off-pin-info"><div class="off-pin-name">${esc(p.name || KIND[p.kind])}</div>
-    <div class="off-pin-meta">${esc(`${KIND[p.kind]} · ${_count(p)} ready · ${_size(p.bytes)}${why}`)}</div></div>
-    <select class="setting-select off-pin-q" aria-label="Quality of ${escAttr(p.name)}">${_opt('mp3', p.quality, 'MP3 320k')}${_opt('original', p.quality, 'Original')}</select>
+    <div class="off-pin-meta">${esc(`${KIND[p.kind]} · ${_count(p)} ready · ${_q(p.quality)} · ${_size(p.bytes)}${why}`)}</div></div>
+    ${p.kind === 'recent' ? '' : `<select class="setting-select off-pin-q" aria-label="Quality of ${escAttr(p.name)}">${_opt('mp3', p.quality, 'MP3 320k')}${_opt('original', p.quality, 'Original')}</select>`}
     ${p.kind === 'recent' ? '' : `<button type="button" class="off-pin-x" aria-label="Remove ${escAttr(p.name)} from this device">${icon('trash')}</button>`}</div>`;
 }
 
 let _drawn = '';
 function _paintSettings() {
-  const box = $('#offlineSettings');
+  const box = $('#pageOffline');
   if (!box || !_st) return;
-  box.hidden = false;
   const s = _st.settings, act = _st.active || [];
   if (!box.firstElementChild) {
-    box.innerHTML = `<div class="settings-group-label">Offline</div>
-      <details class="setting-section" id="offlineSection"><summary class="setting-section-title">${icon('download', 18, 'setting-section-icon')}<span class="setting-section-label">Music on this device</span></summary>
-      <div class="setting-section-body"><p class="off-status" id="offStatus" aria-live="polite"></p><div id="offPins"></div><div id="offOptions"></div></div></details>`;
+    box.innerHTML = `<h2 class="page-title">Offline</h2><p class="page-subtitle">Music stored on this device.</p>
+      <p class="off-status" id="offStatus" aria-live="polite"></p><div id="offAll"></div><div id="offPins"></div>
+      <h3 class="off-head">Options</h3><div id="offOptions"></div>
+      <div class="setting-group"><button type="button" class="btn-download btn-hero-secondary" id="offFresh">Refresh tempo and beats now</button></div>`;
+    const link = $('#offlineSettings');
+    link.hidden = false;
+    link.innerHTML = `<div class="settings-group-label">Offline</div><p class="off-status">Music on this device, its quality and space are in Library, under Offline.</p>
+      <button type="button" class="btn-download btn-hero-secondary" id="offManage">Manage offline music</button>`;
   }
+  const turning = _st.pins.reduce((n, p) => n + (p.converting || 0), 0);
   const left = _st.pins.reduce((n, p) => n + p.total - p.ready, 0);
   const now = act.filter((a) => a.size).map((a) => `${a.name} ${Math.round(100 * a.got / a.size)} %`).join(', ');
   const status = !_st.pins.length ? 'Mark a playlist, an album or a track with “Make available offline” in its ⋯ menu.'
-    : `${_size(_st.bytes)} used, ${_size(_st.free)} free.` + (left ? ` ${left} ${left === 1 ? 'track' : 'tracks'} to go. ${PROBLEM[_st.problem] || now}` : ' Everything is ready.');
+    : `${_size(_st.bytes)} used, ${_size(_st.free)} free.` + (left ? ` ${left} ${left === 1 ? 'track' : 'tracks'} to go. ${PROBLEM[_st.problem] || now}` : (turning ? ` ${turning} ${turning === 1 ? 'track is' : 'tracks are'} changing quality. ${PROBLEM[_st.problem] || now}` : ' Everything is ready.'));
   $('#offStatus').textContent = status;
   const pins = JSON.stringify(_st.pins);
   if (pins !== _drawn && !(document.activeElement && document.activeElement.closest && document.activeElement.closest('#offPins select'))) {
     _drawn = pins;
     $('#offPins').innerHTML = _st.pins.map(_pinRow).join('');
+    const can = ['mp3', 'original'].filter((q) => _others(q).length);
+    $('#offAll').innerHTML = !_st.pins.some((p) => p.kind !== 'recent') ? '' : `<p class="off-hint">MP3 320k takes about 10 MB a track, an original FLAC about three times as much.</p>
+      <div class="off-all">${can.map((q) => `<button type="button" class="btn-check-new" data-off-all="${q}">Change all to ${_q(q)}</button>`).join('')}</div>`;
   }
   const opts = JSON.stringify([s, _st.forced]);
   const host = $('#offOptions');
   if (host.dataset.sig !== opts) {
     host.dataset.sig = opts;
     const gb = (list) => list.map((n) => [n, `${n} GB`]);
-    host.innerHTML = _pick('offQuality', 'Quality for new downloads', s.quality, [['mp3', 'MP3 320k'], ['original', 'Original file']])
+    host.innerHTML = _pick('offQuality', 'Quality for what you mark next', s.quality, [['mp3', 'MP3 320k'], ['original', 'Original file']])
       + (navigator.connection && navigator.connection.type ? _pick('offWifi', 'Download over', s.wifi_only, [['true', 'Wi-Fi only'], ['false', 'Wi-Fi and mobile data']]) : '')
       + _pick('offRecent', 'Also keep recently played music', s.recent_gb, [[0, 'No'], ...gb([1, 2, 5, 10, 20])])
       + _pick('offMax', 'Space limit', s.max_gb, [[0, 'No limit'], ...gb([5, 10, 20, 50, 100])])
@@ -284,6 +321,18 @@ export async function handOver() {
   });
 }
 
+// Every marked item has its own quality. Whoever changes the default usually means the music
+// that is here or on its way as well, so ask instead of leaving it silently as it was.
+const _others = (q) => _st.pins.filter((p) => p.kind !== 'recent' && p.quality !== q);   // the automatic one follows the default by itself
+async function _offerQuality(q) {
+  const old = _others(q);
+  if (!old.length) return;
+  const to = q === 'mp3' ? 'MP3 320k' : 'the original files';
+  const what = old.length === 1 ? (old[0].name || KIND[old[0].kind]) : `${old.length} marked items`;
+  if (!(await showConfirmModal(`Change ${what} to ${to} too?`, 'Tracks already stored are downloaded again one by one. Until then they keep playing as they are.', { okLabel: 'Change', danger: false }))) return;
+  for (const p of old) await _post('pin', { kind: p.kind, id: p.id, name: p.name, quality: q });
+}
+
 function _onSettings(e) {
   const v = e.target.value;
   const row = e.target.closest('.off-pin');
@@ -295,6 +344,7 @@ function _onSettings(e) {
   }
   const set = { offQuality: ['quality', v], offWifi: ['wifi_only', v === 'true'], offRecent: ['recent_gb', Number(v)], offMax: ['max_gb', Number(v)] }[e.target.id];
   if (set) _try(_post('settings', { [set[0]]: set[1] }));
+  if (e.target.id === 'offQuality') _try(_offerQuality(v));
   else if (e.target.id === 'offForce') _try(_post('offline', { on: v === 'true' }));
 }
 
@@ -307,11 +357,22 @@ export function init() {
   if (navigator.connection) navigator.connection.addEventListener('change', _reportNet);
   for (const ev of ['online', 'offline']) window.addEventListener(ev, _reportNet);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { _reportNet(); if (_es.readyState === 2) _listen(); } });
-  const box = $('#offlineSettings');
+  $('#libTabOfflineBtn').hidden = false;
+  $('#offlineSettings').addEventListener('click', async (e) => {
+    if (!e.target.closest('#offManage')) return;
+    const [r, l] = await Promise.all([import('./router.js'), import('./library.js')]);
+    r.switchPage('library'); l.switchLibraryTab('offline');
+  });
+  setTimeout(_refreshAnalysis, 30_000);          // not into the start-up traffic
+  setInterval(_refreshAnalysis, 3600_000);
+  const box = $('#pageOffline');
   box.addEventListener('change', _onSettings);
   box.addEventListener('click', (e) => {
     const x = e.target.closest('.off-pin-x');
     if (x) { const r = x.closest('.off-pin'); _try(_unpin(r.dataset.kind, r.dataset.id)); }
+    if (e.target.closest('#offFresh')) _try(_st.online ? _refreshAnalysis(true) : Promise.reject(new Error('This needs a connection to the server')));
+    const all = e.target.closest('[data-off-all]');
+    if (all) _try(_offerQuality(all.dataset.offAll));
     if (e.target.closest('#offDisable')) _try(_disable());
   });
 }

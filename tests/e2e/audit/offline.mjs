@@ -38,7 +38,7 @@ const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gestur
 const ctx = await browser.newContext({ viewport: VP === 'phone' ? { width: 390, height: 844 } : { width: 1280, height: 900 } });
 await ctx.addInitScript((e) => { if (!localStorage.getItem('ms_player_engine')) { localStorage.setItem('ms_player_engine', e); localStorage.setItem('ms_device_id', 'e2e-offline-' + e); } }, ENGINE);
 let page = await ctx.newPage();
-const errors = [];
+const errors = [], asked = [];
 const watch = (p) => { p.on('pageerror', (e) => errors.push(String(e))); p.on('console', (m) => { if (/offline status/.test(m.text())) errors.push(m.text()); }); };
 watch(page);
 const shot = (n) => page.screenshot({ path: join(SHOTS, `${ENGINE}-${VP}-${n}.png`) });
@@ -123,14 +123,23 @@ try {
   await page.locator('#searchInput').fill('smells'); await page.keyboard.press('Enter');
   check('search finds what is on the device', await until(() => page.locator('#pageSearch .card:visible', { hasText: 'Smells Like' }).count(), 10000));
   await shot('3-search-offline');
-  await page.locator('[data-page="settings"]:visible').first().click();
-  await run(() => { document.querySelector('#offlineSection').open = true; document.querySelector('#offlineSection').scrollIntoView({ block: 'start' }); });
+  await goLibrary(); await page.locator('#libTabOfflineBtn').click();
   await sleep(500); await shot('4-settings');
-  check('settings list the playlist', /5 \/ 5|4 \/ 4/.test(await page.locator('.off-pin-meta').first().innerText()), await page.locator('#offlineSettings').innerText());
+  check('Library > Offline lists the playlist', /5 \/ 5|4 \/ 4/.test(await page.locator('.off-pin-meta').first().innerText()), await page.locator('#pageOffline').innerText());
 
   cable(true);
   check('back online the bar goes', await until(async () => !(await page.locator('#offlineBar:visible').count()), 30000));
   check('music kept playing', !(await play()).paused, await play());
+  // A newer analysis from the server replaces the stored one.
+  await page.route('**/api/bpm/lookup-by-name', async (r) => { const b = JSON.parse(r.request().postData()); asked.push(...b.tracks); await r.continue(); });
+  await page.locator('#offFresh').click();
+  check('the analysis of every stored track is asked for again', await until(() => asked.length >= 4, 8000), asked.length);
+  check('…and it says so', await until(() => page.locator('#toastMsg', { hasText: 'up to date' }).count(), 8000));
+  await page.locator('#offQuality').selectOption('original');
+  await page.locator('.dlg button', { hasText: 'Change' }).click();
+  check('a new default is offered to what is marked already', await until(async () => (await st()).pins[0].quality === 'original', 8000), (await st()).pins);
+  await shot('5-quality');
+  check('…and the row says so', await until(async () => /Original/.test(await page.locator('.off-pin-meta').first().innerText()), 8000));
   await page.locator('.off-pin-x').first().click();
   check('removed from the device', await until(async () => (await st()).bytes === 0, 10000), await st());
   check('no page errors', !errors.length, errors);

@@ -4,7 +4,7 @@
   background: var(--bg-elevated);
   border-bottom: 1px solid var(--accent);
   padding: 8px 28px;
-  padding-top: calc(8px + env(safe-area-inset-top, 0px));
+  padding-top: calc(8px + var(--safe-top));
   font-size: 14px;
 }
 .app-update[hidden], .app-update-track[hidden] { display: none; }

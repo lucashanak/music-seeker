@@ -9,8 +9,8 @@
   background-color: var(--bg);
   background-image: linear-gradient(180deg, rgb(28,28,40) 0%, rgb(10,10,16) 100%);
   color: var(--text);
-  padding-top: env(safe-area-inset-top, 0px);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-top: var(--safe-top);
+  padding-bottom: var(--safe-bottom);
 }
 .dj-desk.open { display: flex; }
 
@@ -218,9 +218,9 @@
 .dd-help-shade { position: absolute; inset: 0; z-index: 4; }
 .dd-help-shade[hidden] { display: none; }
 .dd-help {
-  position: absolute; z-index: 5; outline: none; right: 16px; top: calc(56px + env(safe-area-inset-top, 0px));
+  position: absolute; z-index: 5; outline: none; right: 16px; top: calc(56px + var(--safe-top));
   width: min(440px, calc(100vw - 32px)); padding: 12px 14px; font-size: 12px;
-  max-height: calc(100% - 72px - env(safe-area-inset-top, 0px)); overflow-y: auto; overscroll-behavior: contain;
+  max-height: calc(100% - 72px - var(--safe-top)); overflow-y: auto; overscroll-behavior: contain;
   background: var(--bg-elevated); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-card);
 }
 .dd-help h3 { margin: 10px 0 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-dim); }

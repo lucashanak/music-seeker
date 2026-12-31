@@ -6,7 +6,7 @@
 // hash leaves both the path and that query alone.
 
 export const PAGES = ['search', 'discover', 'library', 'settings'];
-export const LIB_TABS = ['downloaded', 'spotify', 'podcasts', 'mixes', 'manager', 'favorites'];
+export const LIB_TABS = ['downloaded', 'offline', 'spotify', 'podcasts', 'mixes', 'manager', 'favorites'];
 
 const TITLES = { search: 'Search', discover: 'Discover', library: 'Library', settings: 'Settings' };
 

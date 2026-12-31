@@ -2,6 +2,7 @@
 <main id="pageLibrary" style="display:none">
   <div class="sp-tabs" id="libraryTabs">
     <button class="sp-tab active" data-lib-tab="downloaded">Downloaded</button>
+    <button class="sp-tab" data-lib-tab="offline" id="libTabOfflineBtn" hidden>Offline</button>
     <button class="sp-tab" data-lib-tab="spotify">Spotify</button>
     <button class="sp-tab" data-lib-tab="podcasts">Podcasts</button>
     <button class="sp-tab" data-lib-tab="mixes">Mixes</button>
@@ -97,6 +98,9 @@
     </div>
   </div>
   </div><!-- /libTabDownloaded -->
+
+  <!-- ── Sub-view: Offline (the installed app only; filled by offline.js) ── -->
+  <div id="pageOffline" style="display:none"></div>
 
   <!-- ── Sub-view: Spotify (moved from former "My Spotify" page) ── -->
   <div id="pagePlaylists" style="display:none">

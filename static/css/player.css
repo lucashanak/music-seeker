@@ -160,7 +160,7 @@ body.player-active .player-bar { display: flex; }
 .fp-vol-wrap svg { width: 18px; height: 18px; color: var(--text-muted); flex-shrink: 0; }
 .fp-vol { flex: 1; min-width: 0; height: 4px; accent-color: var(--accent); cursor: pointer; }
 /* Clear of the screen edge: the system gesture area is there. */
-.fp-cast-vol { display: flex; align-items: center; gap: 10px; padding: 0 24px calc(28px + env(safe-area-inset-bottom, 0px)); flex-shrink: 0; width: 100%; box-sizing: border-box; }
+.fp-cast-vol { display: flex; align-items: center; gap: 10px; padding: 0 24px calc(28px + var(--safe-bottom)); flex-shrink: 0; width: 100%; box-sizing: border-box; }
 .fp-cast-vol svg { flex-shrink: 0; color: var(--accent); }
 .fp-cast-vol .fp-vol { flex: 1; }
 
@@ -408,7 +408,7 @@ body.remote-active #playerDevicesBtn, body.remote-active #fpDevicesBtn { color: 
    and "Tap <device> once to allow playback", which have to be seen. */
 body.remote-active .remote-controlling-banner, body.remote-controlled .remote-controlling-banner {
   position: fixed; left: 0; right: 0; z-index: 99; box-sizing: border-box; min-height: 26px;
-  bottom: calc(var(--player-height, 68px) + env(safe-area-inset-bottom, 0));
+  bottom: calc(var(--player-height, 68px) + var(--safe-bottom));
   border-top: 1px solid var(--border); border-bottom: none;
   background: linear-gradient(var(--accent-dim), var(--accent-dim)), var(--bg);
 }
@@ -420,7 +420,7 @@ body.keyboard-open .remote-controlling-banner { display: none !important; }
 body.player-active:is(.remote-active, .remote-controlled) #feedbackFab { margin-bottom: 28px; }
 @media (max-width: 640px) {
   /* On a phone the bottom nav sits on top of the player bar. */
-  body:is(.remote-active, .remote-controlled) .remote-controlling-banner { bottom: calc(67px + env(safe-area-inset-bottom, 0) + var(--bottom-nav-height)); }
+  body:is(.remote-active, .remote-controlled) .remote-controlling-banner { bottom: calc(67px + var(--safe-bottom) + var(--bottom-nav-height)); }
   body:not(.player-active).remote-controlled .remote-controlling-banner { bottom: var(--bottom-nav-height); }
   body.player-active:is(.remote-active, .remote-controlled) main { padding-bottom: calc(var(--bottom-nav-height) + 68px + 16px + 28px); }
 }

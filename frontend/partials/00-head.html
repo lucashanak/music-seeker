@@ -7,6 +7,7 @@
 <meta name="theme-color" content="#0a0a0f">
 <title>MusicSeeker</title>
 <script>
+if (/Android.*; wv\)/.test(navigator.userAgent) && (window.AndroidBridge || window.__TAURI__)) document.documentElement.classList.add('android-app');
 // Start-up guard. About 3 % of page loads over the public domain never started: one
 // request out of ~120 failed or hung, and a failed module is never asked for again by the
 // same page. Before the stylesheets on purpose: a hanging one blocks every later script.

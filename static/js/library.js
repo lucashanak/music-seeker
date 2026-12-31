@@ -31,6 +31,7 @@ let savedImportsCache = null;
 // keeps working unchanged.
 const _LIB_TABS = {
   downloaded: '#libTabDownloaded',
+  offline:    '#pageOffline',
   spotify:    '#pagePlaylists',
   podcasts:   '#pagePodcasts',
   mixes:      '#pageMixes',
@@ -63,7 +64,7 @@ function _applySpotifyTabVisibility() {
 
 // Toggle which sub-view container + tab button is active (no loading).
 function _setActiveLibTab(name, bypassGate = false) {
-  if (!_LIB_TABS[name]) name = 'downloaded';
+  if (!_LIB_TABS[name] || (name === 'offline' && !window.__msLocal)) name = 'downloaded';
   if (!bypassGate && name === 'spotify' && _spotifyHidden()) name = 'downloaded';
   _activeLibTab = name;
   $$('#libraryTabs .sp-tab').forEach(t => {

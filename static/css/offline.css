@@ -1,7 +1,7 @@
 /* offline.css — offline mode of the installed app (offline.js) */
 .offline-bar {
   display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px 12px;
-  padding: 7px 16px; padding-top: calc(7px + env(safe-area-inset-top, 0px));
+  padding: 7px 16px; padding-top: calc(7px + var(--safe-top));
   background: var(--bg-elevated); border-bottom: 1px solid var(--border); color: var(--text-muted); font-size: 13px; text-align: center;
 }
 .offline-bar[hidden] { display: none; }
@@ -23,3 +23,9 @@
 .off-pin-x { background: none; border: none; color: var(--text-muted); min-width: 40px; min-height: 40px; cursor: pointer; }
 .off-pin-x:hover { color: var(--red); }
 #offPins:not(:empty) { margin-bottom: 18px; }
+.off-hint { color: var(--text-muted); font-size: 13px; margin: 0 0 10px; }
+.off-all { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.off-all button { min-height: 40px; }
+.off-head { font-size: 15px; margin: 22px 0 10px; }
+#pageOffline { max-width: 720px; }
+#libTabOfflineBtn[hidden] { display: none; }

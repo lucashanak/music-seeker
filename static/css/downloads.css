@@ -15,7 +15,7 @@
    full-screen sheet (responsive.css). --player-height is 0 without a player bar. */
 @media (min-width: 641px) {
   .downloads-panel {
-    top: calc(var(--nav-height) + env(safe-area-inset-top, 0px));
+    top: calc(var(--nav-height) + var(--safe-top));
     bottom: var(--player-height, 0px);
   }
 }

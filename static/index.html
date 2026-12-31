@@ -7,6 +7,7 @@
 <meta name="theme-color" content="#0a0a0f">
 <title>MusicSeeker</title>
 <script>
+if (/Android.*; wv\)/.test(navigator.userAgent) && (window.AndroidBridge || window.__TAURI__)) document.documentElement.classList.add('android-app');
 // Start-up guard. About 3 % of page loads over the public domain never started: one
 // request out of ~120 failed or hung, and a failed module is never asked for again by the
 // same page. Before the stylesheets on purpose: a hanging one blocks every later script.
@@ -410,6 +411,7 @@
 <main id="pageLibrary" style="display:none">
   <div class="sp-tabs" id="libraryTabs">
     <button class="sp-tab active" data-lib-tab="downloaded">Downloaded</button>
+    <button class="sp-tab" data-lib-tab="offline" id="libTabOfflineBtn" hidden>Offline</button>
     <button class="sp-tab" data-lib-tab="spotify">Spotify</button>
     <button class="sp-tab" data-lib-tab="podcasts">Podcasts</button>
     <button class="sp-tab" data-lib-tab="mixes">Mixes</button>
@@ -505,6 +507,9 @@
     </div>
   </div>
   </div><!-- /libTabDownloaded -->
+
+  <!-- ── Sub-view: Offline (the installed app only; filled by offline.js) ── -->
+  <div id="pageOffline" style="display:none"></div>
 
   <!-- ── Sub-view: Spotify (moved from former "My Spotify" page) ── -->
   <div id="pagePlaylists" style="display:none">

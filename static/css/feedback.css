@@ -4,7 +4,7 @@
    (100), below modals (200) and the full-screen player (201) so opening the
    full player naturally covers it. */
 #feedbackFab {
-  position: fixed; right: 16px; bottom: calc(80px + env(safe-area-inset-bottom, 0));
+  position: fixed; right: 16px; bottom: calc(80px + var(--safe-bottom));
   width: 44px; height: 44px; border-radius: 50%; z-index: 120;
   background: var(--bg-elevated); border: 1px solid var(--border);
   color: var(--text-muted); display: flex; align-items: center; justify-content: center;
@@ -43,7 +43,7 @@ body.keyboard-open #feedbackFab { display: none; }
      67px offset in responsive.css:67 does NOT itself include safe-area.) */
   #feedbackFab { bottom: calc(var(--bottom-nav-height) + 16px); }
   body.player-active #feedbackFab {
-    bottom: calc(var(--bottom-nav-height) + 68px + 16px + env(safe-area-inset-bottom, 0));
+    bottom: calc(var(--bottom-nav-height) + 68px + 16px + var(--safe-bottom));
   }
 }
 /* Phones, tablets and any touch screen: the floating button sat on the ⋯, Play

@@ -39,7 +39,7 @@
 .full-player:not([data-fp-layout="phone"]) .fp-queue-side {
   grid-area: side; display: flex; position: relative; z-index: 1; min-width: 0; background: rgba(10,10,16,.75);
 }
-.full-player[data-fp-layout="stack"] .fp-queue-side { border-left: none; border-bottom: 1px solid var(--border); padding-top: env(safe-area-inset-top, 0px); }
+.full-player[data-fp-layout="stack"] .fp-queue-side { border-left: none; border-bottom: 1px solid var(--border); padding-top: var(--safe-top); }
 /* The macOS app draws its window buttons over the page; here they would lie on the tabs. */
 .full-player.mac-app[data-fp-layout="stack"] .fp-queue-side { padding-top: 24px; }
 /* The cover shines through behind the texts, and it may be white: one brighter grey for all of
@@ -47,7 +47,7 @@
 .full-player:not([data-fp-layout="phone"]) .fp-player-side {
   --text-muted: #c8c8d8; --text-dim: #c8c8d8;
   grid-area: player; position: relative; z-index: 1; min-width: 0; overflow-x: hidden; overflow-y: auto;
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-bottom: var(--safe-bottom);
 }
 .full-player:not([data-fp-layout="phone"]) .fp-drag-handle,
 .full-player:not([data-fp-layout="phone"]) #fpRemoteNext { display: none !important; }   /* the Next chip says it */
@@ -162,7 +162,7 @@
     border-top: 1px solid rgba(42,42,61,.6);
     display: flex; align-items: center; justify-content: space-around;
     height: var(--bottom-nav-height);
-    padding-bottom: env(safe-area-inset-bottom, 0);
+    padding-bottom: var(--safe-bottom);
   }
   .bottom-nav .bnav-btn {
     display: flex; flex-direction: column; align-items: center; gap: 4px;
@@ -188,10 +188,10 @@
     padding: 16px 16px calc(var(--bottom-nav-height) + 16px);
   }
   body.player-active main { padding-bottom: calc(var(--bottom-nav-height) + 68px + 16px); }
-  body.player-active .bottom-nav { bottom: calc(67px + env(safe-area-inset-bottom, 0)); }
+  body.player-active .bottom-nav { bottom: calc(67px + var(--safe-bottom)); }
   body.keyboard-open .bottom-nav { display: none !important; }
   body.keyboard-open .player-bar { display: none !important; }
-  .player-bar { padding: 0 12px; padding-bottom: env(safe-area-inset-bottom, 0); gap: 10px; height: calc(68px + env(safe-area-inset-bottom, 0)); }
+  .player-bar { padding: 0 12px; padding-bottom: var(--safe-bottom); gap: 10px; height: calc(68px + var(--safe-bottom)); }
   .player-progress-wrap { display: none; }
   .player-volume { display: none !important; }
   /* Both badges are in the full player; here they covered the artist and Previous. Previous
@@ -232,7 +232,7 @@
   .modal {
     width: 100%; max-width: 100%;
     border-radius: 20px 20px 0 0;
-    padding: 28px 24px calc(28px + env(safe-area-inset-bottom, 0));
+    padding: 28px 24px calc(28px + var(--safe-bottom));
     transform: translateY(100%);
     max-height: 90vh; overflow-y: auto;
   }
@@ -274,7 +274,7 @@
    reaches the right edge, and only clears the rows once the player bar is up. */
 @media (max-width: 640px) {
   body:not(.plm-active) main::after { content: ''; display: block; height: 56px; }
-  body.player-active:not(.plm-active) main::after { height: calc(56px + env(safe-area-inset-bottom, 0)); }
+  body.player-active:not(.plm-active) main::after { height: calc(56px + var(--safe-bottom)); }
 }
 @media (min-width: 641px) and (max-width: 1264px) {
   body.player-active:not(.plm-active) main::after { content: ''; display: block; height: 44px; }

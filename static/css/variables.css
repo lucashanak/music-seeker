@@ -37,4 +37,10 @@
   --bottom-nav-height: 72px;
   --z-toast: 1100;             /* over every dialog (1000), under the context menu (10000) */
   --transition: .2s cubic-bezier(.4,0,.2,1);
+  /* The only place that reads env(safe-area-inset-*). */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
+/* The Android app keeps its window clear of the system bars itself, and newer WebViews report
+   those bars as safe area on top of it: the space under the player and the tabs came twice. */
+:root.android-app { --safe-top: 0px; --safe-bottom: 0px; }

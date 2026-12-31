@@ -25,10 +25,10 @@
   box-shadow: 0 4px 16px rgba(0,0,0,.4); color: var(--text);
 }
 #cueMini[hidden] { display: none; }
-body.player-active #cueMini { bottom: calc(68px + 8px + env(safe-area-inset-bottom, 0)); }
+body.player-active #cueMini { bottom: calc(68px + 8px + var(--safe-bottom)); }
 @media (max-width: 640px) {
   #cueMini { bottom: calc(var(--bottom-nav-height) + 8px); }
-  body.player-active #cueMini { bottom: calc(var(--bottom-nav-height) + 68px + 8px + env(safe-area-inset-bottom, 0)); }
+  body.player-active #cueMini { bottom: calc(var(--bottom-nav-height) + 68px + 8px + var(--safe-bottom)); }
   #cueMini .cm-desk { display: none; }
   #cueMini .cm-time { display: none; }
 }
@@ -89,7 +89,7 @@ body.keyboard-open #cueMini { display: none; }
    script), so it hides nothing that has to be tapped. */
 .cue-listen {
   position: fixed; z-index: 950; left: 50%; transform: translateX(-50%);
-  top: calc(var(--nav-height, 0px) + 8px + env(safe-area-inset-top, 0px)); width: max-content; max-width: calc(100vw - 16px);
+  top: calc(var(--nav-height, 0px) + 8px + var(--safe-top)); width: max-content; max-width: calc(100vw - 16px);
   display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; padding: 8px 12px;
   background: var(--bg-card); color: var(--text); border: 1px solid var(--accent); border-radius: 12px;
   box-shadow: 0 8px 32px rgba(0,0,0,.5); font-size: 13px;
@@ -99,7 +99,7 @@ body.keyboard-open #cueMini { display: none; }
 .cue-listen-text { max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 body.cue-listening main { margin-top: var(--cue-listen-h, 0px); }
 body.cue-listening .full-player { padding-top: var(--cue-listen-h, 0px); }
-body.cue-listening .search-container { top: calc(var(--nav-height) + env(safe-area-inset-top, 0px) + var(--cue-listen-h, 0px)); }
+body.cue-listening .search-container { top: calc(var(--nav-height) + var(--safe-top) + var(--cue-listen-h, 0px)); }
 .cue-listen-btn {
   min-height: 40px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--border);
   background: none; color: var(--text); cursor: pointer; font-size: 13px;
@@ -108,5 +108,5 @@ body.cue-listening .search-container { top: calc(var(--nav-height) + env(safe-ar
 
 /* The desk of another device with this one as its headphones: the bar sits at the top and
    the desk starts under it. */
-body.cue-listening.dd-active .cue-listen { top: calc(8px + env(safe-area-inset-top, 0px)); }
-body.cue-listening.dd-active .dj-desk { padding-top: calc(16px + env(safe-area-inset-top, 0px) + var(--cue-listen-h, 0px)); }
+body.cue-listening.dd-active .cue-listen { top: calc(8px + var(--safe-top)); }
+body.cue-listening.dd-active .dj-desk { padding-top: calc(16px + var(--safe-top) + var(--cue-listen-h, 0px)); }

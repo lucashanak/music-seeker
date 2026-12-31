@@ -10,7 +10,7 @@
   position: fixed;
   left: 50%;
   transform: translateX(-50%);
-  bottom: calc(16px + env(safe-area-inset-bottom, 0));
+  bottom: calc(16px + var(--safe-bottom));
   /* left: 50% alone caps shrink-to-fit at half the screen. */
   width: max-content;
   max-width: min(92vw, 520px);
@@ -27,7 +27,7 @@
 /* Above 640px there is no bottom nav, so the toast only has to clear the player
    bar — and only while one is on screen. */
 body.player-active #toastMsg {
-  bottom: calc(68px + 16px + env(safe-area-inset-bottom, 0));
+  bottom: calc(68px + 16px + var(--safe-bottom));
 }
 
 @media (max-width: 640px) {
@@ -35,6 +35,6 @@ body.player-active #toastMsg {
      own safe-area padding, so it is not added a second time here. */
   #toastMsg { bottom: calc(var(--bottom-nav-height) + 16px); }
   body.player-active #toastMsg {
-    bottom: calc(var(--bottom-nav-height) + 68px + 16px + env(safe-area-inset-bottom, 0));
+    bottom: calc(var(--bottom-nav-height) + 68px + 16px + var(--safe-bottom));
   }
 }
