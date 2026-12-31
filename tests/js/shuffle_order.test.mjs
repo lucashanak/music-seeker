@@ -129,3 +129,22 @@ test('adopting the track the cast server moved on to keeps the order', () => {
   assert.deepEqual(after.tail, before.tail.slice(1));
   assert.equal(Q.shufflePrev(), 0, 'Previous goes back to the track that played before');
 });
+
+test('without a connection Previous walks back to a track that can play, and forward the same way', async () => {
+  const S = await import('../../static/js/offlinestate.js');
+  store.shuffleEnabled = true;
+  store.playerQueue = tracks(5);
+  store.playerIndex = 0;
+  for (let i = 0; i < 3; i++) store.playerIndex = Q.shuffleNext();
+  const order = Q.playOrder().slice();
+  const names = order.map((x) => store.playerQueue[typeof x === 'number' ? x : x.idx ?? store.playerQueue.indexOf(x)].name);
+  const at = names.indexOf(store.playerQueue[store.playerIndex].name);
+  S.setLocal(true); S.setOnline(false); S.setStored([[names[at - 2], 'a'], [names[at], 'a']]);
+  try {
+    const was = store.playerIndex;
+    store.playerIndex = Q.shufflePrev();
+    assert.equal(store.playerQueue[store.playerIndex].name, names[at - 2]);
+    assert.equal(Q.shufflePrev(), null);           // nothing playable before it
+    assert.equal(Q.shuffleNext(), was);            // skips the one in between again
+  } finally { S.setOnline(true); S.setLocal(false); }
+});

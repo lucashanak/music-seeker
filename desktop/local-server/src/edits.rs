@@ -55,7 +55,7 @@ impl<'a> Copy<'a> {
     }
     fn edit(&self) -> Edit {
         self.db.edit(self.user, &self.pid).unwrap_or_else(|| Edit {
-            pid: self.pid.clone(), op: new_op(), base: json!(ids(&self.data)), details: json!({}), created: false, deleted: false, rev: 0,
+            pid: self.pid.clone(), op: new_op(), base: json!(ids(&self.data)), details: json!({}), created: false, deleted: false, rev: 0, sent: Value::Null,
         })
     }
     fn save(mut self) {
@@ -98,9 +98,12 @@ fn known(db: &Db, user: &str, hit: impl Fn(&Value) -> bool) -> Option<Value> {
 }
 fn by_name(db: &Db, user: &str, t: &Value) -> Value {
     let k = tkey(text(t, "name"), text(t, "artist"));
-    known(db, user, |x| item_key(x) == k).unwrap_or_else(|| json!({
+    known(db, user, |x| item_key(x) == k).unwrap_or_else(|| unknown(t))
+}
+fn unknown(t: &Value) -> Value {
+    json!({
         "id": "", "name": text(t, "name"), "artist": text(t, "artist"), "album": text(t, "album"), "image": text(t, "image"),
-        "duration_ms": t.get("duration_ms").cloned().unwrap_or(json!(0)), "type": "track", "pending": true}))
+        "duration_ms": t.get("duration_ms").cloned().unwrap_or(json!(0)), "type": "track", "pending": true})
 }
 
 pub fn is_temp(db: &Db, user: &str, pid: &str) -> bool {
@@ -156,20 +159,48 @@ fn like(db: &Db, user: &str, body: &Value, liked: bool) -> Answer {
     (200, json!({"liked": liked}))
 }
 
+fn add_row(all: &mut Vec<Value>, pid: &str, name: &str, desc: &str) {
+    // The row's own fields come from a neighbour, so the page finds what it always finds.
+    let mut p = all.first().cloned().unwrap_or_else(|| json!({}));
+    for (_, v) in p.as_object_mut().into_iter().flatten() {
+        *v = match v { Value::Number(_) => json!(0), Value::String(_) => json!(""), Value::Bool(_) => json!(false), _ => Value::Null };
+    }
+    p["id"] = json!(pid); p["name"] = json!(name); p["description"] = json!(desc); p["own"] = json!(true);
+    all.insert(0, p);
+}
+
+/// The server's list of playlists with what it does not know yet: made, renamed or deleted here.
+pub fn with_unsent(db: &Db, user: &str, v: &mut Value) {
+    let Some(all) = v.get_mut("playlists").and_then(Value::as_array_mut) else { return };
+    for e in db.edits(user) {
+        if e.deleted { all.retain(|p| text(p, "id") != e.pid); continue; }
+        if e.created && !all.iter().any(|p| text(p, "id") == e.pid) { add_row(all, &e.pid, text(&e.details, "name"), text(&e.details, "description")); }
+        let rows = db.copy_json(user, &list_key(&e.pid)).map(|c| tracks(&c).len());
+        for p in all.iter_mut().filter(|p| text(p, "id") == e.pid) {
+            for k in ["name", "description"] { if let Some(x) = e.details.get(k) { p[k] = x.clone(); } }
+            if let (Some(n), true) = (rows, p.get("songCount").is_some()) { p["songCount"] = json!(n); }
+        }
+    }
+}
+
+/// Rows of the sent edit the server has taken for download already; a repeat leaves them out.
+pub fn taken(db: &Db, user: &str, pid: &str) -> Vec<String> {
+    db.edit(user, pid).and_then(|e| serde_json::from_value(e.sent["taken"].clone()).ok()).unwrap_or_default()
+}
+pub fn note_taken(db: &Db, user: &str, pid: &str, row: &Value) {
+    let mut all = taken(db, user, pid);
+    let Some(mut e) = db.edit(user, pid).filter(|e| !e.sent.is_null()) else { return };
+    all.push(item_key(row));
+    e.sent["taken"] = json!(all);
+    db.save_edit(user, &e);
+}
+
 fn create(db: &Db, user: &str, body: &Value) -> Answer {
     let pid = format!("{NEW}{}", new_op());
     let (name, desc) = (text(body, "name"), text(body, "description"));
-    db.save_edit(user, &Edit { pid: pid.clone(), op: new_op(), base: json!([]), details: json!({"name": name, "description": desc}), created: true, deleted: false, rev: 0 });
+    db.save_edit(user, &Edit { pid: pid.clone(), op: new_op(), base: json!([]), details: json!({"name": name, "description": desc}), created: true, deleted: false, rev: 0, sent: Value::Null });
     db.save_json(user, &list_key(&pid), &json!({"id": pid, "name": name, "description": desc, "image": "", "tracks": []}));
-    change_list(db, user, |all| {
-        // The row's own fields come from a neighbour, so the page finds what it always finds.
-        let mut p = all.first().cloned().unwrap_or_else(|| json!({}));
-        for (_, v) in p.as_object_mut().into_iter().flatten() {
-            *v = match v { Value::Number(_) => json!(0), Value::String(_) => json!(""), Value::Bool(_) => json!(false), _ => Value::Null };
-        }
-        p["id"] = json!(pid); p["name"] = json!(name); p["description"] = json!(desc); p["own"] = json!(true);
-        all.insert(0, p);
-    });
+    change_list(db, user, |all| add_row(all, &pid, name, desc));
     (200, json!({"status": "created", "id": pid}))
 }
 
@@ -201,8 +232,14 @@ fn add_many(db: &Db, user: &str, pid: &str, body: &Value) -> Result<Answer, Answ
     let dedupe = body.get("dedupe").and_then(Value::as_bool).unwrap_or(true);
     let download = body.get("download").and_then(Value::as_bool).unwrap_or(true);
     let (mut added, mut existing, mut missing) = (0, 0, vec![]);
-    for want in body.get("tracks").and_then(Value::as_array).into_iter().flatten() {
-        let t = by_name(db, user, want);
+    let wanted: Vec<&Value> = body.get("tracks").and_then(Value::as_array).into_iter().flatten().collect();
+    // Everything stored is read once, not once per track.
+    let keys: std::collections::HashSet<String> = wanted.iter().map(|t| item_key(t)).collect();
+    let found = std::cell::RefCell::new(std::collections::HashMap::<String, Value>::new());
+    known(db, user, |x| { let k = item_key(x); if keys.contains(&k) { found.borrow_mut().entry(k).or_insert_with(|| x.clone()); } false });
+    let found = found.into_inner();
+    for want in wanted {
+        let t = found.get(&item_key(want)).cloned().unwrap_or_else(|| unknown(want));
         if dedupe && c.holds(&t) { existing += 1; continue; }
         if text(&t, "id").is_empty() && !download { missing.push(want.clone()); continue; }
         c.rows.push(t);
@@ -309,8 +346,62 @@ fn details(db: &Db, user: &str, pid: &str, body: &Value) -> Result<Answer, Answe
 fn delete(db: &Db, user: &str, pid: &str) -> Result<Answer, Answer> {
     let mut e = Copy::open(db, user, pid)?.edit();
     e.deleted = true;
-    if e.created { db.drop_edit(user, pid); } else { db.save_edit(user, &e); }
+    e.rev += 1;
+    // One that is on its way to the server gets its id first and is deleted there after that.
+    if e.created && e.sent.is_null() { db.drop_edit(user, pid); } else { db.save_edit(user, &e); }
     change_list(db, user, |all| all.retain(|p| text(p, "id") != pid));
     let _ = db.c.execute("DELETE FROM copies WHERE user=? AND key=?", [user, &list_key(pid)]);
     Ok((200, json!({"status": "deleted"})))
+}
+
+/// What to send for one edited playlist, remembered as sent. None = nothing (or a plain delete).
+pub fn to_send(db: &Db, user: &str, pid: &str) -> Option<Value> {
+    let mut e = db.edit(user, pid)?;
+    if !e.sent.is_null() { return Some(e.sent["body"].clone()); }
+    if e.deleted { return None; }
+    let mine: Vec<Value> = tracks(&db.copy_json(user, &list_key(pid)).unwrap_or_default()).iter()
+        .map(|t| json!({"id": text(t, "id"), "name": text(t, "name"), "artist": text(t, "artist"), "album": text(t, "album")})).collect();
+    let body = json!({"op_id": e.op, "playlist_id": if e.created { "" } else { pid }, "details": e.details, "base": e.base, "mine": mine});
+    e.sent = json!({"body": body, "rev": e.rev});
+    db.save_edit(user, &e);
+    Some(body)
+}
+
+/// The server took what `to_send` gave: the list is `real` there. What was changed since then
+/// becomes an edit of its own, on top of what was sent.
+pub fn merged(db: &Db, user: &str, pid: &str, real: &str) {
+    let Some(e) = db.edit(user, pid) else { return };
+    if e.created && pid != real {
+        db.set(user, &format!("alias:{pid}"), real);
+        for t in ["pins", "pin_tracks"] { let _ = db.c.execute(&format!("UPDATE OR REPLACE {t} SET id=? WHERE user=? AND kind='playlist' AND id=?"), [real, user, pid]); }
+        if let Some(mut c) = db.copy_json(user, &list_key(pid)) {
+            c["id"] = json!(real);
+            db.save_json(user, &list_key(real), &c);
+        }
+        let _ = db.c.execute("DELETE FROM copies WHERE user=? AND key=?", [user, &list_key(pid)]);
+        change_list(db, user, |all| for p in all.iter_mut().filter(|p| text(p, "id") == pid) { p["id"] = json!(real); });
+    }
+    db.drop_edit(user, pid);
+    if json!(e.rev) == e.sent["rev"] { return; }
+    let body = &e.sent["body"];
+    let base: Vec<&str> = body["mine"].as_array().into_iter().flatten().map(|t| text(t, "id")).filter(|i| !i.is_empty()).collect();
+    let details: serde_json::Map<String, Value> = e.details.as_object().into_iter().flatten()
+        .filter(|(k, v)| body["details"].get(k.as_str()) != Some(v)).map(|(k, v)| (k.clone(), v.clone())).collect();
+    db.save_edit(user, &Edit { pid: real.into(), op: new_op(), base: json!(base), details: Value::Object(details), created: false, deleted: e.deleted, rev: 0, sent: Value::Null });
+}
+
+/// The server will not take the edit of this list (it is gone, or not ours any more). What the
+/// user made is kept as a new list; Some(its name), None when there is nothing to keep.
+pub fn keep_as_new(db: &Db, user: &str, pid: &str) -> Option<String> {
+    let e = db.edit(user, pid)?;
+    let copy = db.copy_json(user, &list_key(pid));
+    db.drop_edit(user, pid);
+    let copy = copy.filter(|c| !e.deleted && !e.created && !tracks(c).is_empty())?;
+    let name = format!("{} (offline)", text(&copy, "name"));
+    let made = create(db, user, &json!({"name": name, "description": text(&copy, "description")}));
+    let new = text(&made.1, "id").to_string();
+    let mut c = db.copy_json(user, &list_key(&new))?;
+    c["tracks"] = copy["tracks"].clone();
+    db.save_json(user, &list_key(&new), &c);
+    Some(name)
 }

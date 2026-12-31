@@ -2,7 +2,7 @@
 // Drop-in replacement for player.js — same exports, same API.
 
 import { store, remoteTrack, playsElsewhere } from './store.js';
-import { playable, limited, isLocal, nextInOrder } from './offlinestate.js';
+import { playable, limited, isLocal, nextInOrder, prevInOrder } from './offlinestate.js';
 import { $, $$, fmtTime, showToast, setArt} from './utils.js';
 import { apiJson, refreshStreamToken, streamToken, freshStreamToken, mixPlayUrl, MIX_TOKEN_MAX_AGE_MS, freshStreamTokenWithin } from './api.js';
 import { mixLog, watchMixSrc, watchMixEvents } from './mixlog.js';
@@ -1996,10 +1996,13 @@ function _skipAfterError(errCode) {
     // The user moved on by hand in the meantime (a queue row, a new playlist) —
     // that playback is theirs; skipping now would drop the track they just chose.
     if (store.playerIndex !== failedIdx || store.playerQueue[failedIdx] !== failedItem) return;
-    // No connection: on to a track that is here; with none, a browser tab asks for the same
-    // one again until the network returns, and the app stops.
+    // No connection. A browser tab first asks for the same track once more (a blip), then goes
+    // on to a fetched one, and with none keeps asking until the network returns. The app goes
+    // on to any track it has and stops only when it has none.
+    if (limited() && !isLocal() && _errStreak < 2) { loadAndPlay(); return; }
     if (limited() && !(_canAdvance() && playable(_upcomingItem()))) {
       if (!isLocal()) { loadAndPlay(); return; }
+      if (store.playerQueue.some((t, i) => i !== failedIdx && playable(t))) { nextTrack({ reason: 'error' }); return; }
       _errStreak = 0; _noNextTrack(); return;
     }
     nextTrack({ reason: 'error' });
@@ -2956,8 +2959,9 @@ export function prevTrack(opts = {}) {
     // page load, because the order is module memory. Fall through to the linear
     // Previous rather than being a dead button.
   }
-  if (store.playerIndex > 0) {
-    store.playerIndex--;
+  const before = prevInOrder(store.playerQueue, store.playerIndex);
+  if (before != null) {
+    store.playerIndex = before;
     loadAndPlay(); // finally releases the latch
   } else {
     _advanceInFlight = false; // at first track, nothing advanced — release latch

@@ -205,6 +205,16 @@ async def find_song_id(name: str, artist: str, album: str = "") -> str | None:
     return song.get("id") if song else None
 
 
+async def subsonic_error(endpoint: str, **params) -> int | None:
+    """The error code Navidrome gives for a request (70 = no such thing), None when it is
+    fine. Navidrome refuses with HTTP 200, so "nothing found" and "not now" look alike."""
+    async with httpx.AsyncClient(base_url=NAVIDROME_URL, timeout=10) as client:
+        resp = await client.get(f"/rest/{endpoint}", params=_params(**params))
+        resp.raise_for_status()
+        sr = resp.json().get("subsonic-response", {})
+        return None if sr.get("status") == "ok" else int((sr.get("error") or {}).get("code") or 0)
+
+
 async def find_song(name: str, artist: str, album: str = "") -> dict | None:
     """The Subsonic song object find_song_id matches — for callers that also need to
     know what the file IS (suffix, bitRate), not only where it is."""

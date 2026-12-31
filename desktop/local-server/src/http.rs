@@ -155,20 +155,33 @@ fn sub(token: &str) -> Option<String> {
     Some(text(&v, "sub").to_string()).filter(|s| !s.is_empty())
 }
 
+/// The server's own page in the app has a sign-in of its own, handed over at the first start. The
+/// app reads this when it opens that page again (offline mode off, or it did not start).
+fn signed_out(app: &App) {
+    let _ = std::fs::write(app.cfg.data_dir.join("signed-out"), "");
+}
+
 /// Whoever the page is signed in as; kept so that downloads go on after a restart.
 fn note_session(app: &App, bearer: &str, device: &str) {
     let Some(user) = sub(bearer) else { return };
     let mut s = app.lock(&app.session);
     if s.bearer == bearer && (device.is_empty() || s.device == device) { return; }
-    let other = s.user != user || s.refused || s.bearer.is_empty();
+    let other = s.user != user || s.refused.is_some() || s.bearer.is_empty();
+    let changed = !s.user.is_empty() && s.user != user;
     s.user = user.clone();
     s.bearer = bearer.into();
-    s.refused = false;
+    s.refused = None;
     if !device.is_empty() { s.device = device.into(); }
     let dev = s.device.clone();
     drop(s);
     { let d = app.db(); d.set("", "user", &user); d.set("", "bearer", bearer); d.set("", "device", &dev); }
+    if changed { *app.lock(&app.full_pass) = None; signed_out(app); }
     if other { app.files_rev.fetch_add(1, Ordering::Relaxed); app.tell(); app.resync.notify_one(); }
+}
+
+/// The server's id of a playlist made offline, once it has one.
+fn real_id(app: &App, user: &str, id: &str) -> Option<String> {
+    if id.starts_with(edits::NEW) { app.db().get(user, &format!("alias:{id}")) } else { None }
 }
 
 async fn api(app: &A, req: Request) -> Response {
@@ -185,7 +198,11 @@ async fn api(app: &A, req: Request) -> Response {
     if read && path == "/api/player/stream" {
         let p = query(&q);
         let (name, artist) = (p.get("name").cloned().unwrap_or_default(), p.get("artist").cloned().unwrap_or_default());
-        if let Some(r) = stored_audio(app, &user, &tkey(&name, &artist), &hs, method == Method::HEAD).await { return r; }
+        let bulk = head("host").ends_with(&format!(":{}", app.cfg.ports[2]));
+        if let Some(r) = stored_audio(app, &user, &tkey(&name, &artist), &hs, method == Method::HEAD, bulk).await {
+            if method == Method::GET { app.db().note_recent(&user, &name, &artist); }
+            return r;
+        }
         if !app.online() { return offline(); }
         app.db().note_recent(&user, &name, &artist);
         return forward(app, req, None).await;
@@ -193,10 +210,8 @@ async fn api(app: &A, req: Request) -> Response {
 
     // A playlist made offline got its real id when it was sent; the open page may still use the old one.
     if let Some((pid, act)) = edits::playlist_path(&path) {
-        if pid.starts_with(edits::NEW) {
-            if let Some(real) = app.db().get(&user, &format!("alias:{pid}")) {
-                path = edits::list_key(&real) + if act.is_empty() { "" } else { "/" } + act;
-            }
+        if let Some(real) = real_id(app, &user, pid) {
+            path = edits::list_key(&real) + if act.is_empty() { "" } else { "/" } + act;
         }
     }
     let waiting = edits::playlist_path(&path).is_some_and(|(pid, _)| app.db().edit(&user, pid).is_some());
@@ -204,13 +219,18 @@ async fn api(app: &A, req: Request) -> Response {
     if read {
         if let Some(cover) = path.starts_with("/api/library/cover/").then(|| app.db().copy(&user, &path)).flatten() { return reply(200, &cover.0, cover.1); }
         if waiting || !app.online() { return stored_answer(app, &user, &path, &q); }
+        // Saved here and not taken by the server yet: this one is the newer.
+        if path == "/api/player/queue" && app.db().get(&user, "queue_out").is_some() { return stored_answer(app, &user, &path, &q); }
         let key = copy_key(&path, &q);
         return forward_to(app, req, &path, Some((user, key))).await;
     }
 
     let (parts, body) = req.into_parts();
-    let Ok(bytes) = to_bytes(body, BODY_MAX).await else { return js(413, &json!({"detail": "Too large"})) };
-    let v: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    let Ok(mut bytes) = to_bytes(body, BODY_MAX).await else { return js(413, &json!({"detail": "Too large"})) };
+    let mut v: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    for k in ["playlist_id", "from_id", "to_id"] {
+        if let Some(real) = real_id(app, &user, text(&v, k)) { v[k] = json!(real); bytes = v.to_string().into(); }
+    }
     if method == Method::PUT && path == "/api/player/queue" {
         let d = app.db();
         d.save_copy(&user, "/api/player/queue", "application/json", &bytes, true);
@@ -225,8 +245,19 @@ async fn api(app: &A, req: Request) -> Response {
     match res {
         Some(r) => {
             if r.status().is_success() {
-                if path == "/api/player/queue" { app.db().del(&user, "queue_out"); }
-                if path.starts_with("/api/library/") || path.starts_with("/api/clips") { app.resync.notify_one(); }
+                if path == "/api/player/queue" {
+                    // Unless a newer one was saved while this was on its way.
+                    let d = app.db();
+                    if d.copy(&user, "/api/player/queue").is_some_and(|(_, b)| b[..] == bytes[..]) { d.del(&user, "queue_out"); }
+                }
+                if path == "/api/library/like" || path == "/api/library/unlike" {
+                    let id = text(&v, "id");
+                    app.db().like_settled(&user, &if id.is_empty() { item_key(&v) } else { id.to_string() });
+                }
+                if (path.starts_with("/api/library/") && path != "/api/library/check") || path.starts_with("/api/clips") {
+                    *app.lock(&app.wrote) = Some(std::time::Instant::now());
+                    app.resync.notify_one();
+                }
                 if path == "/api/bpm/lookup-by-name" { return keep_bpm(app, &user, r).await; }
             }
             r
@@ -317,8 +348,31 @@ async fn keep_bpm(app: &A, user: &str, r: Response) -> Response {
     Response::from_parts(parts, Body::from(b))
 }
 
-async fn stored_audio(app: &A, user: &str, key: &str, headers: &HeaderMap, head: bool) -> Option<Response> {
-    let (file, mime) = app.db().file(user, key)?;
+/// A player keeps one address for the whole track and asks for its parts. They must all come
+/// from the same bytes, so what a track started from (a stored file, or the server) stays its
+/// source while it is being asked for, even when a download or another quality arrives.
+pub struct Playing { from: Option<(String, String)>, at: std::time::Instant }
+const HOLD: Duration = Duration::from_secs(3600);
+
+fn source(app: &App, user: &str, key: &str, bulk: bool) -> Option<(String, String)> {
+    let now = app.db().file(user, key);
+    let mut all = app.lock(&app.playing);
+    all.retain(|_, p| p.at.elapsed() < HOLD);
+    let k = format!("{user}\u{1}{key}");
+    if let Some(p) = all.get_mut(&k) {
+        let gone = match &p.from { None => !app.online(), Some((f, _)) => !app.files_dir().join(f).exists() };
+        if !gone { p.at = std::time::Instant::now(); return p.from.clone(); }
+    }
+    // The prefetch takes the whole track in one request, there is nothing to hold.
+    if !bulk { all.insert(k, Playing { from: now.clone(), at: std::time::Instant::now() }); }
+    now
+}
+pub fn in_use(app: &App, file: &str) -> bool {
+    app.lock(&app.playing).values().any(|p| p.at.elapsed() < HOLD && p.from.as_ref().is_some_and(|(f, _)| f == file))
+}
+
+async fn stored_audio(app: &A, user: &str, key: &str, headers: &HeaderMap, head: bool, bulk: bool) -> Option<Response> {
+    let (file, mime) = source(app, user, key, bulk)?;
     let mut f = match tokio::fs::File::open(app.files_dir().join(&file)).await {
         Ok(f) => f,
         Err(_) => { app.db().lost(user, key); app.files_rev.fetch_add(1, Ordering::Relaxed); app.work.notify_waiters(); app.tell(); return None; }
@@ -355,7 +409,9 @@ async fn forward(app: &A, req: Request, keep: Option<(String, String)>) -> Respo
 
 async fn forward_to(app: &A, req: Request, path: &str, keep: Option<(String, String)>) -> Response {
     let (q, orig) = (req.uri().query().unwrap_or("").to_string(), path.to_string());
-    let has_copy = keep.as_ref().is_some_and(|(u, k)| kept(path) && app.db().copy(u, k).is_some());
+    // Not right after a write: the stored answer is from before it.
+    let written = path.starts_with("/api/library/") && app.lock(&app.wrote).is_some_and(|t| t.elapsed().as_secs() < 120);
+    let has_copy = !written && keep.as_ref().is_some_and(|(u, k)| kept(path) && app.db().copy(u, k).is_some());
     let wait = Duration::from_secs(if has_copy { 8 } else { 3600 });
     let res = tokio::time::timeout(wait, send(app, req, path)).await.unwrap_or((None, true)).0;
     let Some((user, key)) = keep else { return res.unwrap_or_else(offline) };
@@ -365,10 +421,15 @@ async fn forward_to(app: &A, req: Request, path: &str, keep: Option<(String, Str
         Some(r) if r.status() == StatusCode::OK && kept(&orig) && r.headers().get(h::CONTENT_TYPE).is_some_and(|t| t.as_bytes().starts_with(b"application/json")) => {
             let (parts, body) = r.into_parts();
             match to_bytes(body, COPY_MAX).await {
-                Ok(b) => {
+                Ok(mut b) => {
                     let d = app.db();
+                    if orig == edits::LISTS && d.pending(&user) > 0 {
+                        if let Ok(mut v) = serde_json::from_slice::<Value>(&b) { edits::with_unsent(&d, &user, &mut v); b = v.to_string().into(); }
+                    }
                     // The queue of a restart without a connection is the one last saved here.
                     if !(orig == "/api/player/queue" && d.get(&user, "queue_out").is_some()) { d.save_copy(&user, &key, "application/json", &b, orig == "/api/player/queue"); }
+                    let mut parts = parts;
+                    parts.headers.remove(h::CONTENT_LENGTH);
                     Response::from_parts(parts, Body::from(b))
                 }
                 Err(_) if has_copy => stored_answer(app, &user, &orig, &q),
@@ -396,7 +457,11 @@ async fn send(app: &A, req: Request, path: &str) -> (Option<Response>, bool) {
     match r.send().await {
         Ok(res) => {
             if matches!(res.status().as_u16(), 502..=504 | 520..=530) { app.kick.notify_one(); }
-            if let Some(t) = res.headers().get("x-refresh-token").and_then(|t| t.to_str().ok()) { note_session(app, t, ""); }
+            if let Some(t) = res.headers().get("x-refresh-token").and_then(|t| t.to_str().ok()) {
+                // A late answer must not bring back somebody who signed out meanwhile.
+                let same = { let s = app.lock(&app.session); !s.bearer.is_empty() && sub(t).is_some_and(|u| u == s.user) };
+                if same { note_session(app, t, ""); }
+            }
             let mut out = Response::builder().status(res.status());
             for (k, v) in res.headers() {
                 if ![h::CONNECTION, h::TRANSFER_ENCODING, h::SET_COOKIE, h::ALT_SVC, h::STRICT_TRANSPORT_SECURITY].contains(k) { out = out.header(k, v); }
@@ -435,6 +500,8 @@ async fn local(app: &A, path: &str, req: Request) -> Response {
         }
         (true, "/__local/pin") => {
             let (kind, id) = (text(&v, "kind"), text(&v, "id"));
+            let real = real_id(app, &user, id);
+            let id = real.as_deref().unwrap_or(id);
             if user.is_empty() || id.is_empty() || !["playlist", "album", "track", "liked"].contains(&kind) { return js(400, &json!({"detail": "Bad pin"})); }
             let quality = match text(&v, "quality") { q @ ("mp3" | "original") => q.to_string(), _ => text(&app.settings(), "quality").to_string() };
             let mut d = app.db();
@@ -463,11 +530,11 @@ async fn local(app: &A, path: &str, req: Request) -> Response {
             if !on { app.reachable.store(false, Ordering::Relaxed); app.kick.notify_one(); }
         }
         (true, "/__local/net") => { app.lock(&app.session).net = text(&v, "type").into(); app.kick.notify_one(); }
-        (true, "/__local/retry") => { app.db().retry_all(&user); app.resync.notify_one(); app.kick.notify_one(); }
+        (true, "/__local/retry") => { app.lock(&app.session).refused = None; app.db().retry_all(&user); app.resync.notify_one(); app.kick.notify_one(); }
         (true, "/__local/seen") => app.lock(&app.notices).clear(),
         (true, "/__local/logout") => {
-            let mut s = app.lock(&app.session);
-            s.bearer.clear();
+            app.lock(&app.session).bearer.clear();
+            signed_out(app);
             app.db().del("", "bearer");
         }
         _ => return js(404, &json!({"detail": "?"})),

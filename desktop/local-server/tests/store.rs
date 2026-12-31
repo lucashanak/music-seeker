@@ -1,6 +1,6 @@
 //! The parts that decide what is kept, what goes, and what an offline edit does.
 use ms_local::db::{tkey, Db};
-use ms_local::edits::{apply, list_key};
+use ms_local::edits::{apply, keep_as_new, list_key, merged, note_taken, taken, to_send, with_unsent};
 use serde_json::{json, Value};
 
 fn db() -> Db { Db::open(std::path::Path::new(":memory:")).unwrap() }
@@ -125,4 +125,135 @@ fn recently_played_fits_its_limit_newest_first() {
     for (i, n) in ["old", "mid", "new"].iter().enumerate() { d.note_recent("u", n, "A"); d.c.execute("UPDATE recent SET at=? WHERE tkey=?", [&i.to_string(), &tkey(n, "A")]).unwrap(); }
     let r: Vec<Value> = d.recent_fit("u", 25, 10);
     assert_eq!(r.iter().map(|t| t["name"].as_str().unwrap()).collect::<Vec<_>>(), ["new", "mid"]);
+}
+
+fn add(d: &Db, pid: &str, n: &str) { assert_eq!(apply(d, "u", "POST", &format!("{}/add-by-name", list_key(pid)), &json!({"name": n, "artist": "A"})).unwrap().0, 200); }
+
+#[test]
+fn an_unconfirmed_edit_is_repeated_as_it_was_and_the_rest_follows() {
+    let d = db();
+    with_list(&d, "p", &[t("1", "one")]);
+    with_list(&d, "other", &[t("2", "two"), t("3", "three")]);
+    add(&d, "p", "two");
+    let first = to_send(&d, "u", "p").unwrap();
+    // The answer was lost; meanwhile one more track and a new name.
+    add(&d, "p", "three");
+    apply(&d, "u", "PUT", &format!("{}/details", list_key("p")), &json!({"name": "New"}));
+    assert_eq!(to_send(&d, "u", "p").unwrap(), first);
+    merged(&d, "u", "p", "p");
+    let next = to_send(&d, "u", "p").unwrap();
+    assert_ne!(next["op_id"], first["op_id"]);
+    assert_eq!(next["base"], json!(["1", "2"]));
+    assert_eq!(next["mine"].as_array().unwrap().len(), 3);
+    assert_eq!(next["details"], json!({"name": "New"}));
+    merged(&d, "u", "p", "p");
+    assert_eq!(d.pending("u"), 0);
+}
+
+#[test]
+fn a_new_list_changed_while_it_is_being_sent_keeps_the_change() {
+    let mut d = db();
+    with_list(&d, "other", &[t("2", "two")]);
+    let pid = apply(&d, "u", "POST", "/api/library/playlist", &json!({"name": "Mine"})).unwrap().1["id"].as_str().unwrap().to_string();
+    d.pin("u", "playlist", &pid, "Mine", "mp3").unwrap();
+    d.set_pin_tracks("u", "playlist", &pid, &[]).unwrap();
+    to_send(&d, "u", &pid).unwrap();
+    add(&d, &pid, "two");
+    merged(&d, "u", &pid, "real");
+    assert_eq!(names(&d, "real"), ["two"]);
+    assert_eq!(d.pins("u")[0].id, "real");
+    let next = to_send(&d, "u", "real").unwrap();
+    assert_eq!((next["playlist_id"].as_str(), next["mine"].as_array().unwrap().len()), (Some("real"), 1));
+    assert_eq!(next["details"], json!({}));
+}
+
+#[test]
+fn a_new_list_deleted_while_it_is_being_sent_is_deleted_there_too() {
+    let d = db();
+    let pid = apply(&d, "u", "POST", "/api/library/playlist", &json!({"name": "Mine"})).unwrap().1["id"].as_str().unwrap().to_string();
+    let body = to_send(&d, "u", &pid).unwrap();
+    apply(&d, "u", "DELETE", &list_key(&pid), &json!({}));
+    assert_eq!(to_send(&d, "u", &pid).unwrap(), body);
+    merged(&d, "u", &pid, "real");
+    assert!(d.edit("u", "real").unwrap().deleted && to_send(&d, "u", "real").is_none());
+}
+
+#[test]
+fn a_list_unpinned_while_it_was_being_read_does_not_come_back() {
+    let mut d = db();
+    d.pin("u", "playlist", "p", "p", "mp3").unwrap();
+    d.unpin("u", "playlist", "p").unwrap();
+    d.set_pin_tracks("u", "playlist", "p", &[t("1", "one")]).unwrap();
+    d.rename_pin("u", "playlist", "p", "x");
+    d.refresh_wanted("u").unwrap();
+    assert!(d.pins("u").is_empty() && d.next_jobs("u", 9).is_empty());
+}
+
+#[test]
+fn an_edit_the_server_will_not_take_is_kept_as_a_new_list() {
+    let d = db();
+    with_list(&d, "p", &[t("1", "one")]);
+    with_list(&d, "other", &[t("2", "two")]);
+    add(&d, "p", "two");
+    to_send(&d, "u", "p");
+    assert_eq!(keep_as_new(&d, "u", "p").as_deref(), Some("p (offline)"));
+    let all = d.edits("u");
+    assert!(all.len() == 1 && all[0].created && all[0].pid.starts_with("offline-"));
+    assert_eq!(names(&d, &all[0].pid), ["one", "two"]);
+    assert_eq!(to_send(&d, "u", &all[0].pid).unwrap()["mine"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn a_batch_finds_what_is_known_and_marks_the_rest() {
+    let d = db();
+    with_list(&d, "p", &[t("1", "one")]);
+    with_list(&d, "other", &[t("2", "two")]);
+    let (code, r) = apply(&d, "u", "POST", &format!("{}/add-and-download-batch", list_key("p")),
+        &json!({"tracks": [{"name": "one", "artist": "A"}, {"name": "two", "artist": "A"}, {"name": "two", "artist": "A"}, {"name": "new", "artist": "A"}]})).unwrap();
+    assert_eq!((code, r["added"].as_i64(), r["existing"].as_i64()), (200, Some(2), Some(2)));
+    let rows = d.copy_json("u", &list_key("p")).unwrap()["tracks"].clone();
+    assert_eq!((rows[1]["id"].as_str(), rows[2]["id"].as_str(), rows[2]["pending"].as_bool()), (Some("2"), Some(""), Some(true)));
+}
+
+#[test]
+fn a_download_nobody_wants_any_more_leaves_no_file() {
+    let d = db();
+    assert_eq!(d.job_done("u", &tkey("x", "A"), "x.mp3", "mp3", "audio/mpeg", 1).as_deref(), Some("x.mp3"));
+}
+
+#[test]
+fn one_track_without_its_details_does_not_hold_up_the_next() {
+    let mut d = db();
+    d.pin("u", "playlist", "p", "p", "mp3").unwrap();
+    d.set_pin_tracks("u", "playlist", "p", &[t("1", "one"), t("2", "two")]).unwrap();
+    d.refresh_wanted("u").unwrap();
+    have(&d, "one"); have(&d, "two");
+    let first = d.next_meta("u").unwrap();
+    assert_eq!(first.name, "one");
+    d.meta_failed("u", &first.key);
+    assert_eq!(d.next_meta("u").unwrap().name, "two");
+}
+
+#[test]
+fn the_servers_list_of_playlists_shows_what_it_does_not_know_yet() {
+    let d = db();
+    for p in ["p", "q"] { with_list(&d, p, &[t("1", "one")]); }
+    apply(&d, "u", "POST", "/api/library/playlist", &json!({"name": "Mine"}));
+    apply(&d, "u", "PUT", &format!("{}/details", list_key("p")), &json!({"name": "New"}));
+    apply(&d, "u", "DELETE", &list_key("q"), &json!({}));
+    let mut v = json!({"playlists": [{"id": "p", "name": "p", "songCount": 9}, {"id": "q", "name": "q", "songCount": 1}]});
+    with_unsent(&d, "u", &mut v);
+    let all: Vec<(&str, i64)> = v["playlists"].as_array().unwrap().iter().map(|p| (p["name"].as_str().unwrap(), p["songCount"].as_i64().unwrap())).collect();
+    assert_eq!(all, [("Mine", 0), ("New", 1)]);
+}
+
+#[test]
+fn a_track_accepted_for_download_is_not_asked_for_again() {
+    let d = db();
+    with_list(&d, "p", &[]);
+    add(&d, "p", "far");
+    let body = to_send(&d, "u", "p").unwrap();
+    note_taken(&d, "u", "p", &t("", "far"));
+    assert_eq!(taken(&d, "u", "p"), [tkey("far", "A")]);
+    assert_eq!(to_send(&d, "u", "p").unwrap(), body);
 }

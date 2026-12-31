@@ -3,7 +3,7 @@
 // while there is no connection; this module shows it and gives it orders. In a browser
 // window.__msLocal is missing and nothing here runs.
 
-import { $, $$, esc, showToast, formatSize, showConfirmModal } from './utils.js';
+import { $, $$, esc, escAttr, showToast, formatSize, showConfirmModal } from './utils.js';
 import { apiJson } from './api.js';
 import { icon } from './icons.js';
 import { store } from './store.js';
@@ -12,6 +12,8 @@ import * as state from './offlinestate.js';
 const LOCAL = typeof window !== 'undefined' ? window.__msLocal : null;
 let _st = null;            // the last status of the local server
 let _filesRev = -1;
+let _filesAsk = 0;
+let _told = '';
 let _es = null;
 
 export const available = () => !!LOCAL;
@@ -54,14 +56,24 @@ function _take(st) {
   _st = st;
   state.setOnline(st.online);
   if (st.files !== _filesRev || !was || was.user !== st.user) {
+    const ask = ++_filesAsk;
     _filesRev = st.files;
-    fetch('/__local/files').then((r) => r.json()).then((f) => { state.setStored(f.tracks); _paintRows(); }).catch(() => {});
+    fetch('/__local/files').then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status)))).then((f) => {
+      if (ask === _filesAsk) { state.setStored(f.tracks); _paintRows(); }
+    }).catch(() => {
+      // Without the list everything would look missing: asked again with the next status.
+      if (ask === _filesAsk) { _filesRev = -1; setTimeout(() => { if (_filesRev === -1 && _st) _take(_st); }, 3000); }
+    });
   }
   if (was && was.online !== st.online) {
     document.dispatchEvent(new CustomEvent('ms-connection', { detail: { online: st.online } }));
     if (st.online) _back();
   }
-  if (st.notices && st.notices.length) { st.notices.forEach((n) => showToast(n)); _post('seen').catch(() => {}); }
+  const notices = JSON.stringify(st.notices || []);
+  if (notices !== _told) {              // the same ones come again until `seen` arrives
+    _told = notices;
+    if (st.notices && st.notices.length) { st.notices.forEach((n) => showToast(n)); _post('seen').catch(() => {}); }
+  }
   _paint();
   if (!was || was.online !== st.online) _paintRows();
 }
@@ -69,19 +81,22 @@ function _take(st) {
 // Connected again. The local server has already sent what was changed here.
 function _back() {
   showToast('Online again');
-  if (store.playerQueue.length && !store.playlistMode) import('./queue.js').then((m) => m.mirrorQueueToTemp()).catch(() => {});
+  if (store.playerQueue.length && !store.remoteTarget) import('./queue.js').then((m) => m.mirrorQueueToTemp()).catch(() => {});
   try { window.dispatchEvent(new CustomEvent('librarychange', { detail: { url: '/api/library/playlists', method: 'SYNC' } })); } catch {}
 }
 
 function _listen() {
   if (_es) _es.close();
   _es = new EventSource(`${LOCAL.events}/__local/events`, { withCredentials: true });
+  // An error answer closes the stream for good; a dropped connection the browser reopens itself.
+  const es = _es;
+  es.onerror = () => { if (es.readyState === 2) setTimeout(() => { if (_es === es) _listen(); }, 3000); };
   _es.onmessage = (e) => { try { _take(JSON.parse(e.data)); } catch (err) { console.warn('offline status', err); } };
 }
 
 function _reportNet() {
   const c = navigator.connection;
-  if (c) _post('net', { type: c.type || '' }).catch(() => {});
+  _post('net', { type: (c && c.type) || 'unknown' }).catch(() => {});
 }
 
 // ── What it looks like ──
@@ -135,17 +150,44 @@ function _paintRow(el) {
   else if (!store.remoteTarget) it = store.playerQueue[Number(el.dataset.qi)];
   if (!it || !it.name) return;
   el.classList.toggle('is-stored', state.isStored(it));
-  el.classList.toggle('not-here', !state.playable(it));
+  const gone = !state.playable(it);
+  el.classList.toggle('not-here', gone);
+  const note = $('.off-none', el);
+  if (gone && !note) {
+    const n = document.createElement('span');
+    n.className = 'off-badge off-none';
+    n.textContent = 'Not on this device';
+    el.appendChild(n);
+  } else if (!gone && note) note.remove();
 }
 function _paintRows() { $$(ROWS).forEach(_paintRow); }
 
+// Only rows that were added are painted: the player's clock changes the page four times a
+// second, and reading every row of a long list each time cost battery.
 let _due = false;
+const _added = new Set();
 function _watchRows() {
-  new MutationObserver(() => {
-    if (_due) return;
+  new MutationObserver((list) => {
+    for (const m of list) for (const n of m.addedNodes) if (n.nodeType === 1 && !n.classList.contains('off-badge')) _added.add(n);
+    if (_due || !_added.size) return;
     _due = true;
-    setTimeout(() => { _due = false; _paintRows(); _paintBadges(); }, 150);
+    setTimeout(() => {
+      _due = false;
+      let badges = false;
+      for (const n of _added) {
+        if (!n.isConnected) continue;
+        if (n.matches(ROWS)) _paintRow(n);
+        $$(ROWS, n).forEach(_paintRow);
+        badges = badges || n.matches('.coll-row') || !!n.querySelector('.coll-row');
+      }
+      _added.clear();
+      if (badges) _paintBadges();
+    }, 150);
   }).observe(document.body, { childList: true, subtree: true });
+  // These two are rewritten as plain text, which takes the counter with it.
+  for (const el of [$('#libDetailCount'), $('#likedSongsCount')]) {
+    if (el) new MutationObserver(() => { if (!el.querySelector('.off-badge')) _paintBadges(); }).observe(el, { childList: true });
+  }
 }
 
 // ── Settings ──
@@ -159,10 +201,10 @@ const KIND = { playlist: 'Playlist', album: 'Album', track: 'Track', liked: 'Lik
 function _pinRow(p) {
   const left = p.total - p.ready;
   const why = left && p.error && p.failed ? ` · ${p.failed} failed: ${p.error}` : p.converting ? ` · ${p.converting} changing quality` : '';
-  return `<div class="off-pin" data-kind="${esc(p.kind)}" data-id="${esc(p.id)}"><div class="off-pin-info"><div class="off-pin-name">${esc(p.name || KIND[p.kind])}</div>
+  return `<div class="off-pin" data-kind="${escAttr(p.kind)}" data-id="${escAttr(p.id)}"><div class="off-pin-info"><div class="off-pin-name">${esc(p.name || KIND[p.kind])}</div>
     <div class="off-pin-meta">${esc(`${KIND[p.kind]} · ${_count(p)} ready · ${_size(p.bytes)}${why}`)}</div></div>
-    <select class="setting-select off-pin-q" aria-label="Quality of ${esc(p.name)}">${_opt('mp3', p.quality, 'MP3 320k')}${_opt('original', p.quality, 'Original')}</select>
-    ${p.kind === 'recent' ? '' : `<button type="button" class="off-pin-x" aria-label="Remove ${esc(p.name)} from this device">${icon('trash')}</button>`}</div>`;
+    <select class="setting-select off-pin-q" aria-label="Quality of ${escAttr(p.name)}">${_opt('mp3', p.quality, 'MP3 320k')}${_opt('original', p.quality, 'Original')}</select>
+    ${p.kind === 'recent' ? '' : `<button type="button" class="off-pin-x" aria-label="Remove ${escAttr(p.name)} from this device">${icon('trash')}</button>`}</div>`;
 }
 
 let _drawn = '';
@@ -215,15 +257,22 @@ export async function handOver() {
   let mode;
   try { mode = await _invoke('offline_mode'); } catch { return; }   // an app without offline mode
   if (mode === 'on') {
+    // Handed over once per account: after that the local address holds the newer state, and
+    // this page is only passed through (the return from Spotify, a start without the local server).
+    const who = store.currentUser && store.currentUser.username;
     const all = {};
-    for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); all[k] = localStorage.getItem(k); }
-    try { await _invoke('offline_handover', { state: JSON.stringify(all) }); return; } catch (e) { mode = String(e); }
+    if (localStorage.getItem('ms_handed') !== who) for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); all[k] = localStorage.getItem(k); }
+    delete all.ms_handed;
+    try { await _invoke('offline_handover', { state: JSON.stringify(all) }); if (who) localStorage.setItem('ms_handed', who); return; } catch (e) { mode = String(e); }
   }
   const box = $('#offlineSettings');
   box.hidden = false;
   box.innerHTML = `<div class="settings-group-label">Offline</div><p class="off-status">${mode === 'off' ? 'Offline mode is off: this app plays from the server only.' : `Offline mode could not start: ${esc(mode)}`}</p>
     <button type="button" class="btn-download btn-hero-secondary">${mode === 'off' ? 'Turn offline mode on' : 'Try again'}</button>`;
-  $('button', box).addEventListener('click', () => _try(_invoke('set_offline_mode', { on: true })));
+  $('button', box).addEventListener('click', () => {
+    if (mode === 'off') localStorage.removeItem('ms_handed');      // this page was in use meanwhile: its state goes along
+    _try(_invoke('set_offline_mode', { on: true }));
+  });
 }
 
 function _onSettings(e) {

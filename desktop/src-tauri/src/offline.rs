@@ -17,6 +17,13 @@ fn dir<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Option<std::path::PathBu
     app.path().app_data_dir().ok().map(|d| d.join("offline"))
 }
 
+/// Every server address has its own music and its own unsent changes: another one typed in must
+/// not throw them away.
+fn folder(server: &str) -> String {
+    let host = server.split_once("://").map_or(server, |(_, h)| h);
+    host.chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '_' }).collect::<String>().trim_matches('.').to_string()
+}
+
 /// "off" is a file, so that it is known before any page loads.
 fn off_file<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Option<std::path::PathBuf> {
     dir(app).map(|d| d.join("off"))
@@ -24,8 +31,10 @@ fn off_file<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Option<std::path::P
 
 /// Fixed, because a page's own storage belongs to its address, port included. Another set for
 /// the trial app, which runs beside the regular one.
+/// Below 32768: from there up the system lends ports to outgoing connections, and one of these
+/// would be taken now and then.
 fn ports<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> [u16; 3] {
-    let first = if app.config().identifier == "org.hanaktech.musicseeker" { 47620 } else { 47640 };
+    let first = if app.config().identifier == "org.hanaktech.musicseeker" { 17620 } else { 17640 };
     [first, first + 1, first + 2]
 }
 
@@ -38,6 +47,12 @@ pub fn start_url<R: tauri::Runtime>(app: &tauri::AppHandle<R>, server: &str, que
     open(app, server, None).map(|r| r.enter_url(query))
 }
 
+/// Somebody signed out on the local page: the server's page must not open as them.
+pub fn direct_query<R: tauri::Runtime>(app: &tauri::AppHandle<R>, server: &str) -> &'static str {
+    let Some(mark) = dir(app).map(|d| d.join(folder(server)).join("signed-out")) else { return "" };
+    if std::fs::remove_file(mark).is_ok() { "&ms_signed_out=1" } else { "" }
+}
+
 struct Opened(String);
 impl Opened {
     fn enter_url(&self, query: &str) -> String { self.0.replace("{query}", query) }
@@ -47,7 +62,7 @@ fn open<R: tauri::Runtime>(app: &tauri::AppHandle<R>, server: &str, handover: Op
     let mut run = lock(&RUNNING);
     if run.as_ref().is_some_and(|r| r.app.cfg.server != server) { *run = None; }
     if run.is_none() {
-        let cfg = ms_local::Config { data_dir: dir(app)?, server: server.to_string(), ports: ports(app) };
+        let cfg = ms_local::Config { data_dir: dir(app)?.join(folder(server)), server: server.to_string(), ports: ports(app) };
         match ms_local::Running::start(cfg) {
             Ok(r) => *run = Some(r),
             Err(e) => {
@@ -79,7 +94,9 @@ pub fn offline_handover<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: Stri
     let base = dir(&app).ok_or("No data folder")?;
     if off_file(&app).is_none_or(|f| f.exists()) { return Err("Offline mode is off".into()); }
     let opened = open(&app, &server, Some(state)).ok_or_else(|| lock(&PROBLEM).clone())?;
+    std::fs::create_dir_all(&base).map_err(|e| e.to_string())?;
     std::fs::write(base.join("server"), &server).map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_file(base.join(folder(&server)).join("signed-out"));
     crate::show_main(&app, &opened.enter_url(&crate::version_query(&app)))
 }
 
@@ -87,8 +104,13 @@ pub fn offline_handover<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: Stri
 #[tauri::command]
 pub fn set_offline_mode<R: tauri::Runtime>(app: tauri::AppHandle<R>, on: bool) -> Result<(), String> {
     let file = off_file(&app).ok_or("No data folder")?;
-    if on {
+    lock(&PROBLEM).clear();
+    if on && !file.exists() {
+        // "Try again" after a failed start: nothing was switched, the local side is the newer.
+    } else if on {
         let _ = std::fs::remove_file(&file);
+        // The server's page was in use meanwhile, perhaps by somebody else: it hands over again.
+        if let Some(d) = file.parent() { let _ = std::fs::remove_file(d.join("server")); }
     } else {
         if let Some(d) = file.parent() { std::fs::create_dir_all(d).map_err(|e| e.to_string())?; }
         std::fs::write(&file, "").map_err(|e| e.to_string())?;

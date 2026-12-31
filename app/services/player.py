@@ -103,6 +103,7 @@ NAV_CACHE_MAX_BYTES = 2 * 1024 * 1024 * 1024   # ms-nav-cache (transcoded MP3 / 
 YT_CACHE_MAX_BYTES = 2 * 1024 * 1024 * 1024    # ms-yt-cache (YouTube audio)
 BPM_CACHE_MAX_BYTES = 2 * 1024 * 1024 * 1024   # ms-bpm-cache (FLAC for BPM analysis)
 LOCAL_CACHE_MAX_BYTES = 2 * 1024 * 1024 * 1024  # ms-local-cache (transcoded local FLAC→MP3)
+OFFLINE_CACHE_MAX_BYTES = 200 * 1024 * 1024  # ms-offline-cache: each file is fetched once and forgotten
 EVICT_RECENCY_SEC = 5 * 60  # never delete a file modified/accessed in the last 5 min
 
 
@@ -422,22 +423,44 @@ async def resolve_stream(name: str, artist: str) -> dict | None:
     return None
 
 
+async def resolve_owned(name: str, artist: str) -> dict | None:
+    """resolve_stream without YouTube: None = the library does not hold it. A bulk caller must
+    never spend the YouTube lookups playback lives on. Raises when Navidrome cannot say."""
+    name, artist = nfc(name), nfc(artist)
+    key = _cache_key(name, artist)
+    cached = _url_cache.get(key)
+    if cached and time.time() - cached[1] < _URL_TTL and cached[0].get("source") != "youtube":
+        return cached[0]
+    result = await asyncio.to_thread(_resolve_local_file, name, artist)
+    if not result:
+        song = await library.find_song(name, artist)
+        if song and song.get("id"):
+            result = _navidrome_result(song)
+        elif await library.subsonic_error("ping") is not None:
+            raise RuntimeError("Navidrome refused the lookup")
+    if result:
+        _cache_put(key, result)
+    return result
+
+
 async def _resolve_navidrome(name: str, artist: str) -> dict | None:
     """Check if track exists in Navidrome and return stream info."""
     try:
         song = await library.find_song(name, artist)
-        if not song or not song.get("id"):
-            return None
-        result = {"source": "navidrome", "song_id": song["id"]}
-        raw_ext = nav_raw_ext(song)
-        if raw_ext:
-            result["raw_ext"] = raw_ext
-        ext = nav_ext(song)
-        if ext:
-            result["ext"] = ext      # the original's own format — what a lossless stream sends
-        return result
+        return _navidrome_result(song) if song and song.get("id") else None
     except Exception:
         return None
+
+
+def _navidrome_result(song: dict) -> dict:
+    result = {"source": "navidrome", "song_id": song["id"]}
+    raw_ext = nav_raw_ext(song)
+    if raw_ext:
+        result["raw_ext"] = raw_ext
+    ext = nav_ext(song)
+    if ext:
+        result["ext"] = ext      # the original's own format — what a lossless stream sends
+    return result
 
 
 # Bounds on YouTube resolution. The deadline covers the whole attempt — search
@@ -984,14 +1007,19 @@ def local_transcode_cached_path(path: str) -> str | None:
     return None
 
 
-async def cache_local_transcode(path: str) -> str | None:
+async def cache_local_transcode(path: str, bulk: bool = False) -> str | None:
     """Transcode a local non-MP3 file (e.g. FLAC) to a cached 320k MP3 and return
     its path. Mirrors cache_navidrome_stream: keyed by sha1(abspath + mtime) so a
     re-downloaded/re-tagged file re-transcodes, uses the per-target in-flight build
     lock + double-checked existence (so prefetch×3 + prewarm + the real GET collapse
     to a single ffmpeg run), writes atomically (.tmp then os.rename), and evicts the
-    cache dir after the rename. Returns None on failure (caller falls back to raw)."""
-    cache_dir = os.path.join(tempfile.gettempdir(), "ms-local-cache")
+    cache dir after the rename. Returns None on failure (caller falls back to raw).
+    `bulk` (offline downloads) builds into a small cache of its own: hundreds of tracks
+    nobody is playing here must not push out the ones made ready for playback."""
+    ready = local_transcode_cached_path(path) if bulk else None
+    if ready:
+        return ready
+    cache_dir = os.path.join(tempfile.gettempdir(), "ms-offline-cache" if bulk else "ms-local-cache")
     os.makedirs(cache_dir, exist_ok=True)
     try:
         os.chmod(cache_dir, 0o700)  # keep cached audio private to the app user
@@ -1000,6 +1028,8 @@ async def cache_local_transcode(path: str) -> str | None:
     cache_path = local_transcode_cache_path(path)
     if cache_path is None:
         return None
+    if bulk:
+        cache_path = os.path.join(cache_dir, os.path.basename(cache_path))
     if os.path.exists(cache_path) and os.path.getsize(cache_path) > 0:
         return cache_path
     # Serialize per-target so concurrent prefetch/prewarm/stream GET don't all
@@ -1025,7 +1055,7 @@ async def cache_local_transcode(path: str) -> str | None:
                 await asyncio.wait_for(proc.wait(), timeout=local_transcode_timeout(path))
                 if proc.returncode == 0 and os.path.exists(cache_path + ".tmp"):
                     os.rename(cache_path + ".tmp", cache_path)
-                    evict_cache_dir(cache_dir, LOCAL_CACHE_MAX_BYTES)
+                    evict_cache_dir(cache_dir, OFFLINE_CACHE_MAX_BYTES if bulk else LOCAL_CACHE_MAX_BYTES)
                     return cache_path
             except Exception:
                 pass

@@ -34,3 +34,14 @@ test('one key for every spelling of a track, the server\'s one', () => {
   assert.equal(S.offlineKey('Rock &amp; Roll ', 'Divoká'), S.offlineKey('rock & roll', 'Divoka\u0301'));
   assert.equal(S.offlineKey('b', 'A'), 'a\u0001b');
 });
+test('Previous stays put when nothing before it is on the device', () => {
+  S.setLocal(true); S.setOnline(false); S.setStored([['d', 'X']]);
+  assert.equal(S.prevInOrder(q, 3), null);
+  S.setOnline(true);
+  assert.equal(S.prevInOrder(q, 3), 2);
+});
+test('the return of the connection is told once', () => {
+  let n = 0; S.onBack(() => n++);
+  S.setOnline(true); S.setOnline(false); S.setOnline(false); S.setOnline(true); S.setOnline(true);
+  assert.equal(n, 1);
+});

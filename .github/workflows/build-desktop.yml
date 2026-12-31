@@ -50,7 +50,7 @@ jobs:
             SHOULD_RELEASE=true
             echo "Manual tag push: building $TAG"
           elif [[ "${{ github.event_name }}" == "push" && "$GITHUB_REF" == "refs/heads/main" ]]; then
-            LATEST=$(git tag --list 'v*' --sort=-v:refname | head -1)
+            LATEST=$(git tag --list 'v*' --sort=-v:refname | grep -v '^v99\.' | head -1)
             LATEST="${LATEST:-v0.0.0}"
             IFS='.' read -r MAJOR MINOR PATCH <<< "${LATEST#v}"
             TAG="v${MAJOR}.${MINOR}.$((PATCH + 1))"

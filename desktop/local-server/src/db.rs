@@ -68,6 +68,9 @@ pub struct Edit {
     pub created: bool,
     pub deleted: bool,
     pub rev: i64,
+    /// {"body", "rev"} of what was sent and not confirmed yet: repeated exactly as it was,
+    /// so a lost answer costs nothing; what changed since goes in the next one.
+    pub sent: Value,
 }
 
 type R<T> = rusqlite::Result<T>;
@@ -85,14 +88,14 @@ impl Db {
              CREATE TABLE IF NOT EXISTS pin_tracks(user TEXT, kind TEXT, id TEXT, pos INT, tkey TEXT, item TEXT,
                  PRIMARY KEY(user,kind,id,pos));
              CREATE TABLE IF NOT EXISTS tracks(user TEXT, tkey TEXT, item TEXT, want TEXT, prio INT DEFAULT 0,
-                 file TEXT, quality TEXT, mime TEXT, size INT DEFAULT 0, bpm TEXT, wave TEXT, meta INT DEFAULT 0,
+                 file TEXT, quality TEXT, mime TEXT, size INT DEFAULT 0, bpm TEXT, wave TEXT, meta INT DEFAULT 0, meta_tries INT DEFAULT 0, meta_next INT DEFAULT 0,
                  tries INT DEFAULT 0, next_try INT DEFAULT 0, error TEXT DEFAULT '', unref_at INT,
                  PRIMARY KEY(user,tkey));
              CREATE TABLE IF NOT EXISTS recent(user TEXT, tkey TEXT, item TEXT, at INT, PRIMARY KEY(user,tkey));
              CREATE TABLE IF NOT EXISTS likes_out(user TEXT, key TEXT, liked INT, body TEXT, at INT,
                  PRIMARY KEY(user,key));
              CREATE TABLE IF NOT EXISTS edits(user TEXT, pid TEXT, op TEXT, base TEXT, details TEXT, created INT,
-                 deleted INT, rev INT DEFAULT 0, at INT, PRIMARY KEY(user,pid));",
+                 deleted INT, rev INT DEFAULT 0, at INT, sent TEXT DEFAULT 'null', PRIMARY KEY(user,pid));",
         )?;
         Ok(Db { c })
     }
@@ -144,6 +147,9 @@ impl Db {
             params![user, kind, id, name, quality, now()])?;
         Ok(())
     }
+    pub fn rename_pin(&self, user: &str, kind: &str, id: &str, name: &str) {
+        let _ = self.c.execute("UPDATE pins SET name=? WHERE user=? AND kind=? AND id=?", [name, user, kind, id]);
+    }
     /// Unpinned by hand: what nothing else holds goes at the next purge, without the grace.
     pub fn unpin(&self, user: &str, kind: &str, id: &str) -> R<()> {
         let held: Vec<String> = {
@@ -161,6 +167,8 @@ impl Db {
     }
     pub fn set_pin_tracks(&mut self, user: &str, kind: &str, id: &str, items: &[Value]) -> R<()> {
         let tx = self.c.transaction()?;
+        // Unpinned while its list was being read: it must not come back.
+        if tx.query_row("SELECT COUNT(*) FROM pins WHERE user=? AND kind=? AND id=?", [user, kind, id], |r| r.get::<_, i64>(0))? == 0 { return Ok(()); }
         tx.execute("DELETE FROM pin_tracks WHERE user=? AND kind=? AND id=?", [user, kind, id])?;
         for (i, t) in items.iter().enumerate() {
             tx.execute("INSERT INTO pin_tracks VALUES(?,?,?,?,?,?)",
@@ -238,13 +246,18 @@ impl Db {
             params![error, now() + wait, user, key]);
     }
     pub fn retry_all(&self, user: &str) {
-        let _ = self.c.execute("UPDATE tracks SET next_try=0, tries=0 WHERE user=?", [user]);
+        let _ = self.c.execute("UPDATE tracks SET next_try=0, tries=0, meta_next=0, meta_tries=0 WHERE user=?", [user]);
     }
-    /// Returns the file this one replaces.
+    /// The connection is back: what only waited for it goes on at once.
+    pub fn reconnected(&self, user: &str) {
+        let _ = self.c.execute("UPDATE tracks SET next_try=0, tries=0 WHERE user=? AND error='connection'", [user]);
+    }
+    /// Returns the file that may go now: the one this replaces, or this one if nobody wants it.
     pub fn job_done(&self, user: &str, key: &str, file: &str, quality: &str, mime: &str, size: i64) -> Option<String> {
         let old: Option<String> = self.c.query_row("SELECT file FROM tracks WHERE user=? AND tkey=?", [user, key], |r| r.get(0)).optional().ok().flatten().flatten();
-        let _ = self.c.execute("UPDATE tracks SET file=?, quality=?, mime=?, size=?, error='', tries=0, next_try=0 WHERE user=? AND tkey=?",
-            params![file, quality, mime, size, user, key]);
+        let n = self.c.execute("UPDATE tracks SET file=?, quality=?, mime=?, size=?, error='', tries=0, next_try=0 WHERE user=? AND tkey=?",
+            params![file, quality, mime, size, user, key]).unwrap_or(0);
+        if n == 0 { return Some(file.to_string()); }   // unpinned while it was coming
         old.filter(|o| o != file)
     }
     pub fn file(&self, user: &str, key: &str) -> Option<(String, String)> {
@@ -269,11 +282,15 @@ impl Db {
         let _ = self.c.execute("UPDATE tracks SET wave=? WHERE user=? AND tkey=?", [wave, user, key]);
     }
     pub fn next_meta(&self, user: &str) -> Option<Job> {
-        self.c.query_row("SELECT tkey,item,want,tries FROM tracks WHERE user=? AND file IS NOT NULL AND unref_at IS NULL AND meta=0 ORDER BY prio LIMIT 1", [user], |r| {
+        self.c.query_row("SELECT tkey,item,want,tries FROM tracks WHERE user=? AND file IS NOT NULL AND unref_at IS NULL AND meta=0 AND meta_next<=? ORDER BY prio LIMIT 1", params![user, now()], |r| {
             let item: Value = serde_json::from_str(&r.get::<_, String>(1)?).unwrap_or(Value::Null);
             Ok(Job { key: r.get(0)?, name: text(&item, "name").into(), artist: text(&item, "artist").into(),
                 want: r.get(2)?, image: text(&item, "image").into(), tries: r.get(3)? })
         }).optional().ok().flatten()
+    }
+    /// One that keeps failing must not hold up the others.
+    pub fn meta_failed(&self, user: &str, key: &str) {
+        let _ = self.c.execute("UPDATE tracks SET meta_next=?+CASE meta_tries WHEN 0 THEN 60 WHEN 1 THEN 600 WHEN 2 THEN 3600 ELSE 21600 END, meta_tries=meta_tries+1 WHERE user=? AND tkey=?", params![now(), user, key]);
     }
     pub fn meta_done(&self, user: &str, key: &str) {
         let _ = self.c.execute("UPDATE tracks SET meta=1 WHERE user=? AND tkey=?", [user, key]);
@@ -327,21 +344,21 @@ impl Db {
 
     // ── edits made without a connection ──
     pub fn edits(&self, user: &str) -> Vec<Edit> {
-        self.c.prepare("SELECT pid,op,base,details,created,deleted,rev FROM edits WHERE user=? ORDER BY at, rowid")
+        self.c.prepare("SELECT pid,op,base,details,created,deleted,rev,sent FROM edits WHERE user=? ORDER BY at, rowid")
             .and_then(|mut q| q.query_map([user], Self::edit_row).map(|r| r.flatten().collect())).unwrap_or_default()
     }
     pub fn edit(&self, user: &str, pid: &str) -> Option<Edit> {
-        self.c.query_row("SELECT pid,op,base,details,created,deleted,rev FROM edits WHERE user=? AND pid=?", [user, pid], Self::edit_row).optional().ok().flatten()
+        self.c.query_row("SELECT pid,op,base,details,created,deleted,rev,sent FROM edits WHERE user=? AND pid=?", [user, pid], Self::edit_row).optional().ok().flatten()
     }
     fn edit_row(r: &rusqlite::Row) -> R<Edit> {
         let j = |s: String| serde_json::from_str(&s).unwrap_or(Value::Null);
-        Ok(Edit { pid: r.get(0)?, op: r.get(1)?, base: j(r.get(2)?), details: j(r.get(3)?), created: r.get(4)?, deleted: r.get(5)?, rev: r.get(6)? })
+        Ok(Edit { pid: r.get(0)?, op: r.get(1)?, base: j(r.get(2)?), details: j(r.get(3)?), created: r.get(4)?, deleted: r.get(5)?, rev: r.get(6)?, sent: j(r.get(7)?) })
     }
     pub fn save_edit(&self, user: &str, e: &Edit) {
         let _ = self.c.execute(
-            "INSERT INTO edits VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(user,pid) DO UPDATE SET op=excluded.op, base=excluded.base,
-               details=excluded.details, created=excluded.created, deleted=excluded.deleted, rev=excluded.rev",
-            params![user, e.pid, e.op, e.base.to_string(), e.details.to_string(), e.created, e.deleted, e.rev, now()]);
+            "INSERT INTO edits(user,pid,op,base,details,created,deleted,rev,at,sent) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user,pid) DO UPDATE SET op=excluded.op, base=excluded.base,
+               details=excluded.details, created=excluded.created, deleted=excluded.deleted, rev=excluded.rev, sent=excluded.sent",
+            params![user, e.pid, e.op, e.base.to_string(), e.details.to_string(), e.created, e.deleted, e.rev, now(), e.sent.to_string()]);
     }
     pub fn drop_edit(&self, user: &str, pid: &str) {
         let _ = self.c.execute("DELETE FROM edits WHERE user=? AND pid=?", [user, pid]);
@@ -352,6 +369,13 @@ impl Db {
     pub fn likes_out(&self, user: &str) -> Vec<(String, bool, String)> {
         self.c.prepare("SELECT key,liked,body FROM likes_out WHERE user=? ORDER BY at, rowid")
             .and_then(|mut q| q.query_map([user], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map(|r| r.flatten().collect())).unwrap_or_default()
+    }
+    /// Said to the server directly: an older one waiting here must not undo it.
+    pub fn like_settled(&self, user: &str, key: &str) {
+        let _ = self.c.execute("DELETE FROM likes_out WHERE user=? AND key=?", [user, key]);
+    }
+    pub fn unsent(&self, user: &str) -> bool {
+        self.pending(user) > 0 || self.get(user, "queue_out").is_some()
     }
     /// Only if it was not changed again while it was being sent.
     pub fn like_sent(&self, user: &str, key: &str, liked: bool) {

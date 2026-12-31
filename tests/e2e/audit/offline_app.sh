@@ -18,7 +18,7 @@ xdotool windowfocus "$W"; sleep 1
 xdotool type --delay 40 'claude_test'; xdotool key Tab; xdotool type --delay 40 'TestPass2026!'; xdotool key Return
 sleep 16; shot 2-local
 echo "handed over: $(cat "$D/server" 2>/dev/null)"; ls "$D"
-echo "ports: $(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:47620/)"   # 403: there, and only for the app
+echo "ports: $(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:17620/)"   # 403: there, and only for the app
 pkill music-seeker; sleep 2
 kill $RELAY; echo "server gone: $(curl -s -m 3 -o /dev/null -w '%{http_code}' "$SERVER/api/version")"
 run 16; shot 3-restart

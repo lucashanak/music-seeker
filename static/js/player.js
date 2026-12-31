@@ -1,7 +1,7 @@
 // player.js — Audio playback, controls, media session, queue persistence
 
 import { store, remoteTrack, playsElsewhere } from './store.js';
-import { limited, isLocal, nextInOrder } from './offlinestate.js';
+import { limited, isLocal, nextInOrder, prevInOrder } from './offlinestate.js';
 import { $, $$, fmtTime, showToast, setArt} from './utils.js';
 import { apiJson, mixPlayUrl, freshStreamToken, freshStreamTokenWithin, MIX_TOKEN_MAX_AGE_MS } from './api.js';
 import { mixLog, watchMixSrc, watchMixEvents } from './mixlog.js';
@@ -720,6 +720,11 @@ export function nextTrack() {
   _nextTrackInQueue();
 }
 
+// More music would have to come from the server; what plays now plays on.
+function _nothingMoreHere() {
+  if (audio.error || audio.ended) updatePlayPauseIcon(false);
+}
+
 function _nextTrackInQueue() {
   if (store.shuffleEnabled && store.playerQueue.length > 1) {
     let next = shuffleNext();
@@ -728,6 +733,7 @@ function _nextTrackInQueue() {
       resetShuffleOrder();
       next = shuffleNext();
     }
+    if (next == null && limited() && isLocal()) { _nothingMoreHere(); return; }
     if (next == null) { _autofillFromRecs(); return; }
     store.playerIndex = next;
     loadAndPlay();
@@ -735,8 +741,7 @@ function _nextTrackInQueue() {
     store.playerIndex = nextInOrder(store.playerQueue, store.playerIndex, store.repeatMode === 'all');
     loadAndPlay();
   } else if (limited() && isLocal()) {
-    // Nothing more on this device: more music would have to come from the server.
-    if (audio.error || audio.ended) updatePlayPauseIcon(false);
+    _nothingMoreHere();
   } else if (store.repeatMode === 'all') {
     store.playerIndex = 0;
     loadAndPlay();
@@ -952,8 +957,9 @@ export function prevTrack(opts = {}) {
     // page load, because the order is module memory. Fall through to the linear
     // Previous rather than being a dead button.
   }
-  if (store.playerIndex > 0) {
-    store.playerIndex--;
+  const before = prevInOrder(store.playerQueue, store.playerIndex);
+  if (before != null) {
+    store.playerIndex = before;
     loadAndPlay();
   }
 }

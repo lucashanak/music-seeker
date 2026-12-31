@@ -6,6 +6,7 @@ import os
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse, Response
+from starlette.background import BackgroundTask
 from pydantic import BaseModel, Field
 from typing import Literal
 
@@ -13,6 +14,7 @@ from app.config import APP_VERSION
 from app.dependencies import bind_navidrome_creds
 from app.routers.library import _own_playlists_owner
 from app.services import offline, library
+from app.services.bpm import drop_file_cache
 
 router = APIRouter(prefix="/api/offline", tags=["offline"])
 
@@ -42,7 +44,8 @@ async def offline_audio(name: str, artist: str = "",
     except offline.AudioUnavailable:
         raise HTTPException(502, "The audio could not be prepared")
     ext = os.path.splitext(path)[1].lstrip(".").lower() or "mp3"
-    return FileResponse(path, media_type=mime, headers={"X-Offline-Ext": ext, "Cache-Control": "no-store"})
+    return FileResponse(path, media_type=mime, headers={"X-Offline-Ext": ext, "Cache-Control": "no-store"},
+                        background=BackgroundTask(drop_file_cache, path))
 
 
 class MergeRow(BaseModel):

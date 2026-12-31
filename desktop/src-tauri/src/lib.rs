@@ -109,7 +109,7 @@ const SETUP_WINDOW: &str = "setup";
 fn open_main_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>, url: &str) -> Result<(), String> {
     let query = version_query(app);
     let target = offline::start_url(app, url, &query)
-        .unwrap_or_else(|| format!("{}/?{query}", url.trim_end_matches('/')));
+        .unwrap_or_else(|| format!("{}/?{query}{}", url.trim_end_matches('/'), offline::direct_query(app, url)));
     show_main(app, &target)
 }
 

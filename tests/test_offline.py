@@ -1,4 +1,5 @@
 """The server side of the apps' offline mode (docs/offline-app.md)."""
+import os
 import asyncio
 import gzip
 import io
@@ -74,18 +75,65 @@ def test_audio_waits_for_the_mp3_and_refuses_what_is_not_owned(monkeypatch, tmp_
     async def local(name, artist):
         return {"source": "local", "path": str(flac)}
 
-    async def transcode(path):
+    async def transcode(path, bulk=False):
+        assert bulk
         return str(mp3)
-    monkeypatch.setattr(player, "resolve_stream", local)
+    monkeypatch.setattr(player, "resolve_owned", local)
     monkeypatch.setattr(player, "cache_local_transcode", transcode)
     assert _run(offline.audio_file("a", "b", "mp3")) == (str(mp3), "audio/mpeg")
     assert _run(offline.audio_file("a", "b", "original")) == (str(flac), "audio/flac")
 
-    async def youtube(name, artist):
-        return {"source": "youtube", "url": "x"}
-    monkeypatch.setattr(player, "resolve_stream", youtube)
+    async def nothing(name, artist):
+        return None
+    monkeypatch.setattr(player, "resolve_owned", nothing)
     with pytest.raises(offline.NotInLibrary):
         _run(offline.audio_file("a", "b", "mp3"))
+
+
+def test_a_download_never_asks_youtube_and_tells_absent_from_unreachable(monkeypatch):
+    said = {"error": None}
+
+    async def never(*a):
+        raise AssertionError("YouTube was asked")
+
+    async def find(name, artist, album=""):
+        return None
+
+    async def error(endpoint, **kw):
+        return said["error"]
+    monkeypatch.setattr(player, "_resolve_youtube", never)
+    monkeypatch.setattr(player, "_resolve_local_file", lambda n, a: None)
+    monkeypatch.setattr(library, "find_song", find)
+    monkeypatch.setattr(library, "subsonic_error", error)
+    with pytest.raises(offline.NotInLibrary):
+        _run(offline.audio_file("nobody has", "this", "mp3"))
+    said["error"] = 40
+    with pytest.raises(offline.AudioUnavailable):
+        _run(offline.audio_file("nobody has", "this", "mp3"))
+
+
+def test_a_bulk_build_keeps_out_of_the_playback_cache(monkeypatch, tmp_path):
+    import tempfile
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
+    src = tmp_path / "a.flac"
+    src.write_bytes(b"f")
+
+    class Proc:
+        returncode = 0
+
+        async def wait(self):
+            return 0
+
+    async def ffmpeg(*args, **kw):
+        with open(args[-1], "wb") as f:
+            f.write(b"mp3")
+        return Proc()
+    monkeypatch.setattr(player.asyncio, "create_subprocess_exec", ffmpeg)
+    out = _run(player.cache_local_transcode(str(src), bulk=True))
+    assert os.path.dirname(out) == str(tmp_path / "ms-offline-cache")
+    assert player.local_transcode_cached_path(str(src)) is None
+    ready = _run(player.cache_local_transcode(str(src)))
+    assert _run(player.cache_local_transcode(str(src), bulk=True)) == ready
 
 
 class Store:
@@ -115,11 +163,14 @@ class Store:
         async def details(pid, name=None, comment=None):
             return not self.fail_details
 
+        async def error(endpoint, id=None):
+            return {"gone": 70}.get(id, 40)
+
         async def find(name, artist, album=""):
             return {"Known": "k"}.get(name)
         for n, f in (("get_playlist", get), ("reorder_playlist", reorder), ("update_playlist", update),
                      ("create_playlist_and_get_id", create), ("update_playlist_details", details),
-                     ("find_song_id", find)):
+                     ("find_song_id", find), ("subsonic_error", error)):
             monkeypatch.setattr(library, n, f)
 
     def merge(self, op="op-00001", pid="p", details=None, base="", mine="", owner="u"):
@@ -161,4 +212,7 @@ def test_someone_elses_or_gone(monkeypatch, tmp_path):
         s.merge(base="a", mine="", owner="other")
     with pytest.raises(library.TransferMissing):
         s.merge(pid="gone", base="a", mine="")
+    # Any other refusal is "not now": the app keeps the edit.
+    with pytest.raises(library.TransferError):
+        s.merge(op="op-00002", pid="locked", base="a", mine="")
     assert s.ids == ["a"]

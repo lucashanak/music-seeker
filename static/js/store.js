@@ -21,6 +21,19 @@ function _loadTabId() {
   } catch { return newTabId(); }
 }
 
+// The installed app opens this page with ms_signed_out after somebody signed out on its offline
+// page, which has another address and so another storage (offline.js handOver).
+function _token() {
+  try {
+    if (/[?&]ms_signed_out=1/.test(location.search)) {
+      localStorage.removeItem('ms_token');
+      localStorage.removeItem('ms_handed');
+      history.replaceState(history.state, '', location.href.replace(/&ms_signed_out=1/, ''));
+    }
+  } catch {}
+  return localStorage.getItem('ms_token') || '';
+}
+
 export const store = {
   // ── Version / Providers ──
   APP_VERSION: '1.8.0',
@@ -31,7 +44,7 @@ export const store = {
   spotifyUser: true,
 
   // ── Auth ──
-  authToken: localStorage.getItem('ms_token') || '',
+  authToken: _token(),
   streamToken: null,            // short-lived, stream-scoped token used in stream URLs
   streamTokenInterval: null,
   currentUser: null,

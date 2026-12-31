@@ -32,7 +32,8 @@ pub(crate) struct Session {
     pub device: String,
     /// "wifi" | "cellular" | "" as the page reports it
     pub net: String,
-    pub refused: bool,
+    /// The server refused this sign-in; asked again after a while.
+    pub refused: Option<std::time::Instant>,
 }
 
 pub struct App {
@@ -50,6 +51,8 @@ pub struct App {
     pub(crate) changed: watch::Sender<u64>,
     pub(crate) files_rev: AtomicU64,
     pub(crate) active: Mutex<HashMap<String, (u64, u64)>>,
+    /// What a track is being played from, see http::source.
+    pub(crate) playing: Mutex<HashMap<String, http::Playing>>,
     pub(crate) problem: Mutex<String>,
     pub(crate) notices: Mutex<Vec<String>>,
     pub(crate) ui: Mutex<Option<String>>,
@@ -57,6 +60,10 @@ pub struct App {
     pub(crate) page: Mutex<Option<String>>,
     pub(crate) ui_busy: tokio::sync::Mutex<()>,
     pub(crate) flushing: tokio::sync::Mutex<()>,
+    /// The last library write that went through here: older stored answers do not stand in for it.
+    pub(crate) wrote: Mutex<Option<std::time::Instant>>,
+    /// The last pass over every playlist, not only the marked ones.
+    pub(crate) full_pass: Mutex<Option<std::time::Instant>>,
     /// What the page of the real server kept in the browser, for the next page opened here.
     pub(crate) handover: Mutex<Option<String>>,
 }
@@ -139,9 +146,20 @@ pub async fn start(cfg: Config) -> Result<Arc<App>, String> {
     let e = |what: &str, e: &dyn std::fmt::Display| format!("{what}: {e}");
     let mut listeners = vec![];
     for p in cfg.ports {
-        listeners.push(tokio::net::TcpListener::bind(("127.0.0.1", p)).await.map_err(|x| e("port", &x))?);
+        // A copy of the app that is just closing still holds them for a moment.
+        let mut tries = 0;
+        listeners.push(loop {
+            match tokio::net::TcpListener::bind(("127.0.0.1", p)).await {
+                Ok(l) => break l,
+                Err(_) if tries < 6 => { tries += 1; tokio::time::sleep(std::time::Duration::from_millis(250)).await; }
+                Err(x) => return Err(e("port", &x)),
+            }
+        });
     }
     std::fs::create_dir_all(cfg.data_dir.join("files")).map_err(|x| e("data folder", &x))?;
+    // The database holds the sign-in.
+    #[cfg(unix)]
+    { use std::os::unix::fs::PermissionsExt; let _ = std::fs::set_permissions(&cfg.data_dir, std::fs::Permissions::from_mode(0o700)); }
     let db = Db::open(&cfg.data_dir.join("offline.db")).map_err(|x| e("database", &x))?;
     // Another server is another library: nothing stored for the old one applies.
     if db.get("", "server").is_some_and(|s| s != cfg.server) {
@@ -158,15 +176,20 @@ pub async fn start(cfg: Config) -> Result<Arc<App>, String> {
     let http = reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(6))
         .redirect(reqwest::redirect::Policy::none())
+        // After sleep or another network the old connection is dead without a word.
+        .http2_keep_alive_interval(std::time::Duration::from_secs(20))
+        .http2_keep_alive_timeout(std::time::Duration::from_secs(8))
+        .http2_keep_alive_while_idle(true)
+        .pool_idle_timeout(std::time::Duration::from_secs(60))
         .user_agent("MusicSeekerApp")
         .build().map_err(|x| e("client", &x))?;
     let app = Arc::new(App {
         secret, db: Mutex::new(db), http, session: Mutex::new(session), reachable: AtomicBool::new(true), probed: AtomicBool::new(false),
         forced: AtomicBool::new(forced), kick: Notify::new(), work: Notify::new(), resync: Notify::new(), changed: watch::channel(0).0,
-        files_rev: AtomicU64::new(1), active: Default::default(), problem: Default::default(), notices: Default::default(),
-        ui: Mutex::new(ui::current(&cfg.data_dir)), page: Default::default(), ui_busy: Default::default(), flushing: Default::default(), handover: Default::default(), cfg,
+        files_rev: AtomicU64::new(1), active: Default::default(), playing: Default::default(), problem: Default::default(), notices: Default::default(),
+        ui: Mutex::new(ui::current(&cfg.data_dir)), page: Default::default(), ui_busy: Default::default(), flushing: Default::default(), wrote: Default::default(), full_pass: Default::default(), handover: Default::default(), cfg,
     });
-    sync::sweep(&app);
+    sync::sweep(&app, true);
     let router = http::router(app.clone());
     for l in listeners {
         let r = router.clone();

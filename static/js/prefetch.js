@@ -2,7 +2,7 @@
 // 2 concurrent downloads, priority queue, progress tracking.
 
 import { store } from './store.js';
-import { onFetched, limited, isLocal, isStored } from './offlinestate.js';
+import { onFetched, onBack, limited, isLocal, isStored } from './offlinestate.js';
 import { refreshStreamToken, streamToken } from './api.js';
 
 const _cache = new Map();       // "artist:name" → { blobUrl, size }
@@ -326,11 +326,18 @@ function _isStreamedMix(entry) {
 // In the installed app: a second address of its local server. A browser opens six connections
 // to one address, and the page and the decks need those.
 function _bulk() { return (typeof window !== 'undefined' && window.__msLocal && window.__msLocal.bulk) || ''; }
+// Asked for while there was no connection; taken up again when it returns.
+const _parked = new Map();
+onBack(() => {
+  for (const e of _parked.values()) if (_stillWanted(e) && !_queue.some(q => q.key === e.key)) _queue.push(e);
+  _parked.clear();
+  _processNext();
+});
 onFetched((it) => _cache.has(_key(it.name, it.artist, it.id)));
 
 async function _startFetch(entry) {
   if (_isStreamedMix(entry)) return;
-  if (limited() && isLocal() && !isStored(entry.item)) return;   // no connection: nothing to fetch it from
+  if (limited() && isLocal() && !isStored(entry.item)) { _parked.set(entry.key, entry); return; }   // nothing to fetch it from
   const controller = new AbortController();
   const state = { priority: entry.priority, controller, progress: 0, idleAbort: false };
   _fetching.set(entry.key, state);
@@ -353,7 +360,7 @@ async function _startFetch(entry) {
         await refreshStreamToken();
         if (controller.signal.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
       }
-      const late = setTimeout(() => { state.idleAbort = true; try { controller.abort(); } catch (e) {} }, LIMITS.headersMs);
+      const late = setTimeout(() => { state.idleAbort = true; try { controller.abort(); } catch (e) {} }, Math.max(LIMITS.headersMs, (entry.item && entry.item.duration_ms || 0) / 20));   // a two-hour file: 6 min
       try { res = await fetch(url(), { signal: controller.signal, ...(_bulk() ? { credentials: 'include' } : {}) }); } finally { clearTimeout(late); }
     }
     if (!res.ok) {

@@ -38,9 +38,17 @@ pub async fn update(app: &App) -> Result<bool, String> {
         let _ = std::fs::remove_dir_all(&part);
         std::fs::create_dir_all(&part)?;
         tar::Archive::new(flate2::read::GzDecoder::new(&data[..])).unpack(&part)?;   // refuses paths outside
+        // On the disk for good before it counts: a power cut must not leave a half page.
+        let mut todo = vec![part.clone()];
+        while let Some(d) = todo.pop() {
+            for f in std::fs::read_dir(d)?.flatten() {
+                if f.path().is_dir() { todo.push(f.path()); } else { std::fs::OpenOptions::new().append(true).open(f.path())?.sync_all()?; }
+            }
+        }
         let _ = std::fs::remove_dir_all(dir.join(&b2));
         std::fs::rename(&part, dir.join(&b2))?;
         std::fs::write(dir.join("current.new"), &b2)?;
+        std::fs::OpenOptions::new().append(true).open(dir.join("current.new"))?.sync_all()?;
         std::fs::rename(dir.join("current.new"), dir.join("current"))
     }).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
     let old = app.lock(&app.ui).replace(build.clone());

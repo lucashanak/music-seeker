@@ -199,7 +199,8 @@ function _openInBrowser(e) { _download(APP_ASSETS[_platform].file, e.currentTarg
 // The buttons in Settings: this device's file first. In the app its own file is installed
 // (also the same version again), any other one is a download.
 function _getApp(key, btn) {
-  const own = inApp() && (key === _platform || (_platform === 'linux' && key === 'arch'));
+  // The trial app (99.x) is another app: the regular one is only downloaded, never put over it.
+  const own = inApp() && !String(installedVersion() || '').startsWith('99.') && (key === _platform || (_platform === 'linux' && key === 'arch'));
   if (!own) { _download(APP_ASSETS[key].file, btn); return; }
   if (_s.phase === 'busy') return;
   _s.info = null;

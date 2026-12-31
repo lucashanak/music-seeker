@@ -3,7 +3,7 @@
 import { mirrorIndex } from './deskpool.js';
 import { matchRows, orderAfterMove } from './plorder.js';
 import { store } from './store.js';
-import { nextInTail } from './offlinestate.js';
+import { nextInTail, limited, isLocal, playable } from './offlinestate.js';
 import { $, $$, esc, historyBack, showToast, showInputModal, showConfirmModal, rememberFocus, returnFocus, trackLength, fmtTotal } from './utils.js';
 import { getCachedBpm, isBpmUnavailable, energyBadgeFor, displayBpm, getDjData, hydrateBpmByName } from './bpm.js';
 import { attachContextMenu, wasLongPress, makeKebabButton } from './contextmenu.js';
@@ -315,10 +315,16 @@ export function peekShuffleNext() {
 /** Previous index from the play history, or null when there is none. */
 export function shufflePrev() {
   _syncShuffleOrder();
-  const prev = _shufPlayed.pop();
-  if (prev === undefined) return null;
+  let at = _shufPlayed.length - 1;
+  if (limited()) {                        // without a connection: the last one that can play
+    while (at >= 0 && !playable(_shufPlayed[at])) at--;
+    if (at < 0 && !isLocal()) at = _shufPlayed.length - 1;
+  }
+  if (at < 0) return null;
+  const [prev, ...passed] = _shufPlayed.splice(at);
   const cur = store.playerIndex >= 0 ? store.playerQueue[store.playerIndex] : null;
-  if (cur) _shufTail.unshift(cur);
+  if (cur) passed.push(cur);
+  _shufTail.unshift(...passed);           // forward again goes the same way
   return _idx(prev);
 }
 

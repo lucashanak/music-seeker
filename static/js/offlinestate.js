@@ -19,7 +19,14 @@ export function offlineKey(name, artist) { return `${_plain(artist)}\u0001${_pla
 
 export function setLocal(on) { _s.local = !!on; }
 export function isLocal() { return _s.local; }
-export function setOnline(on) { _s.online = !!on; }
+const _back = [];
+/** Called when the connection returns. */
+export function onBack(fn) { _back.push(fn); }
+export function setOnline(on) {
+  const was = _s.online;
+  _s.online = !!on;
+  if (on && !was) for (const fn of _back) fn();
+}
 /** rows: [[name, artist], …] stored on this device */
 export function setStored(rows) { _s.keys = new Set((rows || []).map(([n, a]) => offlineKey(n, a))); }
 /** prefetch.js: is this track already in the player's memory? */
@@ -46,6 +53,7 @@ export function nextInOrder(q, i, wrap) {
 }
 export function prevInOrder(q, i) {
   if (limited()) for (let k = i - 1; k >= 0; k--) if (playable(q[k])) return k;
+  if (limited() && _s.local) return null;   // nothing before it is on this device
   return i > 0 ? i - 1 : null;
 }
 /** Position in a shuffle tail (a list of rows) to take next; -1 = nothing. */

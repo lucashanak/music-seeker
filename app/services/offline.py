@@ -15,6 +15,7 @@ from dataclasses import dataclass
 import httpx
 
 from app.services import library, player
+from app.services.bpm import drop_file_cache
 
 logger = logging.getLogger("musicseeker.offline")
 
@@ -82,15 +83,20 @@ _MIME = {".mp3": "audio/mpeg", ".flac": "audio/flac", ".m4a": "audio/mp4", ".aac
 
 
 async def audio_file(name: str, artist: str, quality: str) -> tuple[str, str]:
-    result = await player.resolve_stream(name, artist)
-    if not result or result["source"] == "youtube":
+    try:
+        result = await player.resolve_owned(name, artist)
+    except Exception as e:
+        raise AudioUnavailable(name) from e       # Navidrome is away: not the same as "not owned"
+    if not result:
         raise NotInLibrary(name)
     original = quality == "original"
     async with _build_slots:
         if result["source"] == "local":
             path = result["path"]
             if not original and player.wants_local_transcode(path):
-                path = await player.cache_local_transcode(path)
+                source, path = path, await player.cache_local_transcode(path, bulk=True)
+                # Hundreds of these in a row: the page cache counts against the memory limit.
+                await asyncio.to_thread(drop_file_cache, source)
         else:
             path = await player.cache_navidrome_stream(result["song_id"], lossless=original,
                                                        raw_ext=result.get("raw_ext"), ext=result.get("ext"))
@@ -190,7 +196,10 @@ async def merge_playlist(user: dict, owner: str, op_id: str, playlist_id: str, d
             async with library.playlist_lock(playlist_id):
                 pl = await library.get_playlist(playlist_id)
                 if not pl:
-                    raise library.TransferMissing(playlist_id)
+                    # Only "no such playlist" is final; the app gives the edit up on it.
+                    if await library.subsonic_error("getPlaylist", id=playlist_id) == 70:
+                        raise library.TransferMissing(playlist_id)
+                    raise library.TransferError("playlist not readable")
                 library._check_owner(pl, owner, user.get("username", ""))
                 missing = await _find_ids(mine)
                 theirs = [t.get("id") for t in pl["tracks"]]
