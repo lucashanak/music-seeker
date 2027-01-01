@@ -102,10 +102,10 @@ async def player_stream_head(name: str, artist: str = "", quality: str = "standa
             # otherwise report raw file (HEAD must never trigger/await a transcode).
             # Mirrors GET's raw pin so a renderer's HEAD and GET agree on which
             # representation (and therefore which Content-Length) it is getting.
-            cached = player.local_transcode_cached_path(path)
-            if cached and not player.raw_pinned(path):
+            cached = player.local_transcode_cached_path(path, bool(opus))
+            if cached and not player.raw_pinned(path, bool(opus)):
                 player.touch_cache_file(cached)
-                mime = "audio/mpeg"
+                mime = _mime_for_path(cached)
                 headers["Content-Length"] = str(os.path.getsize(cached))
             else:
                 mime = _mime_for_path(path)
@@ -435,6 +435,7 @@ async def player_stream(request: Request, name: str, artist: str = "", quality: 
             player.touch_cache_file(sent)
             return _ServedFile(sent, media_type=_mime_for_path(sent), headers=file_headers)
         is_mp3 = not player.wants_local_transcode(path)  # mp3 and other compact files: served raw
+        # For a client that says it plays Opus (`opus=1`) it is Opus 160k, half of that again.
         # Local FLAC is the only fat-blob path (Navidrome/YouTube are already 320k
         # MP3). Transcode non-mp3 local files to a cached 320k MP3 so prefetch blobs
         # shrink — unless lossless was requested (audiophile/DLNA path → raw FLAC).
@@ -444,18 +445,18 @@ async def player_stream(request: Request, name: str, artist: str = "", quality: 
             # may still be range-requesting its tail — swapping the shorter MP3 in
             # under that play 416s the remaining bytes and silences the track's
             # last stretch (see pin_raw_local in services/player.py).
-            cached = player.local_transcode_cached_path(path)
+            cached = player.local_transcode_cached_path(path, bool(opus))
             # A prefetch takes the whole file in one request and has the time: it waits for
             # the MP3 (~10 MB) rather than pull a 50-70 MB FLAC. The pin is about a playback
             # that goes on asking for ranges, which this never does.
             if wait and not _rng:
-                cached = cached or await player.cache_local_transcode(path)
+                cached = cached or await player.cache_local_transcode(path, opus=bool(opus))
                 if cached:
                     player.touch_cache_file(cached)
-                    return _ServedFile(cached, media_type="audio/mpeg", headers=file_headers)
-            if cached and not player.raw_pinned(path):
+                    return _ServedFile(cached, media_type=_mime_for_path(cached), headers=file_headers)
+            if cached and not player.raw_pinned(path, bool(opus)):
                 player.touch_cache_file(cached)
-                return _ServedFile(cached, media_type="audio/mpeg", headers=file_headers)
+                return _ServedFile(cached, media_type=_mime_for_path(cached), headers=file_headers)
             # Cold path: build the compact MP3 cache in the background (so a LATER
             # play gets the smaller cached MP3) but serve the RAW file NOW via
             # FileResponse. A raw file carries a Content-Length + Range support, so
@@ -468,12 +469,12 @@ async def player_stream(request: Request, name: str, artist: str = "", quality: 
             # progressive+seekable, and `headers` (no long max-age) lets the next
             # play revalidate and pick up the cached MP3.
             if not cached:
-                t = asyncio.create_task(player.cache_local_transcode(path))
+                t = asyncio.create_task(player.cache_local_transcode(path, opus=bool(opus)))
                 _prewarm_tasks.add(t)
                 t.add_done_callback(_prewarm_tasks.discard)
             # Pin BEFORE responding so a concurrent request for the same path
             # cannot pick the MP3 while this one hands out raw byte offsets.
-            player.pin_raw_local(path)
+            player.pin_raw_local(path, bool(opus))
             return FileResponse(path, media_type=_mime_for_path(path), headers=headers)
         mime = _mime_for_path(path)
         # FileResponse supports Range requests (required by Safari for duration/seek)
@@ -538,7 +539,7 @@ async def _prewarm_track(track: dict, lossless: bool, opus: bool = False) -> Non
             if player.is_opus(path):
                 await player.playable_file(path, opus)
             elif player.wants_local_transcode(path) and not lossless:
-                await player.cache_local_transcode(path)
+                await player.cache_local_transcode(path, opus=opus)
     except Exception:
         # Pre-warm is best-effort: never surface errors.
         pass

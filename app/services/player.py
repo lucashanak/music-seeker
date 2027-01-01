@@ -944,33 +944,30 @@ async def cache_navidrome_stream(song_id: str, lossless: bool = False, raw_ext: 
 # Every raw response refreshes the pin, so a play in progress can never have the
 # file swapped underneath it. The cached MP3 takes over on the next play that
 # starts more than RAW_PIN_SEC after the last raw byte was served.
-_raw_pins: dict[str, float] = {}
+# A pin belongs to the clients of one format: those playing Opus and those playing MP3 ask
+# under different URLs, and one's cold start must not turn the other's running stream into FLAC.
+_raw_pins: dict[tuple[str, bool], float] = {}
 RAW_PIN_SEC = 15 * 60  # comfortably longer than the longest single track
 
 
-def pin_raw_local(path: str) -> None:
+def pin_raw_local(path: str, opus: bool = False) -> None:
     """Mark *path* as currently being served raw (refreshes an existing pin)."""
     now = time.time()
-    _raw_pins[path] = now + RAW_PIN_SEC
+    _raw_pins[(path, opus)] = now + RAW_PIN_SEC
     if len(_raw_pins) > 64:  # opportunistic prune — keeps the dict bounded
         for p, expiry in list(_raw_pins.items()):
             if expiry <= now:
                 _raw_pins.pop(p, None)
 
 
-def raw_pinned(path: str) -> bool:
-    """True while *path* must keep being served raw (see pin_raw_local)."""
-    expiry = _raw_pins.get(path)
-    if expiry is None:
-        return False
-    if expiry <= time.time():
-        _raw_pins.pop(path, None)
-        return False
-    return True
+def raw_pinned(path: str, opus: bool | None = None) -> bool:
+    """True while *path* must keep being served raw (see pin_raw_local); None = to anybody."""
+    now = time.time()
+    return any(_raw_pins.get((path, o), 0) > now for o in ((False, True) if opus is None else (opus,)))
 
 
-def local_transcode_cache_path(path: str) -> str | None:
-    """Where the transcoded MP3 for *path* lives (it may not exist). The ONE place the
+def local_transcode_cache_path(path: str, opus: bool = False) -> str | None:
+    """Where the transcoded MP3 (or the Opus, for a client that plays it) for *path* lives (it may not exist). The ONE place the
     key is derived — sha1(abspath + mtime) — so the cache code and the tag-write
     carry-over below cannot drift apart. None when the source cannot be stat'ed."""
     import hashlib
@@ -980,7 +977,7 @@ def local_transcode_cache_path(path: str) -> str | None:
     except OSError:
         return None
     key = hashlib.sha1(f"{abspath}{mtime}".encode()).hexdigest()
-    return os.path.join(tempfile.gettempdir(), "ms-local-cache", f"{key}.mp3")
+    return os.path.join(tempfile.gettempdir(), "ms-local-cache", f"{key}.{'opus' if opus else 'mp3'}")
 
 
 # Local files that are ALREADY compact and that every browser plays are served as they
@@ -1064,22 +1061,22 @@ def carry_local_transcode(old_cache_path: str | None, path: str) -> None:
     while the browser was mid-way through decoding the MP3. Call with the path taken
     BEFORE the rewrite. Never raises."""
     try:
-        if not old_cache_path or not os.path.exists(old_cache_path):
-            return
-        new_cache_path = local_transcode_cache_path(path)
-        if new_cache_path and new_cache_path != old_cache_path:
-            os.replace(old_cache_path, new_cache_path)
-            touch_cache_file(new_cache_path)  # in use right now — not the next file to evict
+        for opus in (False, True):
+            old = old_cache_path and os.path.splitext(old_cache_path)[0] + (".opus" if opus else ".mp3")
+            new = local_transcode_cache_path(path, opus)
+            if old and new and new != old and os.path.exists(old):
+                os.replace(old, new)
+                touch_cache_file(new)  # in use right now — not the next file to evict
     except Exception:
         pass
 
 
-def local_transcode_cached_path(path: str) -> str | None:
+def local_transcode_cached_path(path: str, opus: bool = False) -> str | None:
     """Return the ms-local-cache path for *path* IFF it already exists and is
     non-empty. Never builds, never awaits — safe to call from HEAD or the GET
     fast path to decide whether to serve the cached MP3 or fall through to
     progressive streaming."""
-    cache_path = local_transcode_cache_path(path)
+    cache_path = local_transcode_cache_path(path, opus)
     if cache_path and os.path.exists(cache_path) and os.path.getsize(cache_path) > 0:
         return cache_path
     return None
@@ -1094,8 +1091,8 @@ async def cache_local_transcode(path: str, bulk: bool = False, opus: bool = Fals
     cache dir after the rename. Returns None on failure (caller falls back to raw).
     `bulk` (offline downloads) builds into a small cache of its own: hundreds of tracks
     nobody is playing here must not push out the ones made ready for playback.
-    `opus` (only with `bulk`): Opus 160k, half the size, for what the apps keep by themselves."""
-    ready = local_transcode_cached_path(path) if bulk and not opus else None
+    `opus`: Opus 160k instead, half the size and quicker to make, for a client that plays it."""
+    ready = local_transcode_cached_path(path, opus) if bulk else None
     if ready:
         return ready
     cache_dir = os.path.join(tempfile.gettempdir(), "ms-offline-cache" if bulk else "ms-local-cache")
@@ -1104,13 +1101,11 @@ async def cache_local_transcode(path: str, bulk: bool = False, opus: bool = Fals
         os.chmod(cache_dir, 0o700)  # keep cached audio private to the app user
     except OSError:
         pass
-    cache_path = local_transcode_cache_path(path)
+    cache_path = local_transcode_cache_path(path, opus)
     if cache_path is None:
         return None
     if bulk:
         cache_path = os.path.join(cache_dir, os.path.basename(cache_path))
-        if opus:
-            cache_path = os.path.splitext(cache_path)[0] + ".opus"
     if os.path.exists(cache_path) and os.path.getsize(cache_path) > 0:
         return cache_path
     # Serialize per-target so concurrent prefetch/prewarm/stream GET don't all
@@ -1128,7 +1123,7 @@ async def cache_local_transcode(path: str, bulk: bool = False, opus: bool = Fals
                 # MP3 has a valid header → correct duration on the client deck.
                 proc = await asyncio.create_subprocess_exec(
                     "ffmpeg", "-i", path,
-                    *(("-c:a", "libopus", "-b:a", "160k", "-f", "ogg") if opus and bulk else ("-f", "mp3", "-ab", "320k")),
+                    *(("-c:a", "libopus", "-b:a", "160k", "-f", "ogg") if opus else ("-f", "mp3", "-ab", "320k")),
                     "-vn", "-y", cache_path + ".tmp",
                     stdout=asyncio.subprocess.DEVNULL,
                     stderr=asyncio.subprocess.DEVNULL,

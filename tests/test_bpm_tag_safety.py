@@ -31,7 +31,7 @@ def track(tmp_path):
     p = str(tmp_path / "t.flac")
     _flac(p)
     yield p
-    player._raw_pins.pop(p, None)
+    player._raw_pins.pop((p, False), None)
 
 
 def test_unpinned_write_changes_file(track):

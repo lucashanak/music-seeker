@@ -258,3 +258,32 @@ def test_opus_is_its_own_file_and_never_from_the_mp3(monkeypatch, tmp_path):
     assert _run(offline.audio_file("a", "b", "opus")) == (str(kept), "audio/ogg") and len(seen) == n
     assert _run(offline.audio_file("a", "b", "original", True)) == (str(kept), "audio/ogg")
     assert _run(offline.audio_file("a", "b", "original"))[0].endswith(".mp3")
+
+
+def test_playback_gets_opus_only_when_asked_and_a_tag_write_carries_both(monkeypatch, tmp_path):
+    import tempfile
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
+    src = tmp_path / "a.flac"
+    src.write_bytes(b"f")
+
+    class Proc:
+        returncode = 0
+
+        async def wait(self):
+            return 0
+
+    async def ffmpeg(*args, **kw):
+        with open(args[-1], "wb") as f:
+            f.write(b"opus" if "libopus" in args else b"mp3")
+        return Proc()
+    monkeypatch.setattr(player.asyncio, "create_subprocess_exec", ffmpeg)
+    o = _run(player.cache_local_transcode(str(src), opus=True))
+    assert o.endswith(".opus") and player.local_transcode_cached_path(str(src)) is None
+    assert _run(player.cache_local_transcode(str(src), bulk=True, opus=True)) == o      # not made twice
+    _run(player.cache_local_transcode(str(src)))
+    old = player.local_transcode_cache_path(str(src))
+    os.utime(src, (1, 1))
+    player.carry_local_transcode(old, str(src))
+    for opus, body in ((True, b"opus"), (False, b"mp3")):
+        with open(player.local_transcode_cached_path(str(src), opus), "rb") as f:
+            assert f.read() == body
