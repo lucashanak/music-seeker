@@ -12,6 +12,7 @@ import { APP_ASSETS, platformOf, readRelease, formatBytes } from './appupdatefmt
 const RELEASES = 'https://github.com/lucashanak/music-seeker/releases/';
 const API = 'https://api.github.com/repos/lucashanak/music-seeker/releases/latest';
 const RECHECK_MS = 6 * 3600_000;      // the app stays open for days
+const RETRY_MS = 10 * 60_000;         // after a check that got no answer
 const STALL_MS = 90_000;              // no word from the app: give the buttons back
 const DISMISSED = 'ms_app_update_dismissed';
 
@@ -33,6 +34,7 @@ function inApp() {
 // phase: null (hidden) | 'offer' | 'busy' | 'handed' | 'error'
 let _s = { phase: null, info: null, text: '', pct: 0 };
 let _checking = false;
+let _nextCheck = 0;
 let _stall = null;
 
 function _set(next) {
@@ -102,6 +104,7 @@ async function _latest(installed) {
 export async function checkForUpdate(asked = false) {
   if (_checking || _s.phase === 'busy' || (!asked && _s.phase)) return;
   _checking = true;
+  _nextCheck = Date.now() + RETRY_MS;
   const btn = document.getElementById('appCheckUpdateBtn');
   if (btn) btn.disabled = true;
   if (asked) _versionLine('checking…');
@@ -109,6 +112,7 @@ export async function checkForUpdate(asked = false) {
     const installed = inApp() ? installedVersion() : null;
     if (inApp() && !installed) { _versionLine('this app does not report its version'); return; }
     const found = await _latest(installed);
+    if (found.status !== 'failed') _nextCheck = Date.now() + RECHECK_MS;   // 'failed' = still being built
     if (!installed) { _versionLine('latest app v' + found.version); return; }
     if (found.status === 'available') {
       let hidden = null;
@@ -246,5 +250,10 @@ export function init() {
     btn.addEventListener('click', () => checkForUpdate(true));
   }
   checkForUpdate();
-  if (inApp()) setInterval(checkForUpdate, RECHECK_MS);
+  if (!inApp()) return;
+  setInterval(checkForUpdate, RECHECK_MS);
+  // A phone stops the timers of an app in the background, so coming back to it asks as well.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && Date.now() >= _nextCheck) checkForUpdate();
+  });
 }

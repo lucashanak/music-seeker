@@ -114,12 +114,22 @@ async function reloaded() {
   check('a page reloaded during an update shows it instead of offering it again', s.track && !s.buttons.length, s);
   await p.context().close();
 }
+async function comeBack() {
+  const p = await start('android', 'android', release(FILES, 'v1.12.23'), { width: 390, height: 844 });
+  const back = async (hours) => { await p.evaluate((h) => { const now = Date.now; Date.now = () => now() + h * 3600_000; document.dispatchEvent(new Event('visibilitychange')); }, hours); await p.waitForTimeout(400); return bar(p); };
+  p.gh.body = release(); const n = p.gh.n;
+  let s = await back(5); check('coming back after 5 hours does not ask', p.gh.n === n && !s.shown, [p.gh.n, s]);
+  p.gh.status = 500; s = await back(2); check('coming back after 7 hours asks', p.gh.n === n + 1 && !s.shown, [p.gh.n, s]);
+  await back(0.1); check('a failed check is not repeated within 10 minutes', p.gh.n === n + 1, p.gh.n);
+  p.gh.status = 200; s = await back(0.1); check('...but is after them, and the update is offered', p.gh.n === n + 2 && s.shown, [p.gh.n, s]);
+  await p.context().close();
+}
 async function browser() {
   const p = await start('linux', null); const s = await bar(p);
   check('a browser is never offered an update', !s.shown && /latest app v9\.9\.9/.test(s.line) && await p.evaluate(() => document.querySelector('#appCheckUpdateBtn').hidden && document.querySelectorAll('#appDownloadButtons button').length === 4), s);
   await p.context().close();
 }
-await Promise.all([mac(), linux(), android('android', { width: 390, height: 844 }), android('android-old', { width: 320, height: 640 }), dismissAndCheck(), reloaded(), browser()]);
+await Promise.all([mac(), linux(), android('android', { width: 390, height: 844 }), android('android-old', { width: 320, height: 640 }), dismissAndCheck(), reloaded(), comeBack(), browser()]);
 await b.close();
 console.log(`${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
