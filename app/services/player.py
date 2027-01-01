@@ -281,6 +281,18 @@ def _sanitize(s: str) -> str:
     return re.sub(r'[/\\:*?"<>|]', '_', s).strip().rstrip('.')
 
 
+# path -> time.monotonic() of the last request for it: who replaces a file (upgrade.py) waits
+# until nobody is listening to it.
+last_asked: dict[str, float] = {}
+
+
+def _note_asked(result: dict) -> None:
+    if result.get("source") == "local":
+        if len(last_asked) > 5000:
+            last_asked.clear()
+        last_asked[result["path"]] = time.monotonic()
+
+
 def _resolve_local_file(name: str, artist: str) -> dict | None:
     """Check if track exists as a downloaded file in any user's folder."""
     if not MUSIC_DIR.is_dir():
@@ -396,12 +408,14 @@ async def resolve_stream(name: str, artist: str) -> dict | None:
     key = _cache_key(name, artist)
     cached = _url_cache.get(key)
     if cached and time.time() - cached[1] < _URL_TTL:
+        _note_asked(cached[0])
         return cached[0]
 
     # Try local downloaded files first (run in thread pool — rglob blocks on NAS)
     loop = asyncio.get_event_loop()
     result = await loop.run_in_executor(None, _resolve_local_file, name, artist)
     if result:
+        _note_asked(result)
         _cache_put(key, result)
         return result
 

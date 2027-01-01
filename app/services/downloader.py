@@ -387,6 +387,9 @@ async def _download_track_ytdlp(artist: str, title: str, album: str, fmt: str,
     finally:
         await asyncio.to_thread(shutil.rmtree, work, True)
 
+    if not is_podcast:
+        from app.services import upgrade
+        await upgrade.add(final_file, title, artist, album, username)
     task = asyncio.create_task(_analyze(final_file, title, artist))
     _analyses.add(task)
     task.add_done_callback(_analyses.discard)
@@ -508,12 +511,13 @@ def _slskd_download_dir() -> str:
     return os.environ.get("SLSKD_DOWNLOAD_DIR") or f"{MUSIC_DIR}/.slskd-downloads"
 
 
-def _find_completed_slskd_file(basename: str, download_dir: str | None = None) -> str | None:
+def _find_completed_slskd_file(basename: str, download_dir: str | None = None, size: int | None = None) -> str | None:
     """Walk download_dir (default: configured slskd completed-download root) for basename."""
     root = download_dir or _slskd_download_dir()
     for root_dir, _, files in os.walk(root):
-        if basename in files:
-            return os.path.join(root_dir, basename)
+        path = os.path.join(root_dir, basename)
+        if basename in files and (size is None or os.path.getsize(path) == size):
+            return path
     return None
 
 
@@ -581,81 +585,30 @@ def _pick_best_slskd_file(responses: list, requested_format: str,
 
 async def _download_track_slskd(artist: str, title: str, album: str, fmt: str, username: str = "") -> bool:
     """Search and download a single track via slskd. Returns True if successful."""
-    # Use only primary artist for search (avoid "Artist1, Artist2" cluttering results)
-    search_artist = artist.split(",")[0].strip() if artist else ""
-    query = f"{search_artist} {title}" if search_artist else title
-
-    # Start search
-    search_result = await _slskd_api("POST", "searches", {"searchText": query})
-    search_id = search_result.get("id")
-    if not search_id:
-        return False
-
-    # Wait for search to complete
-    for _ in range(30):  # 60s timeout
-        await asyncio.sleep(2)
-        status = await _slskd_api("GET", f"searches/{search_id}")
-        state = status.get("state", "")
-        if "Completed" in state:
-            break
-        if any(s in state for s in ("Errored", "Cancelled")):
+    from app.services import soulseek
+    found = await soulseek.search(soulseek.query(artist, title))
+    # Only files that are this song: the biggest file of the answer used to win, whatever it was.
+    responses = [{**r, "files": [f for f in r.get("files") or []
+                                 if soulseek.is_this_song(f.get("filename", ""), artist, title)]} for r in found]
+    for _ in range(3):
+        picked = _pick_best_slskd_file(responses, requested_format=fmt, allow_lossless=_user_allows_lossless(username))
+        if not picked:
             return False
+        peer, file_info = picked
+        got = await soulseek.fetch(peer, file_info)
+        if got:
+            break
+        responses = [r for r in responses if r.get("username") != peer]
     else:
         return False
-
-    # Get responses and pick best file
-    responses = await _slskd_api("GET", f"searches/{search_id}/responses")
-    if not responses:
-        return False
-
-    result = _pick_best_slskd_file(responses, requested_format=fmt,
-                                   allow_lossless=_user_allows_lossless(username))
-    if not result:
-        return False
-
-    peer, file_info = result
-
-    # Queue download
-    await _slskd_api("POST", f"transfers/downloads/{peer}", [file_info])
-
-    # Poll until download completes
-    filename = file_info.get("filename", "")
-    for _ in range(300):  # 10min timeout (P2P can be slow)
-        await asyncio.sleep(2)
-        data = await _slskd_api("GET", f"transfers/downloads/{peer}")
-        if not data:
-            continue
-        # Navigate directories[].files[] structure
-        directories = data.get("directories", []) if isinstance(data, dict) else []
-        for dir_entry in directories:
-            for dl in dir_entry.get("files", []):
-                if dl.get("filename") != filename:
-                    continue
-                state = dl.get("state", "")
-                if "Succeeded" in state or "Completed" in state:
-                    # Move file from slskd download dir to music library
-                    safe_artist = _sanitize(artist) or "Unknown Artist"
-                    safe_album = _sanitize(album) or "Unknown Album"
-                    base = f"{MUSIC_DIR}/{_sanitize(username)}" if username else MUSIC_DIR
-                    dest_dir = f"{base}/{safe_artist}/{safe_album}"
-                    os.makedirs(dest_dir, exist_ok=True)
-                    # slskd saves to {downloads_dir}/{remote_dir}/{filename}
-                    basename = filename.rsplit("\\", 1)[-1] if "\\" in filename else os.path.basename(filename)
-                    found = _find_completed_slskd_file(basename)
-                    if found:
-                        dest = os.path.join(dest_dir, f"{_sanitize(title)}.{basename.rsplit('.', 1)[-1]}")
-                        shutil.move(found, dest)
-                        # Analyze BPM and write to file tags
-                        try:
-                            from app.services import bpm as bpm_service
-                            await bpm_service.analyze_and_tag(dest, title, artist)
-                        except Exception:
-                            pass
-                        return True
-                    return False  # download succeeded but file not found locally
-                if any(s in state for s in ("Failed", "Cancelled", "Errored")):
-                    return False
-    return False
+    base = f"{MUSIC_DIR}/{_sanitize(username)}" if username else MUSIC_DIR
+    dest_dir = f"{base}/{_sanitize(artist) or 'Unknown Artist'}/{_sanitize(album) or 'Unknown Album'}"
+    os.makedirs(dest_dir, exist_ok=True)
+    dest = os.path.join(dest_dir, f"{_sanitize(title)}.{_slskd_file_extension(got)}")
+    await asyncio.to_thread(shutil.move, got, dest)
+    soulseek.drop_empty_folder(os.path.dirname(got))
+    await _analyze(dest, title, artist)
+    return True
 
 
 async def _run_slskd(job: Job):

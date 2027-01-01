@@ -138,6 +138,8 @@ async def startup():
     asyncio.create_task(_mix_follow_auto_check())
     asyncio.create_task(_spotify_health_probe())
     asyncio.create_task(_bpm_feature_backfill())
+    from app.services import upgrade
+    _spawn(upgrade.run())
     # Start DLNA renderer discovery
     from app.services import dlna
     await dlna.start_discovery()
