@@ -590,6 +590,10 @@ async def _download_track_slskd(artist: str, title: str, album: str, fmt: str, u
     # Only files that are this song: the biggest file of the answer used to win, whatever it was.
     responses = [{**r, "files": [f for f in r.get("files") or []
                                  if soulseek.is_this_song(f.get("filename", ""), artist, title)]} for r in found]
+    # No length to compare here, so the name closest to the title wins over the bigger file.
+    extra = [soulseek.extra_words(f["filename"], artist, title) for r in responses for f in r["files"]]
+    responses = [{**r, "files": [f for f in r["files"] if soulseek.extra_words(f["filename"], artist, title) == min(extra)]}
+                 for r in responses]
     for _ in range(3):
         picked = _pick_best_slskd_file(responses, requested_format=fmt, allow_lossless=_user_allows_lossless(username))
         if not picked:

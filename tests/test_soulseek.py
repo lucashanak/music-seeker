@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import time
 
+import httpx
 import mutagen
 import pytest
 
@@ -23,6 +24,9 @@ needs_ffmpeg = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmp
     (r"m\Radiohead\X\Burn the Witch.flac", "Radiohead", "Daydreaming", False),
     (r"m\Radiohead\X\Creep.flac", "Radiohead", "Creep (Acoustic)", False),
     (r"m\Radiohead\X\Creep (Acoustic).flac", "Radiohead", "Creep (Acoustic)", True),
+    (r"m\Metallica\X\The Unforgiven II.flac", "Metallica", "The Unforgiven", False),
+    (r"m\Metallica\X\Someone.flac", "Metallica", "One", False),
+    (r"m\Ed Sheeran\X\Perfect.flac", "Ed Sheeran", "÷", False),
 ])
 def test_which_file_is_the_song(path, artist, title, ok):
     assert soulseek.is_this_song(path, artist, title) is ok
@@ -90,6 +94,8 @@ def lib(tmp_path, monkeypatch):
     monkeypatch.setattr(upgrade, "FILE", tmp_path / "q.json")
     monkeypatch.setattr(upgrade, "_queue", {})
     monkeypatch.setattr(player, "last_asked", {})
+    monkeypatch.setattr(player, "PLAYER_DIR", tmp_path / "player")
+    monkeypatch.setattr(upgrade, "_started", -1e9)
 
     async def nothing(*a, **k):
         return None
@@ -98,9 +104,15 @@ def lib(tmp_path, monkeypatch):
     return folder
 
 
-def _noise(path, *codec, seed=1, seconds=30):
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
-                    f"anoisesrc=r=44100:a=0.3:d={seconds}:seed={seed},tremolo=f={1 + seed}:d=0.9", *codec, str(path)], check=True)
+def _noise(path, seed=1, seconds=30):
+    """A random melody over full-band noise: something to recognise, and a spectrum to the top."""
+    import numpy as np
+    import soundfile as sf
+    rng = np.random.default_rng(seed)
+    t = np.arange(44100 // 4) / 44100
+    notes = [sum(np.sin(2 * np.pi * 220 * 2 ** (n / 12) * h * t) / h for h in (1, 2, 3)) for n in rng.integers(0, 24, seconds * 4)]
+    x = np.concatenate(notes) * 0.2
+    sf.write(str(path), x + rng.normal(0, 0.03, len(x)), 44100, subtype="PCM_16")
     return str(path)
 
 
@@ -183,7 +195,7 @@ def test_it_gives_up_after_the_last_try_and_survives_slskd_being_down(lib, monke
     song = str(lib / "Song.opus")
     open(song, "wb").write(b"x")
     upgrade._queue[song] = {"title": "Song", "artist": "Artist", "album": "", "user": "", "tries": 3, "next": 0}
-    answers = [RuntimeError("down"), "none"]
+    answers = [httpx.ConnectError("down"), "none"]
 
     async def replace(path, job):
         a = answers.pop(0)
@@ -198,11 +210,70 @@ def test_it_gives_up_after_the_last_try_and_survives_slskd_being_down(lib, monke
     assert song not in upgrade._queue
 
 
+def test_a_paused_player_keeps_its_song(lib, tmp_path):
+    job = {"title": "Song", "artist": "Artist"}
+    assert not upgrade._in_use("/m/Song.opus", job)
+    (tmp_path / "player/users/u").mkdir(parents=True)
+    (tmp_path / "player/users/u/phone.json").write_text(
+        '{"queue": [{"name": "X", "artist": "Y"}, {"name": "Song", "artist": "Artist"}], "current_index": 1}')
+    assert upgrade._in_use("/m/Song.opus", job)
+
+
+def test_nothing_is_replaced_right_after_a_start(lib, monkeypatch):
+    monkeypatch.setattr(upgrade, "_started", time.monotonic())
+    assert upgrade._in_use("/m/Song.opus", {"title": "Song", "artist": "Artist"})
+
+
+def test_a_refusing_peer_gives_way_and_a_broken_song_is_given_up(lib, monkeypatch, instant):
+    async def api(method, path, body=None):
+        if method == "POST":
+            raise httpx.HTTPStatusError("500", request=None, response=None)
+    monkeypatch.setattr(downloader, "_slskd_api", api)
+    assert asyncio.run(soulseek.fetch("p", _f())) is None
+
+    song = str(lib / "Song.opus")
+    open(song, "wb").write(b"x")
+    upgrade._queue[song] = {"title": "Song", "artist": "Artist", "album": "", "user": "", "tries": 0, "next": 0}
+
+    async def broken(path, job):
+        raise ValueError("bad")
+    monkeypatch.setattr(upgrade, "_replace", broken)
+    asyncio.run(upgrade.step())
+    assert upgrade._queue[song]["tries"] == 1
+
+
+@needs_ffmpeg
+def test_a_flac_that_cannot_be_tagged_replaces_nothing(lib, tmp_path, monkeypatch):
+    from app.services import mixes
+    master, song = _queued(lib, tmp_path)
+    monkeypatch.setattr(mixes, "write_tags", lambda *a: False)
+    _offer(monkeypatch, lambda: master)
+    asyncio.run(upgrade.step())
+    assert os.listdir(lib) == ["Song.opus"]
+
+
+@needs_ffmpeg
+def test_over_the_quota_nothing_grows(lib, tmp_path, monkeypatch):
+    master, song = _queued(lib, tmp_path)
+    upgrade._queue[song]["user"] = "u"
+    monkeypatch.setattr(downloader, "_check_quota", lambda u: False)
+    _offer(monkeypatch, lambda: master)
+    asyncio.run(upgrade.step())
+    assert os.listdir(lib) == ["Song.opus"]
+
+
+@needs_ffmpeg
+def test_what_cannot_be_judged_is_not_called_lossless(tmp_path):
+    assert audiocheck.cutoff(_noise(tmp_path / "short.flac", seconds=3)) == 0
+    assert audiocheck.cutoff(str(tmp_path / "missing.flac")) == 0
+    assert audiocheck.cutoff(_noise(tmp_path / "fine.flac", seconds=15)) is None
+
+
 def test_every_request_for_a_song_counts_as_playing_it(monkeypatch, tmp_path):
     monkeypatch.setattr(player, "_resolve_local_file", lambda n, a: {"source": "local", "path": "/m/Song.opus"})
     player._url_cache.clear()
     for _ in range(2):                  # the second answer comes from the memory
         player.last_asked.clear()
         asyncio.run(player.resolve_stream("Song", "Artist"))
-        assert upgrade._in_use("/m/Song.opus")
+        assert upgrade._in_use("/m/Song.opus", {"title": "x", "artist": "y"})
     player._url_cache.clear()

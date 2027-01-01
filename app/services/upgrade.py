@@ -14,6 +14,8 @@ import tempfile
 import time
 from pathlib import Path
 
+import httpx
+
 from app.config import DATA_DIR
 from app.services import audiocheck, soulseek
 from app.services.jsonstore import AtomicJsonFile
@@ -45,9 +47,7 @@ def _load() -> dict[str, dict]:
 
 
 async def add(path: str, title: str, artist: str, album: str, username: str) -> None:
-    from app.services import downloader
-    if not (ON and downloader.SLSKD_API_KEY and path.endswith(LOSSY) and downloader._user_allows_lossless(username)
-            and (not username or downloader._may_use(username, "slskd"))):
+    if not path.endswith(LOSSY) or not _allowed(username):
         return
     _load()[path] = {"title": title, "artist": artist, "album": album, "user": username, "tries": 0, "next": 0}
     await _store.save(FILE, _queue)
@@ -75,10 +75,13 @@ def _prepare(src: str, old: str, out: str, job: dict) -> bool:
     from app.services import mixes
     if audiocheck._run(["-y", "-i", src, "-map", "0:a:0", "-map_metadata", "-1", "-c", "copy", out]) is None:
         return False
-    mixes.write_tags(out, {"title": job["title"], "uploader": job["artist"], "album": job["album"],
-                           "album_artist": ""}, _cover(old))
+    info = {"title": job["title"], "uploader": job["artist"], "album": job["album"], "album_artist": ""}
+    mixes.write_tags(out, info, _cover(old))
     mixes.release_page_cache(out)
-    return True
+    # Without the tags Navidrome would take it for a new track and the playlists would lose it.
+    import mutagen
+    f = mutagen.File(out)
+    return [f.get(k) for k in ("title", "artist", "album")] == [[job["title"]], [job["artist"]], [job["album"]]]
 
 
 def _why_not(got: str, old: str, length: float) -> str:
@@ -93,15 +96,40 @@ def _why_not(got: str, old: str, length: float) -> str:
     if not audiocheck.intact(got):
         return "damaged"
     top = audiocheck.cutoff(got)
-    if top:
+    if top is not None:
         return f"not lossless, nothing above {top:.0f} Hz"
     diff = audiocheck.difference(old, got)
     return "" if diff < audiocheck.SAME_RECORDING else f"another recording ({diff:.2f})"
 
 
-def _in_use(path: str) -> bool:
+_started = time.monotonic()
+
+
+def _in_use(path: str, job: dict) -> bool:
+    """Asked for lately, or standing as the current song of a queue somebody used today: a player
+    paused for an hour goes on from the middle of the old file. Nothing is known after a start."""
     from app.services import player
-    return time.monotonic() - player.last_asked.get(path, -QUIET) < QUIET
+    now = time.monotonic()
+    if now - _started < QUIET or now - player.last_asked.get(path, -QUIET) < QUIET:
+        return True
+    for f in Path(player.PLAYER_DIR).glob("users/*/*.json"):
+        try:
+            if time.time() - f.stat().st_mtime > DAY:
+                continue
+            q = json.loads(f.read_text())
+            row = q["queue"][q["current_index"]]
+        except (OSError, ValueError, KeyError, IndexError, TypeError):
+            continue
+        if player.nfc(row.get("name") or "") == player.nfc(job["title"]) and \
+                player.nfc(row.get("artist") or "") == player.nfc(job["artist"]):
+            return True
+    return False
+
+
+def _allowed(username: str) -> bool:
+    from app.services import downloader
+    return bool(ON and downloader.SLSKD_API_KEY and downloader._user_allows_lossless(username)
+                and (not username or downloader._may_use(username, "slskd")))
 
 
 async def _replace(path: str, job: dict) -> str:
@@ -111,6 +139,9 @@ async def _replace(path: str, job: dict) -> str:
     if not length:
         return "none"
     label = f"{job['artist']} - {job['title']}"
+    # Asked again here: a right or the space may be gone since the song was queued.
+    if not _allowed(job["user"]) or (job["user"] and not await asyncio.to_thread(downloader._check_quota, job["user"])):
+        return "none"
     found = await soulseek.search(soulseek.query(job["artist"], job["title"]))
     hits = soulseek.candidates(found, job["artist"], job["title"], {"flac"}, length)
     log.info("%s: %d peers, %d matching FLACs", label, len(found), len(hits))
@@ -134,7 +165,7 @@ async def _replace(path: str, job: dict) -> str:
             dest = path.rsplit(".", 1)[0] + ".flac"
             if not os.path.exists(path) or os.path.exists(dest):
                 return "done"               # deleted or replaced by hand meanwhile
-            if _in_use(path):
+            if _in_use(path, job):
                 return "busy"
             os.replace(out, dest)
             os.unlink(path)
@@ -159,14 +190,17 @@ async def step() -> bool:
     job = queue[path]
     if not os.path.exists(path):
         queue.pop(path)
-    elif _in_use(path):
+    elif _in_use(path, job):
         job["next"] = time.time() + QUIET
     else:
         try:
             result = await _replace(path, job)
-        except Exception as e:              # slskd down, disk full: the song stays as it is
-            log.warning("%s - %s: %s", job["artist"], job["title"], e)
+        except httpx.TransportError as e:   # slskd is down: not the song's fault
+            log.warning("slskd: %r", e)
             result = "busy"
+        except Exception as e:
+            log.warning("%s - %s: %r", job["artist"], job["title"], e)
+            result = "none"
         if result == "busy":
             job["next"] = time.time() + QUIET
         elif result == "done" or job["tries"] >= len(RETRY):

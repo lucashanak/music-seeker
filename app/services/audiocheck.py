@@ -3,7 +3,7 @@ import subprocess
 
 import numpy as np
 
-SAME_RECORDING = 0.30       # share of differing fingerprint bits; two different songs are at ~0.5
+SAME_RECORDING = 0.20       # share of differing fingerprint bits; measured: one recording < 0.01, two songs 0.48
 
 
 def _run(args: list[str]) -> bytes | None:
@@ -44,16 +44,17 @@ def difference(a: str, b: str) -> float:
     return best
 
 
-def cutoff(path: str) -> float | None:
-    """The frequency (Hz) above which the file holds nothing, or None when it reaches the top.
+def cutoff(path: str, start: int = 20) -> float | None:
+    """The frequency (Hz) above which the file holds nothing, None when it reaches the top,
+    0 when it cannot be told.
 
     Lossy encoders cut the spectrum off like a knife: MP3 128k at 16 kHz, 320k at 20 kHz, AAC and
     Opus at 15-20 kHz. Real recordings fade out slowly. Hence a cliff is looked for, not a level."""
-    raw = _run(["-ss", "20", "-t", "90", "-i", path, "-map", "0:a:0", "-ac", "1", "-ar", "44100", "-f", "f32le", "-"])
+    raw = _run(["-ss", str(start), "-t", "90", "-i", path, "-map", "0:a:0", "-ac", "1", "-ar", "44100", "-f", "f32le", "-"])
     x = np.frombuffer(raw or b"", dtype="<f4")
     n = 4096
     if len(x) < n * 50:
-        return None
+        return cutoff(path, 0) if start else 0.0
     frames = x[:len(x) // n * n].reshape(-1, n) * np.hanning(n).astype("f4")
     power = (np.abs(np.fft.rfft(frames, axis=1)) ** 2).mean(axis=0)
     step = 250

@@ -18,7 +18,8 @@ FETCH_LIMIT = 15 * 60
 
 # A word that makes another recording of it. Present on one side only = not the same song.
 _VERSION = {"live", "remix", "rmx", "mix", "acoustic", "karaoke", "instrumental", "cover", "demo",
-            "edit", "extended", "acapella", "sped", "slowed", "nightcore", "unplugged", "orchestral"}
+            "edit", "extended", "acapella", "sped", "slowed", "nightcore", "unplugged", "orchestral",
+            "ii", "iii", "iv", "pt", "part", "reprise"}
 
 
 def words(text: str) -> list[str]:
@@ -46,14 +47,28 @@ def query(artist: str, title: str) -> str:
     return " ".join(split(_first_artist(artist)) + split(_core(title)))
 
 
+def _has(wanted: list[str], words_there: list[str]) -> bool:
+    """All the words, or the same letters split elsewhere ("K_NAAN" = "K'NAAN"), on word borders."""
+    if set(wanted) <= set(words_there):
+        return True
+    joined = "".join(wanted)
+    return any("".join(words_there[i:j]) == joined for i in range(len(words_there))
+               for j in range(i + 1, min(i + 9, len(words_there) + 1)))
+
+
+def extra_words(path: str, artist: str, title: str) -> int:
+    """Words of the file name that neither the song nor its folders explain."""
+    parts = re.split(r"[\\/]", path)
+    known = set(words(f"{title} {artist} {' '.join(parts[:-1])}"))
+    return sum(w not in known and not w.isdigit() for w in words(parts[-1].rsplit(".", 1)[0]))
+
+
 def is_this_song(path: str, artist: str, title: str) -> bool:
     parts = re.split(r"[\\/]", path)
     name = words(parts[-1].rsplit(".", 1)[0])
     where = words(" ".join(parts[-4:]))
-    # Joined as well: "K_NAAN" and "K'NAAN" are one name.
-    if not (set(words(_core(title))) <= set(name) or "".join(words(_core(title))) in "".join(name)):
-        return False
-    if not (set(words(_first_artist(artist))) <= set(where) or "".join(words(_first_artist(artist))) in "".join(where)):
+    wanted = words(_core(title))
+    if not wanted or not _has(wanted, name) or not _has(words(_first_artist(artist)), where):
         return False
     return set(name) & _VERSION <= set(words(f"{title} {artist}")) and \
         set(words(title)) & _VERSION <= set(words(" ".join(parts[-2:])))
@@ -143,31 +158,42 @@ async def fetch(peer: str, file: dict) -> str | None:
     from app.services import downloader
     name = file.get("filename", "")
     who = urllib.parse.quote(peer, safe="")
-    await _api("POST", f"transfers/downloads/{who}", [{"filename": name, "size": file.get("size")}])
     end = time.monotonic() + FETCH_LIMIT
     got, moved, tid = -1, time.monotonic(), None
+
+    async def transfer() -> dict | None:
+        data = await _api("GET", f"transfers/downloads/{who}")
+        mine = [f for d in data.get("directories", []) for f in d.get("files", [])
+                if f.get("filename") == name] if isinstance(data, dict) else []
+        return max(mine, key=lambda f: f.get("requestedAt") or "") if mine else None
     try:
+        await _api("POST", f"transfers/downloads/{who}", [{"filename": name, "size": file.get("size")}])
         while time.monotonic() < end and time.monotonic() - moved < STALL_LIMIT:
             await asyncio.sleep(2)
-            data = await _api("GET", f"transfers/downloads/{who}")
-            mine = [f for d in (data or {}).get("directories", []) for f in d.get("files", [])
-                    if f.get("filename") == name] if isinstance(data, dict) else []
-            if not mine:
+            last = await transfer()
+            if not last:
                 continue
-            last = max(mine, key=lambda f: f.get("requestedAt") or "")
             tid, state = last.get("id"), last.get("state", "")
             if "Succeeded" in state:
-                # Names like "01 - Intro.flac" repeat, hence the size.
-                return await asyncio.to_thread(downloader._find_completed_slskd_file,
-                                               re.split(r"[\\/]", name)[-1], None, file.get("size"))
+                for _ in range(6):          # the file may show up a moment after the state
+                    # Names like "01 - Intro.flac" repeat, hence the size.
+                    path = await asyncio.to_thread(downloader._find_completed_slskd_file,
+                                                   re.split(r"[\\/]", name)[-1], None, file.get("size"))
+                    if path:
+                        return path
+                    await asyncio.sleep(2)
+                return None
             if "Completed" in state:        # Errored, Rejected, Cancelled, TimedOut
                 return None
             if (last.get("bytesTransferred") or 0) > got:
                 got, moved = last.get("bytesTransferred") or 0, time.monotonic()
         return None
+    except httpx.HTTPStatusError:           # this peer is offline or refuses: the next one may not
+        return None
     finally:
-        if tid:
-            try:
+        try:
+            tid = tid or ((await transfer()) or {}).get("id")
+            if tid:
                 await _api("DELETE", f"transfers/downloads/{who}/{tid}?remove=true")
-            except Exception:
-                pass
+        except Exception:
+            pass

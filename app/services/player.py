@@ -289,7 +289,9 @@ last_asked: dict[str, float] = {}
 def _note_asked(result: dict) -> None:
     if result.get("source") == "local":
         if len(last_asked) > 5000:
-            last_asked.clear()
+            old = time.monotonic() - 3600
+            for path in [p for p, at in last_asked.items() if at < old]:
+                del last_asked[path]
         last_asked[result["path"]] = time.monotonic()
 
 
