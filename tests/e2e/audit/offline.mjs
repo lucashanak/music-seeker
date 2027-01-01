@@ -55,6 +55,8 @@ try {
   await page.keyboard.press('Enter');
   await page.waitForSelector('#appContainer', { state: 'visible' });
   check('signed in through the local server', await run(() => !!window.__msLocal));
+  // Only what is marked: the automatic part has its own check, offline_auto.mjs.
+  await run(() => fetch('/__local/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"auto_gb":0}' }));
   await goLibrary();
   await row('zz-audit-fixture').waitFor({ timeout: 20000 });
   await row('zz-audit-fixture').click({ button: 'right' });

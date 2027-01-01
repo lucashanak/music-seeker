@@ -63,3 +63,20 @@ export function nextInTail(tail) {
   const k = tail.findIndex(playable);
   return k >= 0 ? k : (_s.local ? -1 : 0);
 }
+
+/** Counts how long a track has been playing: (track or null, ms clock) => true once it has been
+ *  heard for 30 s. A page asleep is not listening time beyond one long step. */
+export function heard(need = 30_000) {
+  let key = '', sum = 0, last = 0, told = false;
+  return (t, now) => {
+    const step = last ? Math.min(now - last, 60_000) : 0;
+    last = t ? now : 0;
+    if (!t) return false;
+    const k = offlineKey(t.name, t.artist);
+    if (k !== key) { key = k; sum = 0; told = false; return false; }
+    sum += step;
+    if (told || sum < need) return false;
+    told = true;
+    return true;
+  };
+}

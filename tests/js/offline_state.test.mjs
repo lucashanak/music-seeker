@@ -45,3 +45,17 @@ test('the return of the connection is told once', () => {
   S.setOnline(true); S.setOnline(false); S.setOnline(false); S.setOnline(true); S.setOnline(true);
   assert.equal(n, 1);
 });
+
+test('a track counts as heard once, after 30 s of it', () => {
+  const h = S.heard();
+  const a = { name: 'A', artist: 'X' }, b = { name: 'B', artist: 'X' };
+  let at = 1000;
+  const run = (t, n) => { let c = 0; for (let i = 0; i < n; i++) { if (h(t, at)) c++; at += 5000; } return c; };
+  assert.equal(run(a, 4), 0);
+  assert.equal(run(b, 6), 0);                 // skipped after 25 s
+  assert.equal(run(a, 30), 1);
+  assert.equal(run(b, 4), 0);
+  assert.equal(run(null, 20), 0);             // a pause adds nothing
+  assert.equal(run(b, 2), 0);
+  assert.equal(run(b, 4), 1);
+});

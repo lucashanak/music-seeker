@@ -1,4 +1,5 @@
 //! The parts that decide what is kept, what goes, and what an offline edit does.
+use ms_local::auto::{self, choose, fresh, room, upcoming, Known};
 use ms_local::db::{tkey, Db};
 use ms_local::edits::{apply, keep_as_new, list_key, merged, note_taken, taken, to_send, with_unsent};
 use serde_json::{json, Value};
@@ -119,12 +120,139 @@ fn a_like_changed_while_it_was_sent_is_sent_again() {
     assert_eq!(d.pending("u"), 0);
 }
 
+fn nm(r: &[Value]) -> Vec<&str> { r.iter().map(|t| t["name"].as_str().unwrap()).collect() }
+const MB: i64 = 1024 * 1024;
+
 #[test]
-fn recently_played_fits_its_limit_newest_first() {
+fn what_is_played_often_outlives_one_new_play() {
     let d = db();
-    for (i, n) in ["old", "mid", "new"].iter().enumerate() { d.note_recent("u", n, "A"); d.c.execute("UPDATE recent SET at=? WHERE tkey=?", [&i.to_string(), &tkey(n, "A")]).unwrap(); }
-    let r: Vec<Value> = d.recent_fit("u", 25, 10);
-    assert_eq!(r.iter().map(|t| t["name"].as_str().unwrap()).collect::<Vec<_>>(), ["new", "mid"]);
+    let day = 86400;
+    for k in 0..5 { d.note_played("u", &t("1", "often"), 1000 + k * 600); }
+    d.note_played("u", &t("2", "once"), 1000 + 20 * day);
+    assert_eq!(nm(&d.played("u", 1000 + 20 * day)), ["often", "once"]);
+    // Half a year later the old favourite has faded.
+    d.note_played("u", &t("2", "once"), 1000 + 180 * day);
+    assert_eq!(nm(&d.played("u", 1000 + 180 * day)), ["once", "often"]);
+    d.forget_played("u");
+    assert!(d.played("u", 0).is_empty());
+}
+
+#[test]
+fn the_queue_counts_from_the_playing_track_in_the_order_it_plays() {
+    let q = |order: Value| json!({"queue": [t("0","a"), t("1","b"), {"name": "set", "artist": "dj", "mix_url": "http://x"}, t("3","c"), t("4","d")], "current_index": 1, "shuffle_order": order});
+    assert_eq!(nm(&upcoming(&q(Value::Null), 9)), ["b", "c", "d"]);
+    assert_eq!(nm(&upcoming(&q(json!({"played": [3, 1], "tail": [4, 0, 77]})), 9)), ["b", "d", "a"]);
+    assert_eq!(nm(&upcoming(&q(Value::Null), 2)), ["b", "c"]);
+    assert!(upcoming(&Value::Null, 9).is_empty());
+}
+
+#[test]
+fn newly_liked_and_downloaded_since_the_last_clearing() {
+    let at = |n: &str, s: i64| { let mut v = t("", n); v["added"] = json!(s); v };
+    let (l, n) = (json!({"tracks": [at("l1", 50), at("starred", 0), at("l2", 10)]}), json!({"tracks": [at("n1", 60), at("n2", 20)]}));
+    assert_eq!(nm(&fresh(&l, &n, 0, 9)), ["n1", "l1", "n2", "l2"]);
+    assert_eq!(nm(&fresh(&l, &n, 20, 9)), ["n1", "l1"]);
+}
+
+fn here(n: i64) -> Known { Known { here: n, ..Default::default() } }
+fn was(n: i64) -> Known { Known { was: n, ..Default::default() } }
+
+#[test]
+fn the_choice_fits_its_room_and_leaves_marked_tracks_alone() {
+    let key = |n: &str| tkey(n, "A");
+    let known = [(key("q1"), here(30)), (key("yt"), Known { absent: true, ..Default::default() }), (key("p1"), here(30)), (key("old"), here(30)), (key("set"), here(190)), (key("old2"), here(30))].into();
+    let marked = [(key("mine"), false)].into();
+    let tiers = [vec![t("", "q1"), t("", "yt"), t("", "mine"), t("", "set")], vec![t("", "p1"), t("", "q1")], vec![], vec![t("", "old"), t("", "old2")]];
+    assert_eq!(nm(&choose(&tiers, &known, &marked, 120)), ["q1", "p1", "old", "old2"]);
+    assert_eq!(nm(&choose(&tiers, &known, &marked, 119)), ["q1", "p1", "old"]);
+    assert!(choose(&tiers, &known, &marked, 0).is_empty());
+    let mut owned = t("", "yt"); owned["owned"] = json!(true);
+    assert_eq!(nm(&choose(&[vec![t("", "yt")], vec![owned]], &known, &marked, 100 * MB)), ["yt"]);
+}
+
+#[test]
+fn stored_tracks_go_only_for_one_that_has_arrived_and_it_settles() {
+    let key = |n: &str| tkey(n, "A");
+    let mut known: std::collections::HashMap<String, Known> = [(key("new"), was(40)), (key("a"), here(50)), (key("b"), here(50))].into();
+    let tiers = [vec![t("", "new")], vec![], vec![], vec![t("", "a"), t("", "b")]];
+    assert_eq!(nm(&choose(&tiers, &known, &[].into(), 100)), ["new", "a", "b"]);
+    known.insert(key("new"), here(40));
+    assert_eq!(nm(&choose(&tiers, &known, &[].into(), 100)), ["new", "a"]);
+    // The one that went is not fetched back: it would not fit.
+    known.insert(key("b"), was(50));
+    assert_eq!(nm(&choose(&tiers, &known, &[].into(), 100)), ["new", "a"]);
+}
+
+#[test]
+fn any_order_of_arrivals_comes_to_rest() {
+    // Random sizes, far from the guess: after every arrival the choice is made anew, and no track is fetched twice.
+    let mut x = 7u64; let mut rnd = |n: u64| { x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (x >> 33) % n };
+    for _ in 0..200 {
+        let rows: Vec<Value> = (0..30).map(|i| t("", &format!("t{i}"))).collect();
+        let size: Vec<i64> = (0..30).map(|_| (1 + rnd(25) as i64) * MB).collect();
+        let mut known: std::collections::HashMap<String, Known> = Default::default();
+        let mut fetched = vec![0; 30];
+        loop {
+            let got = choose(&[rows.clone()], &known, &[].into(), 120 * MB);
+            let names = nm(&got);
+            for (i, r) in rows.iter().enumerate() {
+                let k = known.entry(tkey(r["name"].as_str().unwrap(), "A")).or_default();
+                if k.here > 0 && !names.contains(&r["name"].as_str().unwrap()) { *k = was(size[i]); }
+            }
+            let next: Vec<usize> = (0..30).filter(|i| names.contains(&format!("t{i}").as_str()) && known[&tkey(&format!("t{i}"), "A")].here == 0).collect();
+            if next.is_empty() { break; }
+            let i = next[rnd(next.len().min(2) as u64) as usize];   // two at a time, the best first
+            fetched[i] += 1;
+            assert!(fetched[i] <= 2, "t{i} fetched again and again");
+            known.insert(tkey(&format!("t{i}"), "A"), here(size[i]));
+        }
+        assert!(known.values().map(|k| k.here).sum::<i64>() <= 120 * MB);
+    }
+}
+
+#[test]
+fn only_a_queue_that_moved_counts() {
+    let q = |i: i64, at: f64| json!({"queue": [t("1", "a")], "current_index": i, "shuffle_order": null, "position_seconds": at});
+    assert!(auto::moved(None, &q(0, 0.0)) && auto::moved(Some(&q(0, 1.0)), &q(1, 1.0)));
+    assert!(!auto::moved(Some(&q(0, 1.0)), &q(0, 31.0)));
+}
+
+#[test]
+fn the_room_shrinks_for_marked_music_and_a_full_device() {
+    let mut d = db();
+    d.pin("u", "playlist", "p", "p", "mp3").unwrap();
+    d.set_pin_tracks("u", "playlist", "p", &[t("1", "one"), t("2", "two")]).unwrap();
+    d.refresh_wanted("u").unwrap();
+    d.job_done("u", &tkey("one", "A"), "one.mp3", "mp3", "audio/mpeg", 100 * MB);
+    let plenty = 100_000 * MB;
+    assert_eq!(room(&d, "u", 1.0, 0.0, plenty, true), 1024 * MB);
+    assert_eq!(room(&d, "u", 5.0, 1.0, plenty, true), (1024 - 100 - 10 - 50) * MB);
+    assert_eq!(room(&d, "u", 5.0, 0.0, 2148 * MB, true), 90 * MB);
+    assert_eq!(room(&d, "u", 5.0, 0.0, 500 * MB, true), 0);
+    // What is marked but cannot come now takes no room yet.
+    assert_eq!(room(&d, "u", 5.0, 0.0, 2148 * MB, false), 100 * MB);
+    // A bad answer emptied the list for a moment: its files are not the automatic part's.
+    d.set_pin_tracks("u", "playlist", "p", &[]).unwrap();
+    d.refresh_wanted("u").unwrap();
+    assert!(d.marked("u").contains_key(&tkey("one", "A")));
+}
+
+#[test]
+fn the_automatic_part_waits_for_marked_music_and_leaves_at_once() {
+    let mut d = db();
+    d.set_auto("u", "opus", &[t("1", "one"), t("2", "two")]).unwrap();
+    d.pin("u", "playlist", "p", "p", "original").unwrap();
+    d.set_pin_tracks("u", "playlist", "p", &[t("3", "three"), t("2", "two")]).unwrap();
+    d.refresh_wanted("u").unwrap();
+    let jobs: Vec<_> = d.next_jobs("u", 9).into_iter().map(|j| (j.name, j.want, j.auto)).collect();
+    assert_eq!(jobs, [("three".into(), "original".into(), false), ("two".into(), "original".into(), false), ("one".into(), "opus".to_string(), true)]);
+    have(&d, "one"); have(&d, "three");
+    // An MP3 that is here is not fetched again only to be smaller.
+    d.refresh_wanted("u").unwrap();
+    assert!(d.next_jobs("u", 9).iter().all(|j| j.name != "one"));
+    d.set_auto("u", "opus", &[]).unwrap();
+    assert_eq!(d.purge("u"), vec!["one.mp3"]);
+    assert!(d.file("u", &tkey("three", "A")).is_some());
 }
 
 fn add(d: &Db, pid: &str, n: &str) { assert_eq!(apply(d, "u", "POST", &format!("{}/add-by-name", list_key(pid)), &json!({"name": n, "artist": "A"})).unwrap().0, 200); }

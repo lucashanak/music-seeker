@@ -1,6 +1,7 @@
 //! MusicSeeker's local server. The app opens http://127.0.0.1:<port>/ instead of the real server:
 //! the page comes from a stored copy, offline files from the disk, everything else is passed on.
 //! See docs/offline-app.md.
+pub mod auto;
 pub mod db;
 pub mod edits;
 mod http;
@@ -48,6 +49,7 @@ pub struct App {
     pub(crate) kick: Notify,
     pub(crate) work: Notify,
     pub(crate) resync: Notify,
+    pub(crate) auto: Notify,
     pub(crate) changed: watch::Sender<u64>,
     pub(crate) files_rev: AtomicU64,
     pub(crate) active: Mutex<HashMap<String, (u64, u64)>>,
@@ -68,7 +70,7 @@ pub struct App {
     pub(crate) handover: Mutex<Option<String>>,
 }
 
-pub const DEFAULTS: &str = r#"{"quality":"mp3","wifi_only":true,"max_gb":0,"recent_gb":0}"#;
+pub const DEFAULTS: &str = r#"{"quality":"mp3","wifi_only":true,"max_gb":0,"auto_gb":5}"#;
 
 impl App {
     pub(crate) fn db(&self) -> MutexGuard<'_, Db> {
@@ -165,7 +167,7 @@ pub async fn start(cfg: Config) -> Result<Arc<App>, String> {
     let db = Db::open(&cfg.data_dir.join("offline.db")).map_err(|x| e("database", &x))?;
     // Another server is another library: nothing stored for the old one applies.
     if db.get("", "server").is_some_and(|s| s != cfg.server) {
-        let _ = db.c.execute_batch("DELETE FROM kv WHERE key<>'secret' AND key<>'settings'; DELETE FROM copies; DELETE FROM pins; DELETE FROM pin_tracks; DELETE FROM tracks; DELETE FROM recent; DELETE FROM likes_out; DELETE FROM edits;");
+        let _ = db.c.execute_batch("DELETE FROM kv WHERE key<>'secret' AND key<>'settings'; DELETE FROM copies; DELETE FROM pins; DELETE FROM pin_tracks; DELETE FROM tracks; DELETE FROM recent; DELETE FROM seen; DELETE FROM likes_out; DELETE FROM edits;");
         let _ = std::fs::remove_dir_all(cfg.data_dir.join("ui"));
     }
     db.set("", "server", &cfg.server);
@@ -187,7 +189,7 @@ pub async fn start(cfg: Config) -> Result<Arc<App>, String> {
         .build().map_err(|x| e("client", &x))?;
     let app = Arc::new(App {
         secret, db: Mutex::new(db), http, session: Mutex::new(session), reachable: AtomicBool::new(true), probed: AtomicBool::new(false),
-        forced: AtomicBool::new(forced), kick: Notify::new(), work: Notify::new(), resync: Notify::new(), changed: watch::channel(0).0,
+        forced: AtomicBool::new(forced), kick: Notify::new(), work: Notify::new(), resync: Notify::new(), auto: Notify::new(), changed: watch::channel(0).0,
         files_rev: AtomicU64::new(1), active: Default::default(), playing: Default::default(), problem: Default::default(), notices: Default::default(),
         ui: Mutex::new(ui::current(&cfg.data_dir)), page: Default::default(), ui_busy: Default::default(), flushing: Default::default(), wrote: Default::default(), full_pass: Default::default(), handover: Default::default(), cfg,
     });
@@ -201,6 +203,7 @@ pub async fn start(cfg: Config) -> Result<Arc<App>, String> {
     tokio::spawn(sync::keep_lists(app.clone()));
     tokio::spawn(sync::download(app.clone()));
     tokio::spawn(sync::download(app.clone()));
+    tokio::spawn(auto::follow(app.clone()));
     tokio::spawn(sync::describe(app.clone()));
     Ok(app)
 }

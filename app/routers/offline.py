@@ -33,7 +33,7 @@ async def ui_bundle():
 
 @router.get("/audio")
 async def offline_audio(name: str, artist: str = "",
-                        quality: Literal["mp3", "original"] = Query("mp3"),
+                        quality: Literal["mp3", "original", "opus"] = Query("mp3"),
                         user: dict = Depends(bind_navidrome_creds)):
     """The whole, FINISHED file of a library track. Unlike /player/stream it never answers
     with the raw FLAC while the MP3 is being made: what is stored offline stays."""

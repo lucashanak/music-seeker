@@ -1,5 +1,5 @@
 use crate::db::{item_key, text, tkey, Db};
-use crate::{edits, sync, ui, App};
+use crate::{auto, edits, sync, ui, App};
 use axum::body::{to_bytes, Body, Bytes};
 use axum::extract::{Request, State};
 use axum::http::{header as h, HeaderMap, HeaderValue, Method, StatusCode};
@@ -199,13 +199,14 @@ async fn api(app: &A, req: Request) -> Response {
         let p = query(&q);
         let (name, artist) = (p.get("name").cloned().unwrap_or_default(), p.get("artist").cloned().unwrap_or_default());
         let bulk = head("host").ends_with(&format!(":{}", app.cfg.ports[2]));
-        if let Some(r) = stored_audio(app, &user, &tkey(&name, &artist), &hs, method == Method::HEAD, bulk).await {
-            if method == Method::GET { app.db().note_recent(&user, &name, &artist); }
+        if let Some(r) = stored_audio(app, &user, &tkey(&name, &artist), &hs, method == Method::HEAD, bulk, p.get("quality").is_some_and(|q| q == "lossless")).await {
             return r;
         }
         if !app.online() { return offline(); }
-        app.db().note_recent(&user, &name, &artist);
-        return forward(app, req, None).await;
+        let mut r = forward(app, req, None).await;
+        // The same address may be answered from a stored file later: the browser must not put the two together.
+        r.headers_mut().insert(h::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        return r;
     }
 
     // A playlist made offline got its real id when it was sent; the open page may still use the old one.
@@ -233,8 +234,11 @@ async fn api(app: &A, req: Request) -> Response {
     }
     if method == Method::PUT && path == "/api/player/queue" {
         let d = app.db();
-        d.save_copy(&user, "/api/player/queue", "application/json", &bytes, true);
+        let moved = auto::moved(d.copy_json(&user, auto::QUEUE).as_ref(), &v);
+        d.save_copy(&user, auto::QUEUE, "application/json", &bytes, true);
         d.set(&user, "queue_out", "1");
+        drop(d);
+        if moved { app.auto.notify_one(); }
     }
     let mentions_waiting = waiting || ["playlist_id", "from_id", "to_id"].iter().any(|k| {
         let id = text(&v, k); !id.is_empty() && app.db().edit(&user, id).is_some() });
@@ -352,16 +356,20 @@ async fn keep_bpm(app: &A, user: &str, r: Response) -> Response {
 /// from the same bytes, so what a track started from (a stored file, or the server) stays its
 /// source while it is being asked for, even when a download or another quality arrives.
 pub struct Playing { from: Option<(String, String)>, at: std::time::Instant }
-const HOLD: Duration = Duration::from_secs(3600);
+/// As long as the address itself is good (the stream token): a pause of hours goes on in the same bytes.
+const HOLD: Duration = Duration::from_secs(6 * 3600);
 
-fn source(app: &App, user: &str, key: &str, bulk: bool) -> Option<(String, String)> {
-    let now = app.db().file(user, key);
+fn source(app: &App, user: &str, key: &str, bulk: bool, lossless: bool, from_start: bool) -> Option<(String, String)> {
+    // Who asked for lossless gets it while there is a connection, not the small automatic copy.
+    let small = lossless && app.online() && app.db().automatic(user, key);
+    let now = if small { None } else { app.db().file(user, key) };
     let mut all = app.lock(&app.playing);
     all.retain(|_, p| p.at.elapsed() < HOLD);
-    let k = format!("{user}\u{1}{key}");
+    let k = format!("{user}\u{1}{key}\u{1}{lossless}");   // another quality is another address
     if let Some(p) = all.get_mut(&k) {
         let gone = match &p.from { None => !app.online(), Some((f, _)) => !app.files_dir().join(f).exists() };
-        if !gone { p.at = std::time::Instant::now(); return p.from.clone(); }
+        // Its middle cannot go on from another file: the player has to load it anew, from the start.
+        if !gone || (p.from.is_none() && !from_start) { p.at = std::time::Instant::now(); return p.from.clone(); }
     }
     // The prefetch takes the whole track in one request, there is nothing to hold.
     if !bulk { all.insert(k, Playing { from: now.clone(), at: std::time::Instant::now() }); }
@@ -371,8 +379,9 @@ pub fn in_use(app: &App, file: &str) -> bool {
     app.lock(&app.playing).values().any(|p| p.at.elapsed() < HOLD && p.from.as_ref().is_some_and(|(f, _)| f == file))
 }
 
-async fn stored_audio(app: &A, user: &str, key: &str, headers: &HeaderMap, head: bool, bulk: bool) -> Option<Response> {
-    let (file, mime) = source(app, user, key, bulk)?;
+async fn stored_audio(app: &A, user: &str, key: &str, headers: &HeaderMap, head: bool, bulk: bool, lossless: bool) -> Option<Response> {
+    let from_start = headers.get(h::RANGE).and_then(|r| r.to_str().ok()).is_none_or(|r| r.trim().starts_with("bytes=0-"));
+    let (file, mime) = source(app, user, key, bulk, lossless, from_start)?;
     let mut f = match tokio::fs::File::open(app.files_dir().join(&file)).await {
         Ok(f) => f,
         Err(_) => { app.db().lost(user, key); app.files_rev.fetch_add(1, Ordering::Relaxed); app.work.notify_waiters(); app.tell(); return None; }
@@ -523,8 +532,16 @@ async fn local(app: &A, path: &str, req: Request) -> Response {
             let mut s = app.settings();
             for (k, x) in v.as_object().into_iter().flatten() { if s.get(k).is_some() { s[k] = x.clone(); } }
             app.db().set("", "settings", &s.to_string());
+            auto::refresh(app, &user);
+            sync::purge(app, &user);
             app.resync.notify_one();
         }
+        (true, "/__local/played") => {
+            if user.is_empty() || text(&v, "name").is_empty() { return js(400, &json!({"detail": "Bad track"})); }
+            app.db().note_played(&user, &v, crate::db::now());
+            app.auto.notify_one();
+        }
+        (true, "/__local/clear-auto") => auto::clear(app, &user),
         (true, "/__local/offline") => {
             let on = v["on"].as_bool().unwrap_or(false);
             app.forced.store(on, Ordering::Relaxed);

@@ -1,6 +1,6 @@
 //! What runs behind the page: is the server there, are the pinned lists current, fetch the files.
 use crate::db::{item_key, now, text, Job};
-use crate::{edits, App};
+use crate::{auto, edits, App};
 use reqwest::{Method, StatusCode};
 use serde_json::{json, Value};
 use std::sync::atomic::Ordering;
@@ -175,7 +175,8 @@ pub async fn keep_lists(app: A) {
             lists(&app).await;
         }
         let user = app.user();
-        { let mut d = app.db(); recent(&app, &mut d, &user); let _ = d.refresh_wanted(&user); d.trim_copies(); }
+        { let d = app.db(); let _ = d.refresh_wanted(&user); d.trim_copies(); }
+        auto::refresh(&app, &user);
         purge(&app, &user);
         sweep(&app, false);
         app.work.notify_waiters();
@@ -233,22 +234,12 @@ async fn lists(app: &A) {
     if !full || metered(app) || !w.still(app) { return; }
     *app.lock(&app.full_pass) = Some(std::time::Instant::now());
     let _ = read(app, &w, edits::LIKES).await;
+    // What was downloaded lately, for the automatic part; the list costs the server a walk of the folder.
+    let old = app.db().copy_at(&user, auto::NEWEST) < crate::db::now() - 3600;
+    if old && app.settings()["auto_gb"].as_f64().unwrap_or(0.0) > 0.0 { let _ = read(app, &w, auto::NEWEST).await; }
     for id in open {
         if !app.online() || !w.still(app) || read(app, &w, &edits::list_key(&id)).await == Err(0) { return; }
     }
-}
-
-fn recent(app: &App, d: &mut crate::db::Db, user: &str) {
-    let s = d.get("", "settings").and_then(|s| serde_json::from_str::<Value>(&s).ok()).unwrap_or_default();
-    let (gb, q) = (s["recent_gb"].as_f64().unwrap_or(0.0), Some(text(&s, "quality")).filter(|q| !q.is_empty()).unwrap_or("mp3"));
-    let _ = app;
-    if gb <= 0.0 {
-        if d.pins(user).iter().any(|p| p.kind == "recent") { let _ = d.unpin(user, "recent", "recent"); }
-        return;
-    }
-    let rows = d.recent_fit(user, (gb * 1024.0) as i64 * MB, if q == "mp3" { 10 * MB } else { 45 * MB });
-    let _ = d.pin(user, "recent", "recent", "Recently played", q);
-    let _ = d.set_pin_tracks(user, "recent", "recent", &rows);
 }
 
 pub fn purge(app: &App, user: &str) {
@@ -274,7 +265,7 @@ pub fn sweep(app: &App, starting: bool) {
 
 // ── Files ──
 
-fn metered(app: &App) -> bool {
+pub fn metered(app: &App) -> bool {
     // The session is released before the settings are read from the database (one order of locks).
     let net = app.lock(&app.session).net.clone();
     // On a phone nothing is fetched before the page has said what it is connected to.
@@ -295,7 +286,9 @@ pub async fn download(app: A) {
         let w = if app.online() && app.probed.load(Ordering::Relaxed) { who(&app) } else { None };
         let user = w.as_ref().map(|w| w.user.clone()).unwrap_or_default();
         if w.is_some() {
-            let waiting = app.db().next_jobs(&user, 4);
+            let mut waiting = app.db().next_jobs(&user, 4);
+            // The automatic part stops long before the device is full.
+            if fs4::available_space(&app.cfg.data_dir).unwrap_or(u64::MAX) < auto::KEEP_FREE as u64 { waiting.retain(|j| !j.auto); }
             let why = if waiting.is_empty() { "" } else { blocked(&app, &user) };
             { let mut p = app.lock(&app.problem); if *p != why { *p = why.into(); drop(p); app.tell(); } }
             if why.is_empty() {
@@ -311,7 +304,7 @@ pub async fn download(app: A) {
         let r = fetch(&app, &w, &job).await;
         app.lock(&app.active).remove(&job.key);
         match r {
-            Ok(()) => { app.files_rev.fetch_add(1, Ordering::Relaxed); app.work.notify_waiters(); }
+            Ok(()) => { if job.auto { app.auto.notify_one(); } app.files_rev.fetch_add(1, Ordering::Relaxed); app.work.notify_waiters(); }
             Err((why, wait)) => {
                 app.db().job_failed(&user, &job.key, &why, wait.unwrap_or([5, 20, 60, 300, 1800][job.tries.clamp(0, 4) as usize]));
                 if why == "connection" { app.kick.notify_one(); tokio::time::sleep(Duration::from_secs(1)).await; }
@@ -339,7 +332,7 @@ async fn fetch(app: &A, w: &Who, job: &Job) -> Result<(), (String, Option<i64>)>
     let code = res.status();
     if code == StatusCode::RANGE_NOT_SATISFIABLE { let _ = tokio::fs::remove_file(&part).await; return Err(("again".into(), Some(1))); }
     if code == StatusCode::UNAUTHORIZED { w.refused(app); return Err(("signed out".into(), Some(60))); }
-    if code == StatusCode::CONFLICT { return Err(("not in the library".into(), Some(6 * 3600))); }
+    if code == StatusCode::CONFLICT { app.db().absent(user, &job.key); if job.auto { app.auto.notify_one(); } return Err(("not in the library".into(), Some(6 * 3600))); }
     if !code.is_success() { return Err((format!("server {}", code.as_u16()), None)); }
     let hdr = |n: &str| res.headers().get(n).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     let resumed = code == StatusCode::PARTIAL_CONTENT;
@@ -402,7 +395,22 @@ pub async fn describe(app: A) {
                 r => { all = false; reached = reached && r.as_ref().map_or_else(|e| e.is_timeout() && !e.is_connect(), |_| true); }
             }
         }
+        // For what came by itself only the analysis the server already has: hundreds of tracks
+        // nobody asked for must not start one each.
+        if j.auto {
+            let r = call(&app, &w, Method::POST, "/api/bpm/lookup-by-name", 60).json(&json!({"tracks": [{"name": j.name, "artist": j.artist}]})).send().await;
+            match r {
+                Ok(r) if r.status().is_success() => if let Ok(v) = r.json::<Value>().await { for t in v["tracks"].as_array().into_iter().flatten() {
+                    let mut t = t.clone();
+                    if item_key(&t) != j.key { t["name"] = json!(j.name); t["artist"] = json!(j.artist); }
+                    app.db().set_bpm(&user, &t);
+                } },
+                Ok(r) if r.status().is_client_error() && !matches!(r.status().as_u16(), 401 | 429) => {}
+                r => { all = false; reached = reached && r.is_ok(); }
+            }
+        }
         for (path, secs) in [("/api/bpm/track", 280), ("/api/desk/waveform", 120)] {
+            if j.auto { break; }
             if app.db().track_col(&user, &j.key, if path.contains("bpm") { "bpm" } else { "wave" }).is_some() { continue; }
             let extra = if path.contains("bpm") { "&bulk=1" } else { "" };
             match call(&app, &w, Method::GET, &format!("{path}?{arg}{extra}"), secs).send().await {

@@ -225,15 +225,17 @@ const _pick = (id, label, now, opts) => `<div class="setting-group"><label class
   <select class="setting-select" id="${id}">${opts.map(([v, t]) => _opt(v, now, t)).join('')}</select></div>`;
 const KIND = { playlist: 'Playlist', album: 'Album', track: 'Track', liked: 'Liked Songs', recent: 'Automatic' };
 
-const _q = (q) => (q === 'mp3' ? 'MP3 320k' : 'Original');
+const _q = (q) => ({ mp3: 'MP3 320k', opus: 'Opus 160k' }[q] || 'Original');
+// An app older than automatic offline knows only `recent_gb`.
+const _auto = (s) => s.auto_gb !== undefined;
 
 function _pinRow(p) {
   const left = p.total - p.ready;
   const why = left && p.error && p.failed ? ` · ${p.failed} failed: ${p.error}` : p.converting ? ` · ${p.converting} still ${_q(p.quality === 'mp3' ? 'original' : 'mp3')}` : '';
   return `<div class="off-pin" data-kind="${escAttr(p.kind)}" data-id="${escAttr(p.id)}"><div class="off-pin-info"><div class="off-pin-name">${esc(p.name || KIND[p.kind])}</div>
-    <div class="off-pin-meta">${esc(`${KIND[p.kind]} · ${_count(p)} ready · ${_q(p.quality)} · ${_size(p.bytes)}${why}`)}</div></div>
+    <div class="off-pin-meta">${esc(`${p.kind === 'recent' && _auto(_st.settings) ? 'What plays next and what you play often' : KIND[p.kind]} · ${_count(p)} ready · ${_q(p.quality)} · ${_size(p.bytes)}${why}`)}</div></div>
     ${p.kind === 'recent' ? '' : `<select class="setting-select off-pin-q" aria-label="Quality of ${escAttr(p.name)}">${_opt('mp3', p.quality, 'MP3 320k')}${_opt('original', p.quality, 'Original')}</select>`}
-    ${p.kind === 'recent' ? '' : `<button type="button" class="off-pin-x" aria-label="Remove ${escAttr(p.name)} from this device">${icon('trash')}</button>`}</div>`;
+    ${p.kind === 'recent' && !_auto(_st.settings) ? '' : `<button type="button" class="off-pin-x" aria-label="${p.kind === 'recent' ? 'Clear the automatic music' : `Remove ${escAttr(p.name)} from this device`}">${icon('trash')}</button>`}</div>`;
 }
 
 let _drawn = '';
@@ -272,7 +274,8 @@ function _paintSettings() {
     const gb = (list) => list.map((n) => [n, `${n} GB`]);
     host.innerHTML = _pick('offQuality', 'Quality for what you mark next', s.quality, [['mp3', 'MP3 320k'], ['original', 'Original file']])
       + (navigator.connection && navigator.connection.type ? _pick('offWifi', 'Download over', s.wifi_only, [['true', 'Wi-Fi only'], ['false', 'Wi-Fi and mobile data']]) : '')
-      + _pick('offRecent', 'Also keep recently played music', s.recent_gb, [[0, 'No'], ...gb([1, 2, 5, 10, 20])])
+      + (_auto(s) ? _pick('offAuto', 'Keep music here automatically', s.auto_gb, [[0, 'Off'], ...[1, 2, 5, 10, 20].map((n) => [n, `Up to ${n} GB`])])
+        : _pick('offRecent', 'Also keep recently played music', s.recent_gb, [[0, 'No'], ...gb([1, 2, 5, 10, 20])]))
       + _pick('offMax', 'Space limit', s.max_gb, [[0, 'No limit'], ...gb([5, 10, 20, 50, 100])])
       + _pick('offForce', 'Connection', _st.forced, [['false', 'Automatic'], ['true', 'Stay offline']])
       + (_canSwitch() ? '<div class="setting-group"><button type="button" class="btn-download btn-hero-secondary" id="offDisable">Turn offline mode off in this app</button></div>' : '');
@@ -333,6 +336,24 @@ async function _offerQuality(q) {
   for (const p of old) await _post('pin', { kind: p.kind, id: p.id, name: p.name, quality: q });
 }
 
+async function _clearAuto() {
+  if (!(await showConfirmModal('Clear the automatic music?', 'What you marked yourself stays. The space fills again as you listen; to stop that, switch it off in the options below.', { okLabel: 'Clear' }))) return;
+  await _post('clear-auto');
+}
+
+// What was really listened to, for the automatic part: a track counts once after 30 s of playing.
+const HEARD = state.heard();
+async function _listening() {
+  if (!_st || !_st.user || !_auto(_st.settings) || store.remoteTarget || !store.playerPlaying) return HEARD(null, Date.now());
+  const engine = (await import('./player_active.js')).playerModuleNow();
+  const s = engine && engine.getRemoteState ? engine.getRemoteState() : null;
+  const row = store.playerQueue[store.playerIndex];
+  // A mix streamed from its site has no file to keep.
+  const mix = row && row.mix_url && s && s.track && row.name === s.track.name;
+  const t = s && s.playing && s.track && s.track.name && !mix ? s.track : null;
+  if (HEARD(t, Date.now())) _post('played', _row(t)).catch(() => {});
+}
+
 function _onSettings(e) {
   const v = e.target.value;
   const row = e.target.closest('.off-pin');
@@ -342,7 +363,7 @@ function _onSettings(e) {
     if (p) _try(_post('pin', { kind: p.kind, id: p.id, name: p.name, quality: v }));
     return;
   }
-  const set = { offQuality: ['quality', v], offWifi: ['wifi_only', v === 'true'], offRecent: ['recent_gb', Number(v)], offMax: ['max_gb', Number(v)] }[e.target.id];
+  const set = { offQuality: ['quality', v], offWifi: ['wifi_only', v === 'true'], offRecent: ['recent_gb', Number(v)], offAuto: ['auto_gb', Number(v)], offMax: ['max_gb', Number(v)] }[e.target.id];
   if (set) _try(_post('settings', { [set[0]]: set[1] }));
   if (e.target.id === 'offQuality') _try(_offerQuality(v));
   else if (e.target.id === 'offForce') _try(_post('offline', { on: v === 'true' }));
@@ -363,13 +384,14 @@ export function init() {
     const [r, l] = await Promise.all([import('./router.js'), import('./library.js')]);
     r.switchPage('library'); l.switchLibraryTab('offline');
   });
+  setInterval(() => _listening().catch(() => {}), 5000);
   setTimeout(_refreshAnalysis, 30_000);          // not into the start-up traffic
   setInterval(_refreshAnalysis, 3600_000);
   const box = $('#pageOffline');
   box.addEventListener('change', _onSettings);
   box.addEventListener('click', (e) => {
     const x = e.target.closest('.off-pin-x');
-    if (x) { const r = x.closest('.off-pin'); _try(_unpin(r.dataset.kind, r.dataset.id)); }
+    if (x) { const r = x.closest('.off-pin'); _try(r.dataset.kind === 'recent' ? _clearAuto() : _unpin(r.dataset.kind, r.dataset.id)); }
     if (e.target.closest('#offFresh')) _try(_st.online ? _refreshAnalysis(true) : Promise.reject(new Error('This needs a connection to the server')));
     const all = e.target.closest('[data-off-all]');
     if (all) _try(_offerQuality(all.dataset.offAll));

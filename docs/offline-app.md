@@ -19,7 +19,7 @@ Trial app = own identifier/name beside the current one, published as a PRERELEAS
    - audio: offline file first even online. BPM / waveform / cover / search / own tracks answered from the store offline.
    - rusqlite (bundled), reqwest rustls + webpki roots (no platform verifier: needs JNI).
    - Upstream state decided by ONE prober (`GET /api/version` must be JSON with `version`); 5xx from the proxy counts as down.
-   - Pins: playlist | album | track | liked, plus automatic `recent` with a size limit. Rows leaving a pinned list are purged after 24 h; a 404 playlist needs 3 checks over 24 h.
+   - Pins: playlist | album | track | liked, plus the automatic part (kind `recent`), see As built. Rows leaving a pinned list are purged after 24 h; a 404 playlist needs 3 checks over 24 h.
    - Edits offline: likes (ops), playlists (base + edited copy -> /playlist-merge), queue (last write). Flushed BEFORE the state flips to online; a playlist with an unflushed edit keeps answering from the local copy.
 3. **Client** `static/js/offline.js` + pure `offlinestate.js`; active only with `window.__msLocal` (injected into index.html by the local server).
    - playable(item) = offline file or prefetched blob; both engines skip unplayable rows while offline (also in the browser, from prefetched blobs).
@@ -36,5 +36,11 @@ Trial app = own identifier/name beside the current one, published as a PRERELEAS
   page to drop its old sign-in.
 - **Edits:** sent as they were until confirmed (`edits::to_send`), later changes follow as the next edit (`edits::merged`).
   An edit the server refuses is kept as a new playlist "… (offline)".
+- **Automatic offline** (`auto.rs`, setting `auto_gb`, 5 by default, 0 = off): the next 50 tracks of the saved queue, then
+  the often and lately played (the page reports 30 s of listening, `/__local/played`), then newly liked and downloaded, then
+  what is here already. Opus 160k (`quality=opus`; MP3 on macOS, where Opus is not verified); compact originals as they are.
+  Marked music comes first and is never touched. A stored track goes only once a better one has ARRIVED, and `seen` keeps the
+  real size of what went, so nothing is fetched and dropped in a circle. 2 GB of the device stay free. A lossless request
+  gets the server's file while there is a connection. Its tempo comes from the server's cache only, it starts no analysis.
 - **While a track plays its source does not change**, even when a download or another quality of it arrives.
 - **Server load:** `/api/offline/audio` never asks YouTube, two builds at a time, a 200 MB cache of its own, page cache dropped.

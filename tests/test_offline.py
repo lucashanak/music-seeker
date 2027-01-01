@@ -75,8 +75,8 @@ def test_audio_waits_for_the_mp3_and_refuses_what_is_not_owned(monkeypatch, tmp_
     async def local(name, artist):
         return {"source": "local", "path": str(flac)}
 
-    async def transcode(path, bulk=False):
-        assert bulk
+    async def transcode(path, bulk=False, opus=False):
+        assert bulk and not opus
         return str(mp3)
     monkeypatch.setattr(player, "resolve_owned", local)
     monkeypatch.setattr(player, "cache_local_transcode", transcode)
@@ -216,3 +216,37 @@ def test_someone_elses_or_gone(monkeypatch, tmp_path):
     with pytest.raises(library.TransferError):
         s.merge(op="op-00002", pid="locked", base="a", mine="")
     assert s.ids == ["a"]
+
+
+def test_opus_is_its_own_file_and_never_from_the_mp3(monkeypatch, tmp_path):
+    import tempfile
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
+    src, mp3 = tmp_path / "a.flac", tmp_path / "b.mp3"
+    src.write_bytes(b"f"), mp3.write_bytes(b"m")
+    seen = []
+
+    class Proc:
+        returncode = 0
+
+        async def wait(self):
+            return 0
+
+    async def ffmpeg(*args, **kw):
+        seen.append(args)
+        with open(args[-1], "wb") as f:
+            f.write(b"x")
+        return Proc()
+    monkeypatch.setattr(player.asyncio, "create_subprocess_exec", ffmpeg)
+    where = {"path": str(src)}
+
+    async def local(name, artist):
+        return {"source": "local", **where}
+    monkeypatch.setattr(player, "resolve_owned", local)
+    _run(player.cache_local_transcode(str(src)))                       # an MP3 made for playback
+    path, mime = _run(offline.audio_file("a", "b", "opus"))
+    assert path.endswith(".opus") and mime == "audio/ogg" and "libopus" in seen[-1]
+    assert _run(offline.audio_file("a", "b", "mp3"))[0].endswith(".mp3")
+    # A compact original is not encoded a second time.
+    where["path"] = str(mp3)
+    n = len(seen)
+    assert _run(offline.audio_file("a", "b", "opus")) == (str(mp3), "audio/mpeg") and len(seen) == n

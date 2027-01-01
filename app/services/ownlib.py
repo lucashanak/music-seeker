@@ -11,6 +11,7 @@ import asyncio
 import time
 import unicodedata
 from collections import Counter
+from datetime import datetime
 
 import httpx
 
@@ -40,6 +41,13 @@ def forget() -> None:
     global _settled_at
     desklib.forget()
     _settled_at = time.monotonic() + SETTLE
+
+
+def _added(created: str | None) -> int:
+    try:
+        return int(datetime.fromisoformat(created or "").timestamp())
+    except ValueError:
+        return 0
 
 
 def _fold(s: str) -> str:
@@ -93,7 +101,7 @@ def _own(songs: list[dict], root: str) -> list[tuple[str, dict]]:
         track = {"id": s.get("id", ""), "name": title, "artist": s.get("artist", ""),
                  "album": s.get("album", ""), "duration_ms": (s.get("duration") or 0) * 1000,
                  "image": f"/api/library/cover/{s['coverArt']}" if s.get("coverArt") else "",
-                 "type": "track", "owned": True}
+                 "type": "track", "owned": True, "added": _added(s.get("created"))}
         out.append((_fold(f"{title}\n{track['artist']}\n{track['album']}"), track))
     return out
 

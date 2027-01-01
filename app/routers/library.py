@@ -650,5 +650,5 @@ async def get_likes(user: dict = Depends(bind_navidrome_creds)):
 
     items = sorted(merged.values(), key=lambda x: x.get("ts", 0), reverse=True)
     for it in items:
-        it.pop("ts", None)
+        it["added"] = it.pop("ts", 0)      # the apps keep newly liked tracks offline
     return {"tracks": items}

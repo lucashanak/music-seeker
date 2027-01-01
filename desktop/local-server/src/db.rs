@@ -1,4 +1,5 @@
 //! Everything the app remembers, in one SQLite file. All rows belong to an account.
+use crate::auto::Known;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -7,6 +8,11 @@ use unicode_normalization::UnicodeNormalization;
 
 /// A track that left a pinned list keeps its file this long (an undo, a bad answer).
 pub const PURGE_AFTER: i64 = 24 * 3600;
+/// Priorities from here on belong to what the app keeps by itself (auto.rs): after everything marked.
+pub const AUTO: i64 = 1_000_000;
+pub const AUTO_KIND: &str = "recent";
+const ABSENT_FOR: i64 = 24 * 3600;
+const HALF_LIFE: f64 = 30.0 * 86400.0;
 const COPIES_MAX: i64 = 80 * 1024 * 1024;
 
 pub fn now() -> i64 {
@@ -36,6 +42,10 @@ pub fn text<'a>(v: &'a Value, key: &str) -> &'a str {
     v.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
+fn faded(score: f64, then: i64, at: i64) -> f64 {
+    score * 0.5f64.powf((at - then).max(0) as f64 / HALF_LIFE)
+}
+
 pub struct Db {
     pub c: Connection,
 }
@@ -48,6 +58,7 @@ pub struct Job {
     pub want: String,
     pub image: String,
     pub tries: i64,
+    pub auto: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -92,11 +103,14 @@ impl Db {
                  tries INT DEFAULT 0, next_try INT DEFAULT 0, error TEXT DEFAULT '', unref_at INT,
                  PRIMARY KEY(user,tkey));
              CREATE TABLE IF NOT EXISTS recent(user TEXT, tkey TEXT, item TEXT, at INT, PRIMARY KEY(user,tkey));
+             CREATE TABLE IF NOT EXISTS seen(user TEXT, tkey TEXT, size INT DEFAULT 0, absent_at INT DEFAULT 0, PRIMARY KEY(user,tkey));
              CREATE TABLE IF NOT EXISTS likes_out(user TEXT, key TEXT, liked INT, body TEXT, at INT,
                  PRIMARY KEY(user,key));
              CREATE TABLE IF NOT EXISTS edits(user TEXT, pid TEXT, op TEXT, base TEXT, details TEXT, created INT,
                  deleted INT, rev INT DEFAULT 0, at INT, sent TEXT DEFAULT 'null', PRIMARY KEY(user,pid));",
         )?;
+        // Since automatic offline: how often a track was played. Rows from before it were written for prefetched tracks as well.
+        let _ = c.execute("ALTER TABLE recent ADD COLUMN score REAL DEFAULT 0.3", []);
         Ok(Db { c })
     }
 
@@ -118,6 +132,9 @@ impl Db {
     pub fn copy(&self, user: &str, key: &str) -> Option<(String, Vec<u8>)> {
         self.c.query_row("SELECT ctype, body FROM copies WHERE user=? AND key=?", [user, key], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional().ok().flatten()
+    }
+    pub fn copy_at(&self, user: &str, key: &str) -> i64 {
+        self.c.query_row("SELECT at FROM copies WHERE user=? AND key=?", [user, key], |r| r.get(0)).unwrap_or(0)
     }
     pub fn copy_json(&self, user: &str, key: &str) -> Option<Value> {
         serde_json::from_slice(&self.copy(user, key)?.1).ok()
@@ -191,29 +208,35 @@ impl Db {
 
     /// Bring `tracks` in line with the pins: which tracks, in which quality, near ones first.
     pub fn refresh_wanted(&self, user: &str) -> R<()> {
-        let mut wanted: Vec<(String, String, String)> = vec![];
+        let mut wanted: Vec<(String, String, String, bool)> = vec![];
         let mut at = std::collections::HashMap::new();
         {
             let mut q = self.c.prepare(
-                "SELECT t.tkey, t.item, p.quality FROM pin_tracks t JOIN pins p USING(user,kind,id) WHERE t.user=? ORDER BY p.kind='recent', p.at, t.pos")?;
-            for row in q.query_map([user], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))? {
-                let (k, item, quality) = row?;
+                "SELECT t.tkey, t.item, p.quality, p.kind='recent' FROM pin_tracks t JOIN pins p USING(user,kind,id) WHERE t.user=? ORDER BY p.kind='recent', p.at, t.pos")?;
+            for row in q.query_map([user], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, bool>(3)?)))? {
+                let (k, item, quality, auto) = row?;
                 match at.get(&k) {
-                    None => { at.insert(k.clone(), wanted.len()); wanted.push((k, item, quality)); }
-                    Some(&i) => { let w: &mut (String, String, String) = &mut wanted[i]; if quality == "original" { w.2 = quality; } }
+                    None => { at.insert(k.clone(), wanted.len()); wanted.push((k, item, quality, auto)); }
+                    Some(&i) => { let w: &mut (String, String, String, bool) = &mut wanted[i]; if quality == "original" { w.2 = quality; } }
                 }
             }
         }
         self.c.execute_batch("SAVEPOINT want")?;
         let done = (|| -> R<()> {
             self.c.execute("UPDATE tracks SET unref_at=COALESCE(unref_at,?) WHERE user=?", params![now(), user])?;
-            for (i, (k, item, quality)) in wanted.iter().enumerate() {
+            for (i, (k, item, quality, auto)) in wanted.iter().enumerate() {
+                // What is here already is good enough for the automatic part: not fetched again only to be smaller.
+                let here: Option<String> = if !*auto { None } else {
+                    self.c.query_row("SELECT quality FROM tracks WHERE user=? AND tkey=? AND file IS NOT NULL AND quality IN ('mp3','opus')", [user, k.as_str()], |r| r.get(0)).optional()?
+                };
+                let quality = here.as_ref().unwrap_or(quality);
                 self.c.execute(
                     "INSERT INTO tracks(user,tkey,item,want,prio) VALUES(?,?,?,?,?)
-                     ON CONFLICT(user,tkey) DO UPDATE SET item=excluded.item, prio=excluded.prio, unref_at=NULL,
+                     ON CONFLICT(user,tkey) DO UPDATE SET item=excluded.item, unref_at=NULL,
+                       meta=CASE WHEN prio>=1000000 AND excluded.prio<1000000 THEN 0 ELSE meta END, prio=excluded.prio,
                        tries=CASE WHEN want<>excluded.want THEN 0 ELSE tries END,
                        next_try=CASE WHEN want<>excluded.want THEN 0 ELSE next_try END, want=excluded.want",
-                    params![user, k, item, quality, i as i64])?;
+                    params![user, k, item, quality, i as i64 + if *auto { AUTO } else { 0 }])?;
             }
             // Not on the way any more and nothing on disk: forget it.
             self.c.execute("DELETE FROM tracks WHERE user=? AND unref_at IS NOT NULL AND file IS NULL", [user])?;
@@ -237,11 +260,11 @@ impl Db {
 
     // ── tracks ──
     pub fn next_jobs(&self, user: &str, n: usize) -> Vec<Job> {
-        self.c.prepare("SELECT tkey,item,want,tries FROM tracks WHERE user=? AND unref_at IS NULL AND (file IS NULL OR quality<>want) AND next_try<=? ORDER BY file IS NOT NULL, prio LIMIT ?")
+        self.c.prepare("SELECT tkey,item,want,tries,prio FROM tracks WHERE user=? AND unref_at IS NULL AND (file IS NULL OR quality<>want) AND next_try<=? ORDER BY prio>=1000000, file IS NOT NULL, prio LIMIT ?")
             .and_then(|mut q| q.query_map(params![user, now(), n as i64], |r| {
                 let item: Value = serde_json::from_str(&r.get::<_, String>(1)?).unwrap_or(Value::Null);
                 Ok(Job { key: r.get(0)?, name: text(&item, "name").into(), artist: text(&item, "artist").into(),
-                    want: r.get(2)?, image: text(&item, "image").into(), tries: r.get(3)? })
+                    want: r.get(2)?, image: text(&item, "image").into(), tries: r.get(3)?, auto: r.get::<_, i64>(4)? >= AUTO })
             }).map(|r| r.flatten().collect())).unwrap_or_default()
     }
     pub fn job_failed(&self, user: &str, key: &str, error: &str, wait: i64) {
@@ -260,6 +283,7 @@ impl Db {
         let old: Option<String> = self.c.query_row("SELECT file FROM tracks WHERE user=? AND tkey=?", [user, key], |r| r.get(0)).optional().ok().flatten().flatten();
         let n = self.c.execute("UPDATE tracks SET file=?, quality=?, mime=?, size=?, error='', tries=0, next_try=0 WHERE user=? AND tkey=?",
             params![file, quality, mime, size, user, key]).unwrap_or(0);
+        let _ = self.c.execute("INSERT OR REPLACE INTO seen(user,tkey,size) VALUES(?,?,?)", params![user, key, size]);
         if n == 0 { return Some(file.to_string()); }   // unpinned while it was coming
         old.filter(|o| o != file)
     }
@@ -285,10 +309,10 @@ impl Db {
         let _ = self.c.execute("UPDATE tracks SET wave=? WHERE user=? AND tkey=?", [wave, user, key]);
     }
     pub fn next_meta(&self, user: &str) -> Option<Job> {
-        self.c.query_row("SELECT tkey,item,want,tries FROM tracks WHERE user=? AND file IS NOT NULL AND unref_at IS NULL AND meta=0 AND meta_next<=? ORDER BY prio LIMIT 1", params![user, now()], |r| {
+        self.c.query_row("SELECT tkey,item,want,tries,prio FROM tracks WHERE user=? AND file IS NOT NULL AND unref_at IS NULL AND meta=0 AND meta_next<=? ORDER BY prio LIMIT 1", params![user, now()], |r| {
             let item: Value = serde_json::from_str(&r.get::<_, String>(1)?).unwrap_or(Value::Null);
             Ok(Job { key: r.get(0)?, name: text(&item, "name").into(), artist: text(&item, "artist").into(),
-                want: r.get(2)?, image: text(&item, "image").into(), tries: r.get(3)? })
+                want: r.get(2)?, image: text(&item, "image").into(), tries: r.get(3)?, auto: r.get::<_, i64>(4)? >= AUTO })
         }).optional().ok().flatten()
     }
     /// One that keeps failing must not hold up the others.
@@ -323,26 +347,70 @@ impl Db {
                 "converting": r.get::<_, i64>(9)? }))).map(|r| r.flatten().collect())).unwrap_or_default()
     }
 
-    // ── recently played ──
-    pub fn note_recent(&self, user: &str, name: &str, artist: &str) {
-        let k = tkey(name, artist);
-        let item = json!({"name": name, "artist": artist, "type": "track"}).to_string();
-        let _ = self.c.execute("INSERT INTO recent VALUES(?,?,?,?) ON CONFLICT(user,tkey) DO UPDATE SET at=excluded.at", params![user, k, item, now()]);
-        let _ = self.c.execute("DELETE FROM recent WHERE user=? AND at < (SELECT at FROM recent WHERE user=? ORDER BY at DESC LIMIT 1 OFFSET 1000)", [user, user]);
+    // ── what was listened to ──
+    /// Heard for a while (the page says so, not every request for a stream). A play counts half after 30 days.
+    pub fn note_played(&self, user: &str, item: &Value, at: i64) {
+        let k = item_key(item);
+        let old: Option<(f64, i64)> = self.c.query_row("SELECT score, at FROM recent WHERE user=? AND tkey=?", [user, k.as_str()], |r| Ok((r.get(0)?, r.get(1)?))).optional().ok().flatten();
+        let score = 1.0 + old.map_or(0.0, |(s, t)| faded(s, t, at));
+        let _ = self.c.execute("INSERT OR REPLACE INTO recent(user,tkey,item,at,score) VALUES(?,?,?,?,?)", params![user, k, item.to_string(), at, score]);
+        let _ = self.c.execute("DELETE FROM recent WHERE user=? AND at < (SELECT at FROM recent WHERE user=? ORDER BY at DESC LIMIT 1 OFFSET 3000)", [user, user]);
     }
-    /// The newest played tracks that fit into `max` bytes (a file not here yet counts as an average).
-    pub fn recent_fit(&self, user: &str, max: i64, guess: i64) -> Vec<Value> {
-        let rows: Vec<(String, i64)> = self.c.prepare(
-            "SELECT r.item, COALESCE(NULLIF(t.size,0),0) FROM recent r LEFT JOIN tracks t ON t.user=r.user AND t.tkey=r.tkey WHERE r.user=? ORDER BY r.at DESC, r.rowid DESC")
-            .and_then(|mut q| q.query_map([user], |r| Ok((r.get(0)?, r.get(1)?))).map(|r| r.flatten().collect())).unwrap_or_default();
-        let mut left = max;
-        let mut out = vec![];
-        for (item, size) in rows {
-            left -= if size > 0 { size } else { guess };
-            if left < 0 { break; }
-            if let Ok(v) = serde_json::from_str(&item) { out.push(v); }
+    /// Most and latest played first.
+    pub fn played(&self, user: &str, at: i64) -> Vec<Value> {
+        let mut rows: Vec<(f64, String)> = self.c.prepare("SELECT score, at, item FROM recent WHERE user=? ORDER BY at DESC")
+            .and_then(|mut q| q.query_map([user], |r| Ok((faded(r.get(0)?, r.get(1)?, at), r.get(2)?))).map(|r| r.flatten().collect())).unwrap_or_default();
+        rows.sort_by(|a, b| b.0.total_cmp(&a.0));
+        rows.into_iter().filter_map(|(_, s)| serde_json::from_str(&s).ok()).collect()
+    }
+    pub fn forget_played(&self, user: &str) {
+        let _ = self.c.execute("DELETE FROM recent WHERE user=?", [user]);
+    }
+
+    // ── the automatic part ──
+    pub fn known(&self, user: &str) -> std::collections::HashMap<String, Known> {
+        let mut all: std::collections::HashMap<String, Known> = self.c.prepare("SELECT tkey, size, absent_at>? FROM seen WHERE user=?")
+            .and_then(|mut q| q.query_map(params![now() - ABSENT_FOR, user], |r| Ok((r.get(0)?, Known { here: 0, was: r.get(1)?, absent: r.get(2)? }))).map(|r| r.flatten().collect())).unwrap_or_default();
+        if let Ok(mut q) = self.c.prepare("SELECT tkey, size FROM tracks WHERE user=? AND file IS NOT NULL") {
+            for (k, n) in q.query_map([user], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))).into_iter().flatten().flatten() {
+                all.entry(k).or_default().here = n.max(1);
+            }
         }
-        out
+        all
+    }
+    /// The server has no file of it. Asked again tomorrow.
+    pub fn absent(&self, user: &str, key: &str) {
+        let _ = self.c.execute("INSERT INTO seen(user,tkey,absent_at) VALUES(?,?,?) ON CONFLICT(user,tkey) DO UPDATE SET absent_at=excluded.absent_at", params![user, key, now()]);
+    }
+    /// Not for the automatic part: marked by hand (key -> does a mark ask for the original), or
+    /// just gone from a marked list and waiting for its day to pass.
+    pub fn marked(&self, user: &str) -> std::collections::HashMap<String, bool> {
+        self.c.prepare("SELECT t.tkey, MAX(p.quality='original') FROM pin_tracks t JOIN pins p USING(user,kind,id) WHERE t.user=?1 AND p.kind<>'recent' GROUP BY t.tkey
+                        UNION ALL SELECT tkey, 0 FROM tracks WHERE user=?1 AND unref_at>1 AND file IS NOT NULL")
+            .and_then(|mut q| q.query_map([user], |r| Ok((r.get(0)?, r.get(1)?))).map(|r| r.flatten().collect())).unwrap_or_default()
+    }
+    /// Stored by the app itself, not because somebody marked it.
+    pub fn automatic(&self, user: &str, key: &str) -> bool {
+        self.c.query_row("SELECT prio>=1000000 FROM tracks WHERE user=? AND tkey=?", [user, key], |r| r.get(0)).unwrap_or(false)
+    }
+    pub fn auto_rows(&self, user: &str) -> Vec<Value> {
+        self.c.prepare("SELECT item FROM pin_tracks WHERE user=? AND kind='recent' ORDER BY pos")
+            .and_then(|mut q| q.query_map([user], |r| r.get::<_, String>(0)).map(|r| r.flatten().filter_map(|s| serde_json::from_str(&s).ok()).collect())).unwrap_or_default()
+    }
+    /// The new choice; what it leaves out goes at the next purge, without the grace of a marked list.
+    pub fn set_auto(&mut self, user: &str, quality: &str, rows: &[Value]) -> R<()> {
+        let old: Vec<String> = self.auto_rows(user).iter().map(item_key).collect();
+        let new: Vec<String> = rows.iter().map(item_key).collect();
+        let same = old == new && self.pins(user).iter().any(|p| p.kind == AUTO_KIND && p.quality == quality);
+        if same { return Ok(()); }
+        self.pin(user, AUTO_KIND, AUTO_KIND, "Automatic", quality)?;
+        self.set_pin_tracks(user, AUTO_KIND, AUTO_KIND, rows)?;
+        self.refresh_wanted(user)?;
+        let new: std::collections::HashSet<String> = new.into_iter().collect();
+        for k in old.iter().filter(|k| !new.contains(*k)) {
+            self.c.execute("UPDATE tracks SET unref_at=1 WHERE user=? AND tkey=? AND unref_at IS NOT NULL", [user, k.as_str()])?;
+        }
+        Ok(())
     }
 
     // ── edits made without a connection ──

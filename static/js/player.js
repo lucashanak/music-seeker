@@ -1,7 +1,7 @@
 // player.js — Audio playback, controls, media session, queue persistence
 
 import { store, remoteTrack, playsElsewhere } from './store.js';
-import { limited, isLocal, nextInOrder, prevInOrder } from './offlinestate.js';
+import { limited, isLocal, isStored, nextInOrder, prevInOrder } from './offlinestate.js';
 import { $, $$, fmtTime, showToast, setArt} from './utils.js';
 import { apiJson, mixPlayUrl, freshStreamToken, freshStreamTokenWithin, MIX_TOKEN_MAX_AGE_MS } from './api.js';
 import { mixLog, watchMixSrc, watchMixEvents } from './mixlog.js';
@@ -1412,6 +1412,16 @@ export function init() {
           skip(st ? (st.cached ? 'again' : 'idle') : 'nostatus');
         }
       });
+      return;
+    }
+    // The connection went while this played from the server, but the app has the track stored:
+    // the same address loaded anew is answered from that file. Once; a second error skips.
+    const cur = _currentRecItem || store.playerQueue[store.playerIndex], at = audio.currentTime || 0;
+    if (code === 2 && isLocal() && isStored(cur) && audio._again !== audio.src) {
+      const again = audio._again = audio.src, gen = _loadGen;
+      audio.addEventListener('loadedmetadata', () => { if (audio.src === again && gen === _loadGen && at > 1) audio.currentTime = at; }, { once: true });
+      audio.load();
+      audio.play().catch(() => {});
       return;
     }
     showToast(`Stream error (${code}): ${msg || src}`);

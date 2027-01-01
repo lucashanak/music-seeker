@@ -1007,7 +1007,7 @@ def local_transcode_cached_path(path: str) -> str | None:
     return None
 
 
-async def cache_local_transcode(path: str, bulk: bool = False) -> str | None:
+async def cache_local_transcode(path: str, bulk: bool = False, opus: bool = False) -> str | None:
     """Transcode a local non-MP3 file (e.g. FLAC) to a cached 320k MP3 and return
     its path. Mirrors cache_navidrome_stream: keyed by sha1(abspath + mtime) so a
     re-downloaded/re-tagged file re-transcodes, uses the per-target in-flight build
@@ -1015,8 +1015,9 @@ async def cache_local_transcode(path: str, bulk: bool = False) -> str | None:
     to a single ffmpeg run), writes atomically (.tmp then os.rename), and evicts the
     cache dir after the rename. Returns None on failure (caller falls back to raw).
     `bulk` (offline downloads) builds into a small cache of its own: hundreds of tracks
-    nobody is playing here must not push out the ones made ready for playback."""
-    ready = local_transcode_cached_path(path) if bulk else None
+    nobody is playing here must not push out the ones made ready for playback.
+    `opus` (only with `bulk`): Opus 160k, half the size, for what the apps keep by themselves."""
+    ready = local_transcode_cached_path(path) if bulk and not opus else None
     if ready:
         return ready
     cache_dir = os.path.join(tempfile.gettempdir(), "ms-offline-cache" if bulk else "ms-local-cache")
@@ -1030,6 +1031,8 @@ async def cache_local_transcode(path: str, bulk: bool = False) -> str | None:
         return None
     if bulk:
         cache_path = os.path.join(cache_dir, os.path.basename(cache_path))
+        if opus:
+            cache_path = os.path.splitext(cache_path)[0] + ".opus"
     if os.path.exists(cache_path) and os.path.getsize(cache_path) > 0:
         return cache_path
     # Serialize per-target so concurrent prefetch/prewarm/stream GET don't all
@@ -1047,8 +1050,8 @@ async def cache_local_transcode(path: str, bulk: bool = False) -> str | None:
                 # MP3 has a valid header → correct duration on the client deck.
                 proc = await asyncio.create_subprocess_exec(
                     "ffmpeg", "-i", path,
-                    "-f", "mp3", "-ab", "320k", "-vn",
-                    "-y", cache_path + ".tmp",
+                    *(("-c:a", "libopus", "-b:a", "160k", "-f", "ogg") if opus and bulk else ("-f", "mp3", "-ab", "320k")),
+                    "-vn", "-y", cache_path + ".tmp",
                     stdout=asyncio.subprocess.DEVNULL,
                     stderr=asyncio.subprocess.DEVNULL,
                 )
