@@ -1,14 +1,14 @@
 import asyncio
-import glob
 import logging
 import os
 import re
 import shutil
+import tempfile
 import time
 import httpx
 
 from app.services.jobs import Job, JobStatus, describe_failure, get_semaphore, save_if_finished
-from app.services import library, ytpick
+from app.services import library, ytcache, ytpick
 
 LIDARR_URL = os.environ.get("LIDARR_URL", "http://lidarr:8686")
 LIDARR_API_KEY = os.environ.get("LIDARR_API_KEY", "")
@@ -25,8 +25,7 @@ SLSKD_API_KEY = os.environ.get("SLSKD_API_KEY", "")
 YT_SEARCH_TIMEOUT = 20       # flat search for candidates
 TRACK_DL_TIMEOUT = 600       # one candidate of a song (minutes of audio)
 PODCAST_DL_TIMEOUT = 2400    # one candidate of an episode (hours of audio)
-TAG_TIMEOUT = 120            # metaflac tag / cover embed
-TRANSCODE_TIMEOUT = 600      # ffmpeg remux with cover art
+TRANSCODE_TIMEOUT = 600      # the MP3 made for who asked for MP3
 
 
 async def _run(cmd: list[str], timeout: float) -> int | None:
@@ -48,21 +47,6 @@ async def _run(cmd: list[str], timeout: float) -> int | None:
         await proc.wait()
         return None
     return proc.returncode
-
-
-def _clear_partials(out_dir: str, safe_title: str) -> None:
-    """Drop yt-dlp scratch files left by an abandoned attempt.
-
-    Every candidate writes to the same output template, so a `.part` from a
-    killed or blocked video would otherwise be *resumed* by the next candidate —
-    producing one file with two different videos' bytes in it.
-    """
-    for path in glob.glob(f"{glob.escape(os.path.join(out_dir, safe_title))}.*"):
-        if path.endswith((".part", ".ytdl", ".temp")):
-            try:
-                os.remove(path)
-            except OSError:
-                pass
 
 
 def _check_quota(username: str) -> bool:
@@ -258,150 +242,157 @@ async def _resolve_tracks(job: Job) -> list[dict]:
     return [{"name": job.title, "artist": "", "album": ""}]
 
 
-async def _download_cover(image_url: str, dest_path: str) -> bool:
-    """Download album art from Spotify to a temp file."""
+async def _cover(image_url: str) -> tuple[bytes, str] | None:
+    """Album art as (bytes, MIME), or None."""
     if not image_url:
-        return False
+        return None
     try:
         async with httpx.AsyncClient(timeout=15) as client:
             resp = await client.get(image_url)
             resp.raise_for_status()
-            with open(dest_path, "wb") as f:
-                f.write(resp.content)
-            return True
+        return resp.content, "image/png" if resp.content[:4] == b"\x89PNG" else "image/jpeg"
     except Exception:
-        return False
+        return None
 
 
-async def _download_track_ytdlp(artist: str, title: str, album: str, fmt: str,
-                                 image_url: str = "", is_podcast: bool = False,
-                                 username: str = "") -> bool:
-    """Download a single track via yt-dlp, then overwrite metadata from Spotify."""
-    safe_artist = _sanitize(artist) or "Unknown Artist"
-    safe_album = _sanitize(album) or "Unknown Album"
-    safe_title = _sanitize(title) or "Unknown"
-    base = f"{MUSIC_DIR}/{_sanitize(username)}" if username else MUSIC_DIR
-    if is_podcast:
-        out_dir = f"{base}/Podcasts/{safe_artist}"
-    else:
-        out_dir = f"{base}/{safe_artist}/{safe_album}"
-    out_template = f"{out_dir}/{safe_title}.%(ext)s"
-    final_file = f"{out_dir}/{safe_title}.{fmt}"
+_CODEC = {"opus": "Opus", "m4a": "AAC", "mp3": "MP3", "ogg": "Vorbis"}
 
-    if is_podcast:
-        # For podcasts, use just the episode title — adding show name makes queries too specific
-        query = title
-    else:
-        query = f"{artist} {title}" if artist else title
 
-    # Step 1: Download audio with yt-dlp (no metadata from YouTube).
+def _quality(path: str) -> str:
+    """"Opus 118 kbps": what the file really holds, measured before the cover goes in."""
+    from app.services.player import audio_duration
+    ext = path.rsplit(".", 1)[-1]
+    length = audio_duration(path)
+    label = _CODEC.get(ext, ext.upper())
+    return f"{label} {round(os.path.getsize(path) * 8 / length / 1000)} kbps" if length else label
+
+
+async def _fetch_original(artist: str, title: str, is_podcast: bool, work: str,
+                          played_as: tuple[str, str] | None = None) -> str | None:
+    """One song's audio from YouTube into `work`, in the codec YouTube holds it in."""
+    # For podcasts, just the episode title — adding the show makes queries too specific.
+    query = title if is_podcast or not artist else f"{artist} {title}"
+    # Podcast episodes get longer limits: they are hours where a track is minutes.
+    limit = PODCAST_DL_TIMEOUT if is_podcast else TRACK_DL_TIMEOUT
+    deadline = time.monotonic() + limit * 2
+    fmt = ytcache.FORMAT_LONG if is_podcast else ytcache.FORMAT
+
+    async def attempt(target: str, *extra: str) -> str | None:
+        # A folder of its own: the leftovers of a blocked video must not be resumed by the next.
+        out = tempfile.mkdtemp(dir=work)
+        await _run(["yt-dlp", target, "-f", fmt, "-x", "--audio-format", "best",
+                    "--no-embed-metadata", "--no-playlist", "-o", f"{out}/%(id)s.%(ext)s", *extra],
+                   min(limit, max(1.0, deadline - time.monotonic())))
+        # The file is the success test: `-i --max-downloads 1` exits 101 when it worked.
+        for f in os.listdir(out):
+            if f.rsplit(".", 1)[-1] in _CODEC:
+                return os.path.join(out, f)
+        return None
+
+    names = [] if is_podcast else [(title, artist)] + ([played_as] if played_as else [])
+    bad = set().union(*(ytcache.rejected(n, a) for n, a in names))
+    seen = set()
+    if not is_podcast:
+        # The recording the player plays: the video it took, else YouTube Music's exact match.
+        from app.services import player
+        for url in (*(player._watch_url(ytcache.video(n, a)) for n, a in names),
+                    await player._ytmusic_match(title, artist)):
+            vid = (url or "").rsplit("=", 1)[-1]
+            if url and vid not in bad and vid not in seen:
+                seen.add(vid)
+                got = await attempt(url)
+                if got:
+                    return got
     # A cheap flat search lists the top matches, `ytpick` sends live/karaoke/cover
     # variants to the back, and we try them in that order until a file lands.
     # Taking only YouTube's first hit made tracks undownloadable whenever that
     # upload was region- or label-blocked, even with a good 3rd or 4th result.
-    # Podcast episodes get longer limits: they are hours where a track is minutes.
-    attempt_timeout = PODCAST_DL_TIMEOUT if is_podcast else TRACK_DL_TIMEOUT
-    deadline = time.monotonic() + attempt_timeout * 2
-
-    async def _attempt(target: str, timeout: float, skip_unavailable: bool) -> bool:
-        cmd = [
-            "yt-dlp", target,
-            "-x",
-            "--audio-format", fmt,
-            "--audio-quality", "0",
-            "--no-embed-metadata",
-            "--no-playlist",
-            "-o", out_template,
-        ]
-        if skip_unavailable:
-            # `-i` skips entries it cannot extract and `--max-downloads 1` stops at
-            # the first that works — that combination exits 101 ("max downloads
-            # reached"), so the exit code can't be the success test: the file is.
-            cmd += ["-i", "--max-downloads", "1"]
-        _clear_partials(out_dir, safe_title)
-        await _run(cmd, timeout)
-        return os.path.exists(final_file)
-
-    ok = False
     candidates = await ytpick.search(query, limit=5, timeout=YT_SEARCH_TIMEOUT)
-    for cand in ytpick.rank(candidates, query):
-        left = deadline - time.monotonic()
-        if left <= 1:
-            break
-        if await _attempt(cand["url"], min(attempt_timeout, left), False):
-            ok = True
-            break
-    if not ok and not candidates:
+    if not candidates:
         # The search itself failed — let yt-dlp search and fetch in one go.
-        ok = await _attempt(f"ytsearch5:{query}", attempt_timeout, True)
-    if not ok:
-        return False
+        return await attempt(f"ytsearch5:{query}", "-i", "--max-downloads", "1")
+    songs = candidates if is_podcast else ytpick.drop_long(candidates, query)
+    for cand in ytcache.last_choice(ytpick.rank(songs, query), bad):
+        if deadline - time.monotonic() <= 1:
+            break
+        if cand["id"] in seen:
+            continue
+        got = await attempt(cand["url"])
+        if got:
+            return got
+    return None
 
-    # Step 2: Embed Spotify metadata + album art via ffmpeg/metaflac
-    if fmt == "flac":
-        # For FLAC: use metaflac for tags and cover
-        tag_cmd = [
-            "metaflac",
-            "--remove-all-tags",
-            f"--set-tag=ARTIST={artist}",
-            f"--set-tag=TITLE={title}",
-            f"--set-tag=ALBUM={album}",
-            final_file,
-        ]
-        await _run(tag_cmd, TAG_TIMEOUT)
 
-        # Embed cover art
-        if image_url:
-            cover_path = f"{final_file}.cover.jpg"
-            if await _download_cover(image_url, cover_path):
-                try:
-                    await _run(
-                        ["metaflac", "--import-picture-from", cover_path, final_file],
-                        TAG_TIMEOUT,
-                    )
-                finally:
-                    if os.path.exists(cover_path):
-                        os.remove(cover_path)
-    else:
-        # For MP3/other: use ffmpeg to embed metadata + cover in one pass
-        cover_path = f"{final_file}.cover.jpg"
-        has_cover = image_url and await _download_cover(image_url, cover_path)
-        tmp_out = f"{final_file}.tmp.{fmt}"
-        try:
-            ffmpeg_cmd = [
-                "ffmpeg", "-y", "-i", final_file,
-            ]
-            if has_cover:
-                ffmpeg_cmd.extend(["-i", cover_path, "-map", "0:a", "-map", "1:0",
-                                   "-c:v", "mjpeg", "-id3v2_version", "3",
-                                   "-metadata:s:v", "title=Album cover",
-                                   "-metadata:s:v", "comment=Cover (front)"])
-            else:
-                ffmpeg_cmd.extend(["-map", "0:a"])
-            ffmpeg_cmd.extend([
-                "-c:a", "copy",
-                "-metadata", f"artist={artist}",
-                "-metadata", f"title={title}",
-                "-metadata", f"album={album}",
-                tmp_out,
-            ])
-            rc = await _run(ffmpeg_cmd, TRANSCODE_TIMEOUT)
-            if rc == 0 and os.path.exists(tmp_out):
-                os.replace(tmp_out, final_file)
-            elif os.path.exists(tmp_out):
-                os.remove(tmp_out)
-        finally:
-            if os.path.exists(cover_path):
-                os.remove(cover_path)
+_analyses: set = set()
 
-    # Analyze BPM and write to file tags
+
+async def _analyze(path: str, title: str, artist: str) -> None:
+    """Tempo and energy into the cache and the file's tags. Optional: a failure changes nothing."""
     try:
         from app.services import bpm as bpm_service
-        await bpm_service.analyze_and_tag(final_file, title, artist)
+        await bpm_service.analyze_and_tag(path, title, artist)
     except Exception:
-        pass  # BPM analysis is optional
+        pass
 
-    return True
+
+async def _download_track_ytdlp(artist: str, title: str, album: str, fmt: str,
+                                 image_url: str = "", is_podcast: bool = False,
+                                 username: str = "", played_as: tuple[str, str] | None = None,
+                                 analyze_behind: bool = False) -> str:
+    """One track from YouTube into the library: its original audio, tagged. Audio the player
+    has stored already is copied, nothing is downloaded. `fmt` "mp3" makes an MP3 320k of it;
+    anything else keeps the original (a FLAC of it was ten times the size of the same sound).
+    `played_as`: the (title, artist) the player knows the track by, when they differ.
+    `analyze_behind`: do not wait for the tempo analysis (it may queue for a minute).
+    Returns what was saved ("Opus 118 kbps"), or "" when nothing was."""
+    from app.services import mixes
+    safe_artist = _sanitize(artist) or "Unknown Artist"
+    base = f"{MUSIC_DIR}/{_sanitize(username)}" if username else MUSIC_DIR
+    out_dir = f"{base}/Podcasts/{safe_artist}" if is_podcast else f"{base}/{safe_artist}/{_sanitize(album) or 'Unknown Album'}"
+    scratch = f"{MUSIC_DIR}/.yt-dl"         # the library's filesystem, hidden from it: the last step is a rename
+    os.makedirs(scratch, exist_ok=True)
+    await asyncio.to_thread(mixes._drop_stale_scratch, scratch)
+    work = tempfile.mkdtemp(dir=scratch)
+    try:
+        src = None
+        names = [] if is_podcast else [(title, artist)] + ([played_as] if played_as else [])
+        for n, a in names:
+            stored = await asyncio.to_thread(ytcache.find, n, a)
+            if stored:
+                src = os.path.join(work, os.path.basename(stored))
+                try:
+                    await asyncio.to_thread(shutil.copyfile, stored, src)
+                    break
+                except FileNotFoundError:       # evicted or rejected this very moment
+                    src = None
+        if not src:
+            src = await _fetch_original(artist, title, is_podcast, work, played_as)
+            if not src:
+                return ""
+            if not is_podcast:
+                ytcache.remember(title, artist, os.path.basename(src).rsplit(".", 1)[0])
+        if fmt == "mp3" and not src.endswith(".mp3"):
+            mp3 = os.path.join(work, "out.mp3")
+            rc = await _run(["ffmpeg", "-nostdin", "-y", "-i", src, "-vn", "-b:a", "320k", mp3], TRANSCODE_TIMEOUT)
+            if rc != 0:
+                return ""
+            src = mp3
+        quality = await asyncio.to_thread(_quality, src)
+        await asyncio.to_thread(mixes.write_tags, src, {
+            "title": title, "uploader": artist, "album": album, "album_artist": ""}, await _cover(image_url))
+        final_file = f"{out_dir}/{mixes.mix_basename(title or 'Unknown')}.{src.rsplit('.', 1)[-1]}"
+        os.makedirs(out_dir, exist_ok=True)
+        await asyncio.to_thread(mixes.release_page_cache, src)
+        os.replace(src, final_file)
+    finally:
+        await asyncio.to_thread(shutil.rmtree, work, True)
+
+    task = asyncio.create_task(_analyze(final_file, title, artist))
+    _analyses.add(task)
+    task.add_done_callback(_analyses.discard)
+    if not analyze_behind:
+        await task
+    return quality
 
 
 async def _run_ytdlp(job: Job):
@@ -434,6 +425,7 @@ async def _run_ytdlp(job: Job):
     # Download each track/episode
     total = len(to_download)
     failed = []
+    saved = ""
     label = "episodes" if is_podcast else "tracks"
     for i, track in enumerate(to_download, 1):
         # Check quota before each track
@@ -461,16 +453,28 @@ async def _run_ytdlp(job: Job):
                         album = resolved.get("album", album)
             except Exception:
                 pass
-        ok = await _download_track_ytdlp(artist, name, album, job.format, image, is_podcast=is_podcast, username=job.username)
+        played_as = None
+        if job.type == "track" and " - " in job.title:
+            by, _, called = job.title.partition(" - ")
+            played_as = (called, by)
+        try:
+            ok = await _download_track_ytdlp(artist, name, album, job.format, image, is_podcast=is_podcast,
+                                             username=job.username, played_as=played_as,
+                                             analyze_behind=total == 1)
+        except OSError as e:        # one track's trouble, not the whole playlist's
+            logging.getLogger("musicseeker.downloader").warning("%s - %s: %s", artist, name, e)
+            ok = ""
         if not ok:
             failed.append(f"{artist} - {name}")
+        elif total == 1:
+            saved = f" · {ok}"
         job.progress = _track_progress(i, total)
 
     job.progress = 100
     if failed:
         job.progress_text = f"Done with {len(failed)} failures: {', '.join(failed[:3])}"
     else:
-        job.progress_text = f"Downloaded {total} {label if total != 1 else label[:-1]}"
+        job.progress_text = f"Downloaded {total} {label if total != 1 else label[:-1]}{saved}"
 
     return len(failed) < total
 

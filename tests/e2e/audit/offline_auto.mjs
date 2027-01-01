@@ -31,7 +31,7 @@ const relay = net.createServer((c) => {
 await new Promise((r) => relay.listen(P + 9, '127.0.0.1', r));
 const cable = (on) => { up = on; if (!on) for (const s of socks) s.destroy(); };
 const dir = mkdtempSync(join(tmpdir(), 'ms-offa-'));
-const app = spawn(BIN, [`http://127.0.0.1:${P + 9}`, dir, String(P)], { stdio: ['ignore', 'pipe', 'inherit'] });
+const app = spawn(BIN, [`http://127.0.0.1:${P + 9}`, dir, String(P)], { stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, MS_AUTO_OPUS: '1' } });
 const enter = await new Promise((r) => app.stdout.once('data', (b) => r(String(b).trim())));
 const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
 const page = await (await browser.newContext({ viewport: { width: 390, height: 844 } })).newPage();

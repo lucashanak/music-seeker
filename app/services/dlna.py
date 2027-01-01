@@ -51,7 +51,7 @@ async def _resolve_cast_mime(name: str, artist: str) -> str:
     stream whose advertised type does not match. It asks the same functions the stream
     endpoint uses, so the two cannot disagree:
 
-    - local file: served untouched at quality=lossless → its own type;
+    - local file: served untouched at quality=lossless → its own type (Opus: the MP3 made from it);
     - Navidrome: the lossless cache file the endpoint serves (FLAC, or the song's own
       compact format — `player.navidrome_stream_mime`), not "always FLAC" (finding 12);
     - YouTube, unresolved, or a lookup that outlasts CAST_MIME_TIMEOUT: MP3. The old
@@ -65,12 +65,12 @@ async def _resolve_cast_mime(name: str, artist: str) -> str:
         return "audio/mpeg"
     try:
         if res["source"] == "local":
-            return player.mime_for_path(res["path"])
+            return player.sent_mime(res)
         if res["source"] == "navidrome":
             return player.navidrome_stream_mime(res, lossless=True)
     except Exception:
         return "audio/flac"
-    return "audio/mpeg"       # YouTube source is transcoded to MP3
+    return player.sent_mime(res)      # YouTube: its own AAC, or the MP3 made from its Opus
 
 
 # ── State ──
@@ -1991,7 +1991,7 @@ async def _no_source(item: dict) -> bool:
     try:
         if not name or not player.youtube_refusing(name, artist):
             return False
-        if player.youtube_cache_path(name, artist, "320k"):
+        if player.ytcache.find(name, artist):
             return False
         return not await asyncio.wait_for(player.resolve_stream(name, artist), timeout=CAST_MIME_TIMEOUT)
     except Exception:

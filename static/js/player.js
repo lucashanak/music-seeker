@@ -10,7 +10,7 @@ import { downloadDefaults, NO_METHOD } from './dlmethods.js';
 import { openModal } from './downloads.js';
 import { renderQueue, shuffleNext, shufflePrev, peekShuffleNext, adoptShuffleIndex, resetShuffleOrder, serializeShuffleOrder, restoreShuffleOrder, autoplayStart, markAutoplayStart, appendAutoplayRows, capAutoplayTail, snapshotPlayingPlaylist, playlistIndex, tempMirrorBusy } from './queue.js';
 import { syncFullPlayer, syncMuteUI, syncSourceLabel } from './fullplayer.js';
-import { getCachedUrl, waitForCache, prefetchUpcoming, cleanup as prefetchCleanup, pausePrefetch, resumePrefetch, streamQuality } from './prefetch.js';
+import { getCachedUrl, waitForCache, prefetchUpcoming, cleanup as prefetchCleanup, pausePrefetch, resumePrefetch, streamQuality, opusFlag } from './prefetch.js';
 import * as cast from './cast.js';
 import { removePlayingFromPlaylist } from './plremove.js';
 import { ab as _ab, abPlay, abPause, abStop } from './androidbridge.js';
@@ -505,7 +505,7 @@ export async function loadAndPlay() {
       // A streamed mix gets a token minted just now: it may play for hours and a token's life is 6 h.
       const mixTok = item.mix_url ? await freshStreamToken(MIX_TOKEN_MAX_AGE_MS) : '';
       if (myLoad !== _loadGen) return; // superseded while the token was minted
-      audio.src = mixPlayUrl(item, mixTok) || `/api/player/stream?${params}&quality=${streamQuality()}`;
+      audio.src = mixPlayUrl(item, mixTok) || `/api/player/stream?${params}&quality=${streamQuality()}${opusFlag()}`;
     }
     audio.load();
     audio.play().catch(() => {});
@@ -893,7 +893,7 @@ export function playRecTrack(item) {
       audio.src = cached;
     } else {
       const params = new URLSearchParams({ name: cleanName, artist: cleanArtist, token: (store.streamToken || store.authToken) });
-      audio.src = mixPlayUrl(item) || `/api/player/stream?${params}&quality=${streamQuality()}`;
+      audio.src = mixPlayUrl(item) || `/api/player/stream?${params}&quality=${streamQuality()}${opusFlag()}`;
     }
     audio.load();
     audio.play().catch(() => {});
@@ -1078,7 +1078,7 @@ export async function flushQueue(opts) {
 const _primed = { src: '', pos: 0 }; // the source _primeAudio set, and where it will start
 function _primeAudio(item, pos) {
   const params = new URLSearchParams({ name: item.name || '', artist: item.artist || '', token: (store.streamToken || store.authToken) });
-  audio.src = mixPlayUrl(item) || `/api/player/stream?${params}&quality=${streamQuality()}`;
+  audio.src = mixPlayUrl(item) || `/api/player/stream?${params}&quality=${streamQuality()}${opusFlag()}`;
   audio.preload = 'none';
   _primed.src = audio.src;
   _primed.pos = pos > 0 ? pos : 0;

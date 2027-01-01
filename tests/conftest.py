@@ -55,3 +55,12 @@ def _no_youtube_music(monkeypatch, tmp_path):
     monkeypatch.setattr(ytradio, "_queued", set())
     monkeypatch.setattr(ytradio, "_worker", None)
     monkeypatch.setattr(ytradio, "_hour", __import__("collections").deque())
+
+
+@pytest.fixture(autouse=True)
+def _own_youtube_store(tmp_path, monkeypatch, request):
+    """Every test starts with an empty store of YouTube audio (test_ytcache.py uses the real place)."""
+    if request.module.__name__.endswith("test_ytcache"):
+        return
+    from app.services import ytcache
+    monkeypatch.setattr(ytcache, "folder", lambda: str(tmp_path / "ms-yt-cache"))

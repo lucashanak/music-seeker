@@ -93,8 +93,10 @@ async def audio_file(name: str, artist: str, quality: str) -> tuple[str, str]:
     async with _build_slots:
         if result["source"] == "local":
             path = result["path"]
-            if not original and player.wants_local_transcode(path):
-                source, path = path, await player.cache_local_transcode(path, bulk=True, opus=quality == "opus")
+            # Only who asks for Opus plays it: for the others a stored Opus becomes an MP3 as well.
+            opus = quality == "opus"
+            if not (opus and player.is_opus(path)) and (player.is_opus(path) or not original and player.wants_local_transcode(path)):
+                source, path = path, await player.cache_local_transcode(path, bulk=True, opus=opus)
                 # Hundreds of these in a row: the page cache counts against the memory limit.
                 await asyncio.to_thread(drop_file_cache, source)
         else:

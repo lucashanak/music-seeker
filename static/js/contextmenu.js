@@ -21,6 +21,9 @@ import { isLiked, toggleLike } from './likes.js';
 import { icon } from './icons.js';
 import { cueAvailable, previewFromUi } from './cuemini.js';
 import { shouldAsk, askReplace } from './partylock.js';
+import { dropCached } from './prefetch.js';
+import { forgetBpm } from './bpm.js';
+import { castState } from './cast.js';
 
 const LONG_PRESS_MS = 480;
 const MOVE_THRESHOLD = 10; // px
@@ -242,6 +245,28 @@ function _pushRadio(actions, it) {
   });
 }
 
+/** The server forgets the stored YouTube audio of this track and takes another upload next time.
+ *  If it is playing on this device it starts again at once, wherever the menu was opened: the
+ *  address it plays from answers with another recording now. */
+async function _findAnotherVersion(it) {
+  let status;
+  try {
+    ({ status } = await apiJson('/api/player/wrong-version', { method: 'POST', body: { name: it.name, artist: it.artist || '' } }));
+  } catch { showToast('Could not change the version', true); return; }
+  if (status === 'library') { showToast('This track plays from your library, not from YouTube', true); return; }
+  if (status === 'busy') { showToast('YouTube is refusing requests right now, try again in a few minutes', true); return; }
+  if (status !== 'rejected') { showToast('Play the track first, then you can ask for another version', true); return; }
+  dropCached(it.name, it.artist || '', it.id);
+  forgetBpm(it.name, it.artist || '');
+  const eng = playerModuleNow();
+  const rec = eng && eng.playingRec();
+  const now = rec || store.playerQueue[store.playerIndex];
+  const playing = eng && now && now.name === it.name && (now.artist || '') === (it.artist || '')
+    && !store.remoteTarget && !castState.active;
+  showToast(playing ? 'Looking for another version…' : 'The next play uses another version');
+  if (playing) { if (rec) eng.playRecTrack(rec); else eng.loadAndPlay(); }
+}
+
 // ── Standard action set per item-type ──
 //
 // item: object with at least {name, artist, type?, id?, album?}
@@ -424,6 +449,14 @@ export function buildActionsFor(item, type, context = {}) {
         const opener = _menuOpener;
         openClipCutter(it, opener);
       },
+    });
+  }
+
+  // ── Another recording plays (YouTube picked the wrong upload) ──
+  if (isTracklike && it.type !== 'episode' && type !== 'episode' && it.name && !it.mix_url && !(context.inLibrary || it.inLibrary)) {
+    actions.push({
+      label: 'Wrong version? Find another', icon: icon('radio'),
+      onClick: () => _findAnotherVersion(it),
     });
   }
 

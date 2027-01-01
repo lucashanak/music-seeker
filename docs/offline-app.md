@@ -38,7 +38,7 @@ Trial app = own identifier/name beside the current one, published as a PRERELEAS
   An edit the server refuses is kept as a new playlist "… (offline)".
 - **Automatic offline** (`auto.rs`, setting `auto_gb`, 5 by default, 0 = off): the next 50 tracks of the saved queue, then
   the often and lately played (the page reports 30 s of listening, `/__local/played`), then newly liked and downloaded, then
-  what is here already. Opus 160k (`quality=opus`; MP3 on macOS, where Opus is not verified); compact originals as they are.
+  what is here already. Opus 160k (`quality=opus`; MP3 on Linux and macOS: WebKit is not reliable with Opus); compact originals as they are.
   Marked music comes first and is never touched. A stored track goes only once a better one has ARRIVED, and `seen` keeps the
   real size of what went, so nothing is fetched and dropped in a circle. 2 GB of the device stay free. A lossless request
   gets the server's file while there is a connection. Its tempo comes from the server's cache only, it starts no analysis.

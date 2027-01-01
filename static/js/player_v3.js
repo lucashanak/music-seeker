@@ -11,7 +11,7 @@ import { downloadDefaults, NO_METHOD } from './dlmethods.js';
 import { openModal } from './downloads.js';
 import { renderQueue, shuffleNext, shufflePrev, peekShuffleNext, playOrder, resetShuffleOrder, serializeShuffleOrder, restoreShuffleOrder, autoplayStart, markAutoplayStart, appendAutoplayRows, capAutoplayTail, adoptShuffleIndex, moveInPlayOrder, noteShuffleJump, undoShuffleJump, snapshotPlayingPlaylist, mirrorQueueToTemp, tempMirrorBusy } from './queue.js';
 import { syncFullPlayer, syncSourceLabel } from './fullplayer.js';
-import { getCachedUrl, waitForCache, getStatus as getPrefetchStatus, prefetchTrack, cleanup as prefetchCleanup, pausePrefetch, abortStale, keyFor as prefetchKey, resumePrefetch, streamQuality, setUpcomingProvider } from './prefetch.js';
+import { getCachedUrl, waitForCache, getStatus as getPrefetchStatus, prefetchTrack, cleanup as prefetchCleanup, pausePrefetch, abortStale, keyFor as prefetchKey, resumePrefetch, streamQuality, opusFlag, setUpcomingProvider } from './prefetch.js';
 import { fetchDjData, scheduleDjTransitionV3, resetDeckAfterTransitionV3, scheduleDjTransition, resetDeckAfterTransition, findCrossfadeStartBeat, findCrossfadeStartDownbeat, pickSmartNext, markPlayed, resetSmartQueuePlayed, rankSmartCandidates, CrossfadeBeatSyncV3, IS_WEBKIT, webkitCrossfadeDuration, resolveTransitionStyle, dropCutLead, clearPendingSeek, fadeBeatsFor } from './djmix.js';
 import * as deskpool from './deskpool.js';
 import { removePlayingFromPlaylist } from './plremove.js';
@@ -2115,7 +2115,7 @@ async function _loadAndPlayImpl(keepRec) {
     // A streamed mix gets a token minted just now: it may play for hours and a token's life is 6 h.
     const mixTok = item.mix_url ? await freshStreamToken(MIX_TOKEN_MAX_AGE_MS) : '';
     if (myLoad !== _loadGen) return; // superseded while the token was minted
-    const streamUrl = mixPlayUrl(item, mixTok) || `/api/player/stream?${new URLSearchParams({ name: cleanName, artist: cleanArtist, token: streamToken() })}&quality=${streamQuality()}&progressive=1`;
+    const streamUrl = mixPlayUrl(item, mixTok) || `/api/player/stream?${new URLSearchParams({ name: cleanName, artist: cleanArtist, token: streamToken() })}&quality=${streamQuality()}${opusFlag()}&progressive=1`;
 
     const currentDeck = _activeDeckEl();
     // Fix 4: a track that ended WITHOUT firing the auto trigger leaves currentDeck paused
@@ -2850,7 +2850,7 @@ export async function playRecTrack(item) {
     const recGen = _loadGen;
     const mixTok = item.mix_url ? await freshStreamToken(MIX_TOKEN_MAX_AGE_MS) : '';
     if (recGen !== _loadGen) return; // superseded while the token was minted
-    const streamUrl = mixPlayUrl(item, mixTok) || `/api/player/stream?${new URLSearchParams({ name: cleanName, artist: cleanArtist, token: streamToken() })}&quality=${streamQuality()}&progressive=1`;
+    const streamUrl = mixPlayUrl(item, mixTok) || `/api/player/stream?${new URLSearchParams({ name: cleanName, artist: cleanArtist, token: streamToken() })}&quality=${streamQuality()}${opusFlag()}&progressive=1`;
     const cached = getCachedUrl(cleanName, cleanArtist, item.id);
     const src = cached || streamUrl;
     const curDeck = _activeDeckEl();
@@ -3117,7 +3117,7 @@ function _primeDeck(item, pos) {
   if (_restoreSeek) { _deckA.removeEventListener('loadedmetadata', _restoreSeek); _deckB.removeEventListener('loadedmetadata', _restoreSeek); _restoreSeek = null; }
   const deck = _activeDeckEl();
   const params = new URLSearchParams({ name: item.name || '', artist: item.artist || '', token: streamToken() });
-  const restoreSrc = mixPlayUrl(item) || `/api/player/stream?${params}&quality=${streamQuality()}`;
+  const restoreSrc = mixPlayUrl(item) || `/api/player/stream?${params}&quality=${streamQuality()}${opusFlag()}`;
   if (deck === _deckA) _expectedSrcA = _absUrl(restoreSrc);
   else _expectedSrcB = _absUrl(restoreSrc);
   _resetPitchMode(deck);
@@ -4225,7 +4225,7 @@ export async function deskLoad(item, { startAt = 0, play = true, index = null, w
   const cached = getCachedUrl(name, artist, item.id);
   const mixTok = !cached && item.mix_url ? await freshStreamToken(MIX_TOKEN_MAX_AGE_MS) : '';
   if (_deskLoan !== loan || loan.gen !== gen) return false; // superseded while the token was minted
-  const src = cached || mixPlayUrl(item, mixTok) || `/api/player/stream?${new URLSearchParams({ name, artist, token: streamToken() })}&quality=${streamQuality()}`;
+  const src = cached || mixPlayUrl(item, mixTok) || `/api/player/stream?${new URLSearchParams({ name, artist, token: streamToken() })}&quality=${streamQuality()}${opusFlag()}`;
   clearPendingSeek(el);
   try { el.pause(); } catch {}
   el.playbackRate = 1;

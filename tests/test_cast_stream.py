@@ -48,7 +48,6 @@ def test_a_suffix_that_is_not_a_plain_extension_is_ignored():
 @pytest.mark.parametrize("ext,path_end,mime", [
     ("m4a", "s1.raw.m4a", "audio/mp4"),
     ("mp3", "s1.raw.mp3", "audio/mpeg"),
-    ("opus", "s1.raw.opus", "audio/ogg"),
     ("aac", "s1.raw.aac", "audio/aac"),
 ])
 def test_lossless_of_a_non_flac_song_is_its_original(tmp, monkeypatch, ext, path_end, mime):
@@ -56,6 +55,15 @@ def test_lossless_of_a_non_flac_song_is_its_original(tmp, monkeypatch, ext, path
     path, params = player.nav_cache_target("s1", True, None, ext)
     assert path.endswith(path_end) and params == {"id": "s1", "format": "raw"}
     assert player.navidrome_stream_mime({"song_id": "s1", "ext": ext}, lossless=True) == mime
+
+
+def test_opus_goes_to_a_receiver_as_mp3(tmp, monkeypatch):
+    monkeypatch.setattr(library, "_params", lambda **kw: kw)
+    path, params = player.nav_cache_target("s1", True, None, "opus")
+    assert path.endswith("s1.mp3") and params["format"] == "mp3"
+    assert player.sent_mime({"source": "local", "path": "/m/a.opus"}) == "audio/mpeg"
+    assert player.sent_mime({"source": "youtube", "url": "u", "ext": "opus"}) == "audio/mpeg"
+    assert player.sent_mime({"source": "youtube", "url": "u", "ext": "m4a"}) == "audio/mp4"
 
 
 @pytest.mark.parametrize("ext", ["flac", None, "dsf"])

@@ -716,13 +716,16 @@ async def fetch_cover(url: str) -> tuple[bytes, str] | None:
 
 
 def write_tags(path: str, info: dict, cover: tuple[bytes, str] | None) -> bool:
-    """Tag the mix with mutagen, in whatever container it came in.
+    """Tag the mix with mutagen, in whatever container it came in. `info["album"]` and
+    `info["album_artist"]` ("" = no such tag) override the two for an ordinary song.
 
     TITLE = the mix's name, ARTIST = ALBUMARTIST = its author, ALBUM = MIX_ALBUM,
     DATE = the upload day, COMMENT = the source URL, cover = the mix's artwork.
     Returns False for a container we cannot tag (the file is kept regardless)."""
     import mutagen
     title, artist = info["title"], info["uploader"]
+    album = info.get("album", MIX_ALBUM)
+    album_artist = info.get("album_artist", artist)
     date, comment = info.get("date", ""), info.get("url", "")
     ext = path.rsplit(".", 1)[-1].lower()
     try:
@@ -734,11 +737,13 @@ def write_tags(path: str, info: dict, cover: tuple[bytes, str] | None) -> bool:
             t = f.tags
             t["\xa9nam"] = [title]
             t["\xa9ART"] = [artist]
-            t["aART"] = [artist]
-            t["\xa9alb"] = [MIX_ALBUM]
+            if album_artist:
+                t["aART"] = [album_artist]
+            t["\xa9alb"] = [album]
             if date:
                 t["\xa9day"] = [date]
-            t["\xa9cmt"] = [comment]
+            if comment:
+                t["\xa9cmt"] = [comment]
             if cover:
                 fmt = MP4Cover.FORMAT_PNG if cover[1] == "image/png" else MP4Cover.FORMAT_JPEG
                 t["covr"] = [MP4Cover(cover[0], imageformat=fmt)]
@@ -758,11 +763,13 @@ def write_tags(path: str, info: dict, cover: tuple[bytes, str] | None) -> bool:
                 f.add_tags()
             f["title"] = [title]
             f["artist"] = [artist]
-            f["albumartist"] = [artist]
-            f["album"] = [MIX_ALBUM]
+            if album_artist:
+                f["albumartist"] = [album_artist]
+            f["album"] = [album]
             if date:
                 f["date"] = [date]
-            f["comment"] = [comment]
+            if comment:
+                f["comment"] = [comment]
             if cover:
                 pic = Picture()
                 pic.type = 3  # front cover
@@ -784,11 +791,13 @@ def write_tags(path: str, info: dict, cover: tuple[bytes, str] | None) -> bool:
                 t = ID3()
             t.setall("TIT2", [TIT2(encoding=3, text=title)])
             t.setall("TPE1", [TPE1(encoding=3, text=artist)])
-            t.setall("TPE2", [TPE2(encoding=3, text=artist)])
-            t.setall("TALB", [TALB(encoding=3, text=MIX_ALBUM)])
+            if album_artist:
+                t.setall("TPE2", [TPE2(encoding=3, text=album_artist)])
+            t.setall("TALB", [TALB(encoding=3, text=album)])
             if date:
                 t.setall("TDRC", [TDRC(encoding=3, text=date)])
-            t.setall("COMM", [COMM(encoding=3, lang="eng", desc="", text=comment)])
+            if comment:
+                t.setall("COMM", [COMM(encoding=3, lang="eng", desc="", text=comment)])
             if cover:
                 t.setall("APIC", [APIC(encoding=3, mime=cover[1], type=3, desc="Cover", data=cover[0])])
             t.save(path)

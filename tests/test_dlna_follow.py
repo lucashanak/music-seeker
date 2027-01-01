@@ -2718,7 +2718,7 @@ def test_the_log_never_carries_a_token_however_it_is_encoded():
 def refuse_youtube(monkeypatch, owned=(), blocked=True):
     monkeypatch.setattr(player, "youtube_refusing", lambda n, a: True)
     monkeypatch.setattr(player, "youtube_rate_limited", lambda: blocked)
-    monkeypatch.setattr(player, "youtube_cache_path", lambda n, a, b="192k": None)
+    monkeypatch.setattr(player.ytcache, "find", lambda n, a: None)
 
     async def resolve(name, artist):
         return {"source": "local", "path": "/x.flac"} if name in owned else None

@@ -16,8 +16,11 @@ const AHEAD: usize = 50;
 const FRESH: usize = 50;
 pub const QUEUE: &str = "/api/player/queue";
 pub const NEWEST: &str = "/api/library/tracks?offset=0&limit=100";
-/// Opus is not verified in the web view of macOS.
-pub const QUALITY: &str = if cfg!(target_os = "macos") { "mp3" } else { "opus" };
+/// Opus only where the web view is Chromium: some WebKits say they play it and then do not.
+/// MS_AUTO_OPUS is for the tests, which open the page of `ms-local` in Chromium.
+pub fn quality() -> &'static str {
+    if cfg!(target_os = "android") || std::env::var_os("MS_AUTO_OPUS").is_some() { "opus" } else { "mp3" }
+}
 
 fn is_track(t: &Value) -> bool {
     !text(t, "name").is_empty() && text(t, "mix_url").is_empty() && matches!(text(t, "type"), "" | "track")
@@ -117,7 +120,7 @@ pub fn refresh(app: &App, user: &str) {
     let tiers = [upcoming(&json(QUEUE), AHEAD), d.played(user, now()), fresh(&json(edits::LIKES), &json(NEWEST), since, FRESH), here];
     let room = room(&d, user, num("auto_gb"), num("max_gb"), free as i64, can_load);
     let rows = choose(&tiers, &known, &d.marked(user), room);
-    let _ = d.set_auto(user, QUALITY, &rows);
+    let _ = d.set_auto(user, quality(), &rows);
 }
 
 /// Did the saved queue change, or only the place in the playing track?
