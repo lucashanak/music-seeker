@@ -98,7 +98,11 @@ async def audio_file(name: str, artist: str, quality: str, opus: int = 0) -> tup
                 source, path = path, await player.cache_local_transcode(path, bulk=True, opus=quality == "opus")
                 # Hundreds of these in a row: the page cache counts against the memory limit.
                 await asyncio.to_thread(drop_file_cache, source)
-            path = await player.boxed(path, opus, bulk=True)
+                if opus == 2 and path and player.is_opus(path):
+                    ogg, path = path, await player.boxed(path, 2, bulk=True, source=source)
+                    await asyncio.to_thread(drop_file_cache, ogg)
+            else:
+                path = await player.boxed(path, opus, bulk=True)
         else:
             path = await player.cache_navidrome_stream(result["song_id"], lossless=original,
                                                        raw_ext=result.get("raw_ext"), ext=result.get("ext"))

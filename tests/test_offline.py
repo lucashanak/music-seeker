@@ -274,17 +274,21 @@ def test_playback_gets_opus_only_when_asked_and_a_tag_write_carries_both(monkeyp
 
     async def ffmpeg(*args, **kw):
         with open(args[-1], "wb") as f:
-            f.write(b"opus" if "libopus" in args else b"mp3")
+            f.write(b"opus" if "libopus" in args else b"mp4" if "copy" in args else b"mp3")
         return Proc()
     monkeypatch.setattr(player.asyncio, "create_subprocess_exec", ffmpeg)
     o = _run(player.cache_local_transcode(str(src), opus=True))
     assert o.endswith(".opus") and player.local_transcode_cached_path(str(src)) is None
     assert _run(player.cache_local_transcode(str(src), bulk=True, opus=True)) == o      # not made twice
+    box = _run(player.cache_local_transcode(str(src), opus=2))
+    os.unlink(o)                                   # the cache made room: the MP4 is found without it
+    assert player.local_transcode_cached_path(str(src), 2) == box == _run(player.cache_local_transcode(str(src), opus=2))
+    _run(player.cache_local_transcode(str(src), opus=1))
     _run(player.cache_local_transcode(str(src)))
     old = player.local_transcode_cache_path(str(src))
     os.utime(src, (1, 1))
     player.carry_local_transcode(old, str(src))
-    for opus, body in ((True, b"opus"), (False, b"mp3")):
+    for opus, body in ((1, b"opus"), (0, b"mp3"), (2, b"mp4")):
         with open(player.local_transcode_cached_path(str(src), opus), "rb") as f:
             assert f.read() == body
 

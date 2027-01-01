@@ -966,7 +966,7 @@ def raw_pinned(path: str, opus: int | None = None) -> bool:
     return any(_raw_pins.get((path, o), 0) > now for o in ((0, 1, 2) if opus is None else (opus,)))
 
 
-def local_transcode_cache_path(path: str, opus: bool = False) -> str | None:
+def local_transcode_cache_path(path: str, opus: int = 0) -> str | None:
     """Where the transcoded MP3 (or the Opus, for a client that plays it) for *path* lives (it may not exist). The ONE place the
     key is derived — sha1(abspath + mtime) — so the cache code and the tag-write
     carry-over below cannot drift apart. None when the source cannot be stat'ed."""
@@ -977,7 +977,7 @@ def local_transcode_cache_path(path: str, opus: bool = False) -> str | None:
     except OSError:
         return None
     key = hashlib.sha1(f"{abspath}{mtime}".encode()).hexdigest()
-    return os.path.join(tempfile.gettempdir(), "ms-local-cache", f"{key}.{'opus' if opus else 'mp3'}")
+    return os.path.join(tempfile.gettempdir(), "ms-local-cache", f"{key}.{('mp3', 'opus', 'm4a')[opus]}")
 
 
 # Local files that are ALREADY compact and that every browser plays are served as they
@@ -1026,19 +1026,19 @@ async def playable_file(path: str, opus: bool) -> str | None:
     return await asyncio.shield(task)
 
 
-async def boxed(path: str | None, opus: int, bulk: bool = False) -> str | None:
+async def boxed(path: str | None, opus: int, bulk: bool = False, source: str | None = None) -> str | None:
     """`opus=2` (WebKit): the same Opus in an MP4 instead of Ogg, copied, not encoded again.
-    macOS only estimates the length of an Ogg and stops there: 1.5-6 s of the end were cut."""
+    macOS only estimates the length of an Ogg and stops there: 1.5-6 s of the end were cut.
+    Kept under the key of *source* (the FLAC the Opus was made from), so that it is found, and carried
+    over a tag write, without the Opus in between."""
     if int(opus) != 2 or not path or not is_opus(path):
         return path
-    import hashlib
-    try:
-        key = hashlib.sha1(f"{os.path.abspath(path)}{os.path.getmtime(path)}".encode()).hexdigest()
-    except OSError:
+    out = local_transcode_cache_path(source or path, 2)
+    if not out:
         return None
     cache_dir = os.path.join(tempfile.gettempdir(), "ms-offline-cache" if bulk else "ms-local-cache")
     os.makedirs(cache_dir, exist_ok=True)
-    out = os.path.join(cache_dir, f"{key}.m4a")
+    out = os.path.join(cache_dir, os.path.basename(out))
     lock = _get_build_lock(f"box:{out}")
     try:
         async with lock:
@@ -1104,8 +1104,8 @@ def carry_local_transcode(old_cache_path: str | None, path: str) -> None:
     while the browser was mid-way through decoding the MP3. Call with the path taken
     BEFORE the rewrite. Never raises."""
     try:
-        for opus in (False, True):
-            old = old_cache_path and os.path.splitext(old_cache_path)[0] + (".opus" if opus else ".mp3")
+        for opus in (0, 1, 2):
+            old = old_cache_path and os.path.splitext(old_cache_path)[0] + (".mp3", ".opus", ".m4a")[opus]
             new = local_transcode_cache_path(path, opus)
             if old and new and new != old and os.path.exists(old):
                 os.replace(old, new)
@@ -1114,7 +1114,7 @@ def carry_local_transcode(old_cache_path: str | None, path: str) -> None:
         pass
 
 
-def local_transcode_cached_path(path: str, opus: bool = False) -> str | None:
+def local_transcode_cached_path(path: str, opus: int = 0) -> str | None:
     """Return the ms-local-cache path for *path* IFF it already exists and is
     non-empty. Never builds, never awaits — safe to call from HEAD or the GET
     fast path to decide whether to serve the cached MP3 or fall through to
@@ -1125,7 +1125,7 @@ def local_transcode_cached_path(path: str, opus: bool = False) -> str | None:
     return None
 
 
-async def cache_local_transcode(path: str, bulk: bool = False, opus: bool = False) -> str | None:
+async def cache_local_transcode(path: str, bulk: bool = False, opus: int = 0) -> str | None:
     """Transcode a local non-MP3 file (e.g. FLAC) to a cached 320k MP3 and return
     its path. Mirrors cache_navidrome_stream: keyed by sha1(abspath + mtime) so a
     re-downloaded/re-tagged file re-transcodes, uses the per-target in-flight build
@@ -1135,6 +1135,9 @@ async def cache_local_transcode(path: str, bulk: bool = False, opus: bool = Fals
     `bulk` (offline downloads) builds into a small cache of its own: hundreds of tracks
     nobody is playing here must not push out the ones made ready for playback.
     `opus`: Opus 160k instead, half the size and quicker to make, for a client that plays it."""
+    if opus == 2:
+        return (None if is_opus(path) else local_transcode_cached_path(path, 2)) or await boxed(
+            path if is_opus(path) else await cache_local_transcode(path, bulk, 1), 2, bulk, source=path)
     ready = local_transcode_cached_path(path, opus) if bulk else None
     if ready:
         return ready

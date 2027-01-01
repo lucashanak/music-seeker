@@ -102,7 +102,7 @@ async def player_stream_head(name: str, artist: str = "", quality: str = "standa
             # otherwise report raw file (HEAD must never trigger/await a transcode).
             # Mirrors GET's raw pin so a renderer's HEAD and GET agree on which
             # representation (and therefore which Content-Length) it is getting.
-            cached = await player.boxed(player.local_transcode_cached_path(path, bool(opus)), opus)
+            cached = player.local_transcode_cached_path(path, opus)
             if cached and not player.raw_pinned(path, opus):
                 player.touch_cache_file(cached)
                 mime = _mime_for_path(cached)
@@ -445,12 +445,12 @@ async def player_stream(request: Request, name: str, artist: str = "", quality: 
             # may still be range-requesting its tail — swapping the shorter MP3 in
             # under that play 416s the remaining bytes and silences the track's
             # last stretch (see pin_raw_local in services/player.py).
-            cached = await player.boxed(player.local_transcode_cached_path(path, bool(opus)), opus)
+            cached = player.local_transcode_cached_path(path, opus)
             # A prefetch takes the whole file in one request and has the time: it waits for
             # the MP3 (~10 MB) rather than pull a 50-70 MB FLAC. The pin is about a playback
             # that goes on asking for ranges, which this never does.
             if wait and not _rng:
-                cached = cached or await player.boxed(await player.cache_local_transcode(path, opus=bool(opus)), opus)
+                cached = cached or await player.cache_local_transcode(path, opus=opus)
                 if cached:
                     player.touch_cache_file(cached)
                     return _ServedFile(cached, media_type=_mime_for_path(cached), headers=file_headers)
@@ -469,7 +469,7 @@ async def player_stream(request: Request, name: str, artist: str = "", quality: 
             # progressive+seekable, and `headers` (no long max-age) lets the next
             # play revalidate and pick up the cached MP3.
             if not cached:
-                t = asyncio.create_task(player.cache_local_transcode(path, opus=bool(opus)))
+                t = asyncio.create_task(player.cache_local_transcode(path, opus=opus))
                 _prewarm_tasks.add(t)
                 t.add_done_callback(_prewarm_tasks.discard)
             # Pin BEFORE responding so a concurrent request for the same path
@@ -539,7 +539,7 @@ async def _prewarm_track(track: dict, lossless: bool, opus: int = 0) -> None:
             if player.is_opus(path):
                 await player.boxed(await player.playable_file(path, bool(opus)), opus)
             elif player.wants_local_transcode(path) and not lossless:
-                await player.boxed(await player.cache_local_transcode(path, opus=bool(opus)), opus)
+                await player.cache_local_transcode(path, opus=opus)
     except Exception:
         # Pre-warm is best-effort: never surface errors.
         pass
