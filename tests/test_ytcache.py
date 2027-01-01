@@ -328,3 +328,26 @@ def test_a_very_long_title_fits_the_file_system(music, monkeypatch):
     _fake_download(monkeypatch)
     assert asyncio.run(downloader._download_track_ytdlp("Artist", "ř" * 300, "Album", "flac", username="u"))
     assert len(os.listdir(music / "u/Artist/Album")) == 1
+
+
+@pytest.mark.parametrize("behind", [True, False])
+def test_one_song_does_not_wait_for_its_analysis(music, monkeypatch, behind):
+    _fake_download(monkeypatch)
+    done = []
+
+    async def go():
+        gate = asyncio.Event()
+
+        async def slow(*a):
+            await gate.wait()
+            done.append(a[0])
+        monkeypatch.setattr(bpm, "analyze_and_tag", slow)
+        job = asyncio.create_task(downloader._download_track_ytdlp("Artist", "Song", "Album", "flac", username="u",
+                                                                  analyze_behind=behind))
+        await asyncio.wait([job], timeout=1)
+        assert job.done() is behind
+        gate.set()
+        await job
+        await asyncio.gather(*downloader._analyses)
+    asyncio.run(go())
+    assert done and done[0].endswith("Song.opus")

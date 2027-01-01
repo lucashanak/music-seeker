@@ -323,13 +323,27 @@ async def _fetch_original(artist: str, title: str, is_podcast: bool, work: str,
     return None
 
 
+_analyses: set = set()
+
+
+async def _analyze(path: str, title: str, artist: str) -> None:
+    """Tempo and energy into the cache and the file's tags. Optional: a failure changes nothing."""
+    try:
+        from app.services import bpm as bpm_service
+        await bpm_service.analyze_and_tag(path, title, artist)
+    except Exception:
+        pass
+
+
 async def _download_track_ytdlp(artist: str, title: str, album: str, fmt: str,
                                  image_url: str = "", is_podcast: bool = False,
-                                 username: str = "", played_as: tuple[str, str] | None = None) -> str:
+                                 username: str = "", played_as: tuple[str, str] | None = None,
+                                 analyze_behind: bool = False) -> str:
     """One track from YouTube into the library: its original audio, tagged. Audio the player
     has stored already is copied, nothing is downloaded. `fmt` "mp3" makes an MP3 320k of it;
     anything else keeps the original (a FLAC of it was ten times the size of the same sound).
     `played_as`: the (title, artist) the player knows the track by, when they differ.
+    `analyze_behind`: do not wait for the tempo analysis (it may queue for a minute).
     Returns what was saved ("Opus 118 kbps"), or "" when nothing was."""
     from app.services import mixes
     safe_artist = _sanitize(artist) or "Unknown Artist"
@@ -373,13 +387,11 @@ async def _download_track_ytdlp(artist: str, title: str, album: str, fmt: str,
     finally:
         await asyncio.to_thread(shutil.rmtree, work, True)
 
-    # Analyze BPM and write to file tags
-    try:
-        from app.services import bpm as bpm_service
-        await bpm_service.analyze_and_tag(final_file, title, artist)
-    except Exception:
-        pass  # BPM analysis is optional
-
+    task = asyncio.create_task(_analyze(final_file, title, artist))
+    _analyses.add(task)
+    task.add_done_callback(_analyses.discard)
+    if not analyze_behind:
+        await task
     return quality
 
 
@@ -447,7 +459,8 @@ async def _run_ytdlp(job: Job):
             played_as = (called, by)
         try:
             ok = await _download_track_ytdlp(artist, name, album, job.format, image, is_podcast=is_podcast,
-                                             username=job.username, played_as=played_as)
+                                             username=job.username, played_as=played_as,
+                                             analyze_behind=total == 1)
         except OSError as e:        # one track's trouble, not the whole playlist's
             logging.getLogger("musicseeker.downloader").warning("%s - %s: %s", artist, name, e)
             ok = ""
