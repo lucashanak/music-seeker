@@ -225,16 +225,17 @@ const _pick = (id, label, now, opts) => `<div class="setting-group"><label class
   <select class="setting-select" id="${id}">${opts.map(([v, t]) => _opt(v, now, t)).join('')}</select></div>`;
 const KIND = { playlist: 'Playlist', album: 'Album', track: 'Track', liked: 'Liked Songs', recent: 'Automatic' };
 
-const _q = (q) => ({ mp3: 'MP3 320k', opus: 'Opus 160k' }[q] || 'Original');
+// The small quality is called "mp3" in the marks, and is Opus where the app plays it.
+const _q = (q) => (q === 'original' ? 'Original' : q === 'opus' || _st.small === 'opus' ? 'Opus 160k' : 'MP3 320k');
 // An app older than automatic offline knows only `recent_gb`.
 const _auto = (s) => s.auto_gb !== undefined;
 
 function _pinRow(p) {
   const left = p.total - p.ready;
-  const why = left && p.error && p.failed ? ` · ${p.failed} failed: ${p.error}` : p.converting ? ` · ${p.converting} still ${_q(p.quality === 'mp3' ? 'original' : 'mp3')}` : '';
+  const why = left && p.error && p.failed ? ` · ${p.failed} failed: ${p.error}` : p.converting ? ` · ${p.converting} changing quality` : '';
   return `<div class="off-pin" data-kind="${escAttr(p.kind)}" data-id="${escAttr(p.id)}"><div class="off-pin-info"><div class="off-pin-name">${esc(p.name || KIND[p.kind])}</div>
     <div class="off-pin-meta">${esc(`${p.kind === 'recent' && _auto(_st.settings) ? 'What plays next and what you play often' : KIND[p.kind]} · ${_count(p)} ready · ${_q(p.quality)} · ${_size(p.bytes)}${why}`)}</div></div>
-    ${p.kind === 'recent' ? '' : `<select class="setting-select off-pin-q" aria-label="Quality of ${escAttr(p.name)}">${_opt('mp3', p.quality, 'MP3 320k')}${_opt('original', p.quality, 'Original')}</select>`}
+    ${p.kind === 'recent' ? '' : `<select class="setting-select off-pin-q" aria-label="Quality of ${escAttr(p.name)}">${_opt('mp3', p.quality, _q('mp3'))}${_opt('original', p.quality, 'Original')}</select>`}
     ${p.kind === 'recent' && !_auto(_st.settings) ? '' : `<button type="button" class="off-pin-x" aria-label="${p.kind === 'recent' ? 'Clear the automatic music' : `Remove ${escAttr(p.name)} from this device`}">${icon('trash')}</button>`}</div>`;
 }
 
@@ -264,7 +265,7 @@ function _paintSettings() {
     _drawn = pins;
     $('#offPins').innerHTML = _st.pins.map(_pinRow).join('');
     const can = ['mp3', 'original'].filter((q) => _others(q).length);
-    $('#offAll').innerHTML = !_st.pins.some((p) => p.kind !== 'recent') ? '' : `<p class="off-hint">MP3 320k takes about 10 MB a track, an original FLAC about three times as much.</p>
+    $('#offAll').innerHTML = !_st.pins.some((p) => p.kind !== 'recent') ? '' : `<p class="off-hint">${_q('mp3')} takes about ${_st.small === 'opus' ? 5 : 10} MB a track, an original FLAC about ${_st.small === 'opus' ? 'six' : 'three'} times as much.</p>
       <div class="off-all">${can.map((q) => `<button type="button" class="btn-check-new" data-off-all="${q}">Change all to ${_q(q)}</button>`).join('')}</div>`;
   }
   const opts = JSON.stringify([s, _st.forced]);
@@ -272,7 +273,7 @@ function _paintSettings() {
   if (host.dataset.sig !== opts) {
     host.dataset.sig = opts;
     const gb = (list) => list.map((n) => [n, `${n} GB`]);
-    host.innerHTML = _pick('offQuality', 'Quality for what you mark next', s.quality, [['mp3', 'MP3 320k'], ['original', 'Original file']])
+    host.innerHTML = _pick('offQuality', 'Quality for what you mark next', s.quality, [['mp3', _q('mp3')], ['original', 'Original file']])
       + (navigator.connection && navigator.connection.type ? _pick('offWifi', 'Download over', s.wifi_only, [['true', 'Wi-Fi only'], ['false', 'Wi-Fi and mobile data']]) : '')
       + (_auto(s) ? _pick('offAuto', 'Keep music here automatically', s.auto_gb, [[0, 'Off'], ...[1, 2, 5, 10, 20].map((n) => [n, `Up to ${n} GB`])])
         : _pick('offRecent', 'Also keep recently played music', s.recent_gb, [[0, 'No'], ...gb([1, 2, 5, 10, 20])]))
@@ -330,7 +331,7 @@ const _others = (q) => _st.pins.filter((p) => p.kind !== 'recent' && p.quality !
 async function _offerQuality(q) {
   const old = _others(q);
   if (!old.length) return;
-  const to = q === 'mp3' ? 'MP3 320k' : 'the original files';
+  const to = q === 'mp3' ? _q(q) : 'the original files';
   const what = old.length === 1 ? (old[0].name || KIND[old[0].kind]) : `${old.length} marked items`;
   if (!(await showConfirmModal(`Change ${what} to ${to} too?`, 'Tracks already stored are downloaded again one by one. Until then they keep playing as they are.', { okLabel: 'Change', danger: false }))) return;
   for (const p of old) await _post('pin', { kind: p.kind, id: p.id, name: p.name, quality: q });

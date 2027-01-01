@@ -48,6 +48,8 @@ fn faded(score: f64, then: i64, at: i64) -> f64 {
 
 pub struct Db {
     pub c: Connection,
+    /// What the small quality ("mp3" in the marks) really is on this device.
+    pub small: &'static str,
 }
 
 #[derive(Debug, Clone)]
@@ -111,7 +113,7 @@ impl Db {
         )?;
         // Since automatic offline: how often a track was played. Rows from before it were written for prefetched tracks as well.
         let _ = c.execute("ALTER TABLE recent ADD COLUMN score REAL DEFAULT 0.3", []);
-        Ok(Db { c })
+        Ok(Db { c, small: crate::auto::quality() })
     }
 
     // ── small values ──
@@ -225,11 +227,8 @@ impl Db {
         let done = (|| -> R<()> {
             self.c.execute("UPDATE tracks SET unref_at=COALESCE(unref_at,?) WHERE user=?", params![now(), user])?;
             for (i, (k, item, quality, auto)) in wanted.iter().enumerate() {
-                // What is here already is good enough for the automatic part: not fetched again only to be smaller.
-                let here: Option<String> = if !*auto { None } else {
-                    self.c.query_row("SELECT quality FROM tracks WHERE user=? AND tkey=? AND file IS NOT NULL AND quality IN ('mp3','opus')", [user, k.as_str()], |r| r.get(0)).optional()?
-                };
-                let quality = here.as_ref().unwrap_or(quality);
+                // An MP3 from before Opus is replaced this way: it plays until the new file is here.
+                let quality = if quality == "original" { "original" } else { self.small };
                 self.c.execute(
                     "INSERT INTO tracks(user,tkey,item,want,prio) VALUES(?,?,?,?,?)
                      ON CONFLICT(user,tkey) DO UPDATE SET item=excluded.item, unref_at=NULL,

@@ -66,6 +66,26 @@ fn the_higher_quality_wins_and_the_old_file_plays_meanwhile() {
 }
 
 #[test]
+fn stored_mp3s_become_opus_where_it_plays_and_play_meanwhile() {
+    let mut d = db();
+    d.pin("u", "playlist", "p", "p", "mp3").unwrap();
+    d.pin("u", "playlist", "o", "o", "original").unwrap();
+    d.set_pin_tracks("u", "playlist", "p", &[t("1", "one")]).unwrap();
+    d.set_pin_tracks("u", "playlist", "o", &[t("2", "two")]).unwrap();
+    d.refresh_wanted("u").unwrap();
+    have(&d, "one");
+    d.job_done("u", &tkey("two", "A"), "two.flac", "original", "audio/flac", 50);
+    assert!(d.next_jobs("u", 9).is_empty());
+    d.small = "opus";                       // the updated app
+    d.refresh_wanted("u").unwrap();
+    let j = d.next_jobs("u", 9);
+    assert_eq!((j.len(), j[0].name.as_str(), j[0].want.as_str()), (1, "one", "opus"));
+    assert_eq!(d.file("u", &tkey("one", "A")).unwrap().0, "one.mp3");
+    assert_eq!(d.job_done("u", &tkey("one", "A"), "one.opus", "opus", "audio/ogg", 5), Some("one.mp3".into()));
+    assert!(d.next_jobs("u", 9).is_empty());
+}
+
+#[test]
 fn one_missing_answer_does_not_unpin() {
     let d = db();
     d.pin("u", "playlist", "p", "p", "mp3").unwrap();
@@ -240,6 +260,7 @@ fn the_room_shrinks_for_marked_music_and_a_full_device() {
 #[test]
 fn the_automatic_part_waits_for_marked_music_and_leaves_at_once() {
     let mut d = db();
+    d.small = "opus";
     d.set_auto("u", "opus", &[t("1", "one"), t("2", "two")]).unwrap();
     d.pin("u", "playlist", "p", "p", "original").unwrap();
     d.set_pin_tracks("u", "playlist", "p", &[t("3", "three"), t("2", "two")]).unwrap();
@@ -247,9 +268,6 @@ fn the_automatic_part_waits_for_marked_music_and_leaves_at_once() {
     let jobs: Vec<_> = d.next_jobs("u", 9).into_iter().map(|j| (j.name, j.want, j.auto)).collect();
     assert_eq!(jobs, [("three".into(), "original".into(), false), ("two".into(), "original".into(), false), ("one".into(), "opus".to_string(), true)]);
     have(&d, "one"); have(&d, "three");
-    // An MP3 that is here is not fetched again only to be smaller.
-    d.refresh_wanted("u").unwrap();
-    assert!(d.next_jobs("u", 9).iter().all(|j| j.name != "one"));
     d.set_auto("u", "opus", &[]).unwrap();
     assert_eq!(d.purge("u"), vec!["one.mp3"]);
     assert!(d.file("u", &tkey("three", "A")).is_some());

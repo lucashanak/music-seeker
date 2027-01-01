@@ -130,6 +130,7 @@ try {
   await until(async () => { const p = (await st()).pins.find((x) => x.kind === 'track'); return p && p.ready === 1 && !p.converting; }, 30000);
   await page.locator('.off-pin[data-kind="recent"] .off-pin-x').click();
   await page.locator('.dlg button', { hasText: 'Clear' }).click();
+  check('marked in the small quality it is Opus too', /ogg/.test(await run(() => fetch('/__local/status').then((r) => r.json()).then((x) => x.small === 'opus' ? 'ogg' : ''))) && /Opus 160k/.test(await page.locator('.off-pin[data-kind="track"] .off-pin-meta').innerText()), await page.locator('#offPins').innerText());
   check('Clear leaves only what was marked', await until(async () => String(await files()) === 'Auto 5', 8000), await files());
   await page.locator('#offAuto').selectOption('0');
   await sleep(7000);

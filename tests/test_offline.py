@@ -256,4 +256,5 @@ def test_opus_is_its_own_file_and_never_from_the_mp3(monkeypatch, tmp_path):
     where["path"] = str(kept)
     player._url_cache.clear()
     assert _run(offline.audio_file("a", "b", "opus")) == (str(kept), "audio/ogg") and len(seen) == n
+    assert _run(offline.audio_file("a", "b", "original", True)) == (str(kept), "audio/ogg")
     assert _run(offline.audio_file("a", "b", "original"))[0].endswith(".mp3")

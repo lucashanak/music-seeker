@@ -118,7 +118,7 @@ impl App {
             .map(|(k, (got, all))| json!({"name": k.split('\u{1}').nth(1).unwrap_or(""), "got": got, "size": all})).collect();
         json!({
             "online": self.online(), "forced": self.forced.load(Ordering::Relaxed), "user": user, "server": self.cfg.server,
-            "settings": self.settings(), "pins": pins, "bytes": used, "free": fs4::available_space(&self.cfg.data_dir).unwrap_or(0),
+            "settings": self.settings(), "small": auto::quality(), "pins": pins, "bytes": used, "free": fs4::available_space(&self.cfg.data_dir).unwrap_or(0),
             "active": active, "problem": self.lock(&self.problem).clone(), "pending": pending,
             "notices": self.lock(&self.notices).clone(), "files": self.files_rev.load(Ordering::Relaxed), "ui": self.lock(&self.ui).clone(),
         })

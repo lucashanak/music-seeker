@@ -16,7 +16,7 @@ const AHEAD: usize = 50;
 const FRESH: usize = 50;
 pub const QUEUE: &str = "/api/player/queue";
 pub const NEWEST: &str = "/api/library/tracks?offset=0&limit=100";
-/// Opus only where the web view is Chromium: some WebKits say they play it and then do not.
+/// The small quality. Opus only where the web view is Chromium: some WebKits say they play it and then do not.
 /// MS_AUTO_OPUS is for the tests, which open the page of `ms-local` in Chromium.
 pub fn quality() -> &'static str {
     if cfg!(target_os = "android") || std::env::var_os("MS_AUTO_OPUS").is_some() { "opus" } else { "mp3" }
