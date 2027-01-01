@@ -82,7 +82,7 @@ _MIME = {".mp3": "audio/mpeg", ".flac": "audio/flac", ".m4a": "audio/mp4", ".aac
          ".opus": "audio/ogg", ".ogg": "audio/ogg", ".wav": "audio/wav"}
 
 
-async def audio_file(name: str, artist: str, quality: str, opus: bool = False) -> tuple[str, str]:
+async def audio_file(name: str, artist: str, quality: str, opus: int = 0) -> tuple[str, str]:
     try:
         result = await player.resolve_owned(name, artist)
     except Exception as e:
@@ -98,6 +98,7 @@ async def audio_file(name: str, artist: str, quality: str, opus: bool = False) -
                 source, path = path, await player.cache_local_transcode(path, bulk=True, opus=quality == "opus")
                 # Hundreds of these in a row: the page cache counts against the memory limit.
                 await asyncio.to_thread(drop_file_cache, source)
+            path = await player.boxed(path, opus, bulk=True)
         else:
             path = await player.cache_navidrome_stream(result["song_id"], lossless=original,
                                                        raw_ext=result.get("raw_ext"), ext=result.get("ext"))

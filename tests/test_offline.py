@@ -287,3 +287,30 @@ def test_playback_gets_opus_only_when_asked_and_a_tag_write_carries_both(monkeyp
     for opus, body in ((True, b"opus"), (False, b"mp3")):
         with open(player.local_transcode_cached_path(str(src), opus), "rb") as f:
             assert f.read() == body
+
+
+def test_webkit_gets_the_same_opus_in_an_mp4(monkeypatch, tmp_path):
+    import tempfile
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
+    src, runs = tmp_path / "a.opus", []
+    src.write_bytes(b"OggS")
+
+    class Proc:
+        returncode = 0
+
+        async def wait(self):
+            return 0
+
+    async def ffmpeg(*args, **kw):
+        runs.append(args)
+        with open(args[-1], "wb") as f:
+            f.write(b"mp4")
+        return Proc()
+    monkeypatch.setattr(player.asyncio, "create_subprocess_exec", ffmpeg)
+    out = _run(player.boxed(str(src), 2))
+    assert out.endswith(".m4a") and player.mime_for_path(out) == "audio/mp4"
+    assert _run(player.boxed(str(src), 2)) == out and len(runs) == 1
+    assert runs[0][runs[0].index("-c:a") + 1] == "copy"
+    for same in ((str(src), 1), (str(src), 0), (str(tmp_path / "a.mp3"), 2)):
+        assert _run(player.boxed(*same)) == same[0]
+    assert len(runs) == 1

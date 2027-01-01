@@ -946,11 +946,11 @@ async def cache_navidrome_stream(song_id: str, lossless: bool = False, raw_ext: 
 # starts more than RAW_PIN_SEC after the last raw byte was served.
 # A pin belongs to the clients of one format: those playing Opus and those playing MP3 ask
 # under different URLs, and one's cold start must not turn the other's running stream into FLAC.
-_raw_pins: dict[tuple[str, bool], float] = {}
+_raw_pins: dict[tuple[str, int], float] = {}
 RAW_PIN_SEC = 15 * 60  # comfortably longer than the longest single track
 
 
-def pin_raw_local(path: str, opus: bool = False) -> None:
+def pin_raw_local(path: str, opus: int = 0) -> None:
     """Mark *path* as currently being served raw (refreshes an existing pin)."""
     now = time.time()
     _raw_pins[(path, opus)] = now + RAW_PIN_SEC
@@ -960,10 +960,10 @@ def pin_raw_local(path: str, opus: bool = False) -> None:
                 _raw_pins.pop(p, None)
 
 
-def raw_pinned(path: str, opus: bool | None = None) -> bool:
+def raw_pinned(path: str, opus: int | None = None) -> bool:
     """True while *path* must keep being served raw (see pin_raw_local); None = to anybody."""
     now = time.time()
-    return any(_raw_pins.get((path, o), 0) > now for o in ((False, True) if opus is None else (opus,)))
+    return any(_raw_pins.get((path, o), 0) > now for o in ((0, 1, 2) if opus is None else (opus,)))
 
 
 def local_transcode_cache_path(path: str, opus: bool = False) -> str | None:
@@ -1024,6 +1024,49 @@ async def playable_file(path: str, opus: bool) -> str | None:
     _transcodes.add(task)
     task.add_done_callback(_transcodes.discard)
     return await asyncio.shield(task)
+
+
+async def boxed(path: str | None, opus: int, bulk: bool = False) -> str | None:
+    """`opus=2` (WebKit): the same Opus in an MP4 instead of Ogg, copied, not encoded again.
+    macOS only estimates the length of an Ogg and stops there: 1.5-6 s of the end were cut."""
+    if int(opus) != 2 or not path or not is_opus(path):
+        return path
+    import hashlib
+    try:
+        key = hashlib.sha1(f"{os.path.abspath(path)}{os.path.getmtime(path)}".encode()).hexdigest()
+    except OSError:
+        return None
+    cache_dir = os.path.join(tempfile.gettempdir(), "ms-offline-cache" if bulk else "ms-local-cache")
+    os.makedirs(cache_dir, exist_ok=True)
+    out = os.path.join(cache_dir, f"{key}.m4a")
+    lock = _get_build_lock(f"box:{out}")
+    try:
+        async with lock:
+            if os.path.exists(out) and os.path.getsize(out) > 0:
+                touch_cache_file(out)
+                return out
+            tmp, proc = f"{out}.tmp", None
+            try:
+                proc = await asyncio.create_subprocess_exec(
+                    "ffmpeg", "-v", "error", "-i", path, "-vn", "-c:a", "copy", "-map_metadata", "-1",
+                    "-fflags", "+bitexact", "-movflags", "+faststart", "-f", "mp4", "-y", tmp,
+                    stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+                await asyncio.wait_for(proc.wait(), timeout=120)
+                if proc.returncode == 0 and os.path.getsize(tmp) > 0:
+                    os.replace(tmp, out)
+                    evict_cache_dir(cache_dir, OFFLINE_CACHE_MAX_BYTES if bulk else LOCAL_CACHE_MAX_BYTES)
+                    return out
+            except (OSError, asyncio.TimeoutError) as e:
+                logger.warning("Opus to MP4 failed for %s: %s", path, e)
+            finally:
+                if proc is not None and proc.returncode is None:
+                    proc.kill()
+                    await proc.wait()
+                if os.path.exists(tmp):
+                    os.unlink(tmp)
+            return None
+    finally:
+        _release_build_lock(f"box:{out}")
 
 
 def sent_mime(res: dict) -> str:

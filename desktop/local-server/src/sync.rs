@@ -325,7 +325,8 @@ async fn fetch(app: &A, w: &Who, job: &Job) -> Result<(), (String, Option<i64>)>
     let have = tokio::fs::metadata(&part).await.map(|m| m.len()).unwrap_or(0);
     let etag = tokio::fs::read_to_string(&tag).await.unwrap_or_default();
     let q = |s: &str| percent_encoding::utf8_percent_encode(s, percent_encoding::NON_ALPHANUMERIC).to_string();
-    let mut r = call(app, w, Method::GET, &format!("/api/offline/audio?name={}&artist={}&quality={}{}", q(&job.name), q(&job.artist), job.want, if auto::quality() == "opus" { "&opus=1" } else { "" }), 3600)
+    let small = app.db().small;
+    let mut r = call(app, w, Method::GET, &format!("/api/offline/audio?name={}&artist={}&quality={}{}", q(&job.name), q(&job.artist), job.want, if small == "opus" { if cfg!(target_os = "android") { "&opus=1" } else { "&opus=2" } } else { "" }), 3600)
         .header("accept-encoding", "identity");
     if have > 0 && !etag.is_empty() { r = r.header("range", format!("bytes={have}-")).header("if-range", &etag); }
     let res = tokio::time::timeout(Duration::from_secs(180), r.send()).await.map_err(|_| ("connection".to_string(), None))?.map_err(conn)?;

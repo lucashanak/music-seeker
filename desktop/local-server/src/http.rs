@@ -531,7 +531,7 @@ async fn local(app: &A, path: &str, req: Request) -> Response {
         (true, "/__local/settings") => {
             let mut s = app.settings();
             for (k, x) in v.as_object().into_iter().flatten() { if s.get(k).is_some() { s[k] = x.clone(); } }
-            app.db().set("", "settings", &s.to_string());
+            { let mut d = app.db(); d.set("", "settings", &s.to_string()); if let Some(on) = s["opus"].as_bool() { d.plays_opus(on); } let _ = d.refresh_wanted(&user); }
             auto::refresh(app, &user);
             sync::purge(app, &user);
             app.resync.notify_one();

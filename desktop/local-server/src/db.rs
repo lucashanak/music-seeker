@@ -113,7 +113,13 @@ impl Db {
         )?;
         // Since automatic offline: how often a track was played. Rows from before it were written for prefetched tracks as well.
         let _ = c.execute("ALTER TABLE recent ADD COLUMN score REAL DEFAULT 0.3", []);
-        Ok(Db { c, small: crate::auto::quality() })
+        let mut d = Db { c, small: crate::auto::quality() };
+        let saved = d.get("", "settings").and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok());
+        if let Some(on) = saved.and_then(|s| s["opus"].as_bool()) { d.plays_opus(on); }
+        Ok(d)
+    }
+    pub fn plays_opus(&mut self, on: bool) {
+        self.small = if on { "opus" } else { "mp3" };
     }
 
     // ── small values ──

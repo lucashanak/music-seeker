@@ -16,10 +16,10 @@ const AHEAD: usize = 50;
 const FRESH: usize = 50;
 pub const QUEUE: &str = "/api/player/queue";
 pub const NEWEST: &str = "/api/library/tracks?offset=0&limit=100";
-/// The small quality. Opus only where the web view is Chromium: some WebKits say they play it and then do not.
-/// MS_AUTO_OPUS is for the tests, which open the page of `ms-local` in Chromium.
+/// The small quality until the page has tried whether this web view plays Ogg Opus (the setting
+/// `opus`): macOS before 15.4 does not.
 pub fn quality() -> &'static str {
-    if cfg!(target_os = "android") || std::env::var_os("MS_AUTO_OPUS").is_some() { "opus" } else { "mp3" }
+    if cfg!(target_os = "android") { "opus" } else { "mp3" }
 }
 
 fn is_track(t: &Value) -> bool {
@@ -120,7 +120,8 @@ pub fn refresh(app: &App, user: &str) {
     let tiers = [upcoming(&json(QUEUE), AHEAD), d.played(user, now()), fresh(&json(edits::LIKES), &json(NEWEST), since, FRESH), here];
     let room = room(&d, user, num("auto_gb"), num("max_gb"), free as i64, can_load);
     let rows = choose(&tiers, &known, &d.marked(user), room);
-    let _ = d.set_auto(user, quality(), &rows);
+    let small = d.small;
+    let _ = d.set_auto(user, small, &rows);
 }
 
 /// Did the saved queue change, or only the place in the playing track?

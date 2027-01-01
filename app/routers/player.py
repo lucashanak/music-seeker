@@ -59,11 +59,11 @@ async def _resolve_alive(name: str, artist: str) -> dict | None:
 _YT_HEADERS = {"X-Stream-Source": "youtube", "Cache-Control": "private, no-cache"}
 
 
-async def _youtube_file(result: dict, name: str, artist: str, opus: bool) -> str:
+async def _youtube_file(result: dict, name: str, artist: str, opus: int) -> str:
     """The file to send for a song from YouTube, fetched on the first play. 502 when it
     cannot be: the build has just been told no, asking again live would only add traffic."""
     path = await player.cache_youtube_stream(result, name, artist)
-    sent = await player.playable_file(path, opus) if path else None
+    sent = await player.boxed(await player.playable_file(path, bool(opus)), opus) if path else None
     if not sent:
         raise HTTPException(502, "Stream could not be fetched")
     player.touch_cache_file(path)           # also when its MP3 is what goes out
@@ -72,7 +72,7 @@ async def _youtube_file(result: dict, name: str, artist: str, opus: bool) -> str
 
 
 @router.head("/stream")
-async def player_stream_head(name: str, artist: str = "", quality: str = "standard", opus: int = 0,
+async def player_stream_head(name: str, artist: str = "", quality: str = "standard", opus: int = Query(0, ge=0, le=2),
                               user: dict = Depends(_stream_auth)):
     """HEAD request for DLNA renderers to check MIME type before fetching."""
     lossless = quality == "lossless"
@@ -81,9 +81,9 @@ async def player_stream_head(name: str, artist: str = "", quality: str = "standa
         raise HTTPException(404, "Could not resolve stream for this track")
     sent = None
     if result["source"] == "youtube":
-        sent = await _youtube_file(result, name, artist, bool(opus))
+        sent = await _youtube_file(result, name, artist, opus)
     elif result["source"] == "local" and player.is_opus(result["path"]):
-        sent = await player.playable_file(result["path"], bool(opus))
+        sent = await player.boxed(await player.playable_file(result["path"], bool(opus)), opus)
         if not sent:
             raise HTTPException(502, "Stream could not be prepared")
     if sent:
@@ -102,8 +102,8 @@ async def player_stream_head(name: str, artist: str = "", quality: str = "standa
             # otherwise report raw file (HEAD must never trigger/await a transcode).
             # Mirrors GET's raw pin so a renderer's HEAD and GET agree on which
             # representation (and therefore which Content-Length) it is getting.
-            cached = player.local_transcode_cached_path(path, bool(opus))
-            if cached and not player.raw_pinned(path, bool(opus)):
+            cached = await player.boxed(player.local_transcode_cached_path(path, bool(opus)), opus)
+            if cached and not player.raw_pinned(path, opus):
                 player.touch_cache_file(cached)
                 mime = _mime_for_path(cached)
                 headers["Content-Length"] = str(os.path.getsize(cached))
@@ -408,7 +408,7 @@ async def player_stream_duration(name: str, artist: str = "", quality: str = "st
 
 @router.get("/stream")
 async def player_stream(request: Request, name: str, artist: str = "", quality: str = "standard",
-                         progressive: int = 0, wait: int = 0, opus: int = 0,
+                         progressive: int = 0, wait: int = 0, opus: int = Query(0, ge=0, le=2),
                          user: dict = Depends(_stream_auth)):
     # A Range that does not start at 0 is a seek or a resumed download: it needs the
     # real file, never a from-the-top progressive body.
@@ -429,13 +429,13 @@ async def player_stream(request: Request, name: str, artist: str = "", quality: 
         if player.is_opus(path):
             # Never the raw file as a stopgap, as a cold FLAC gets below: who did not say
             # it plays Opus would get silence. One representation per URL either way.
-            sent = await player.playable_file(path, bool(opus))
+            sent = await player.boxed(await player.playable_file(path, bool(opus)), opus)
             if not sent:
                 raise HTTPException(502, "Stream could not be prepared")
             player.touch_cache_file(sent)
             return _ServedFile(sent, media_type=_mime_for_path(sent), headers=file_headers)
         is_mp3 = not player.wants_local_transcode(path)  # mp3 and other compact files: served raw
-        # For a client that says it plays Opus (`opus=1`) it is Opus 160k, half of that again.
+        # For a client that says it plays Opus (`opus=1`, `opus=2` = in an MP4) it is Opus 160k, half of that again.
         # Local FLAC is the only fat-blob path (Navidrome/YouTube are already 320k
         # MP3). Transcode non-mp3 local files to a cached 320k MP3 so prefetch blobs
         # shrink — unless lossless was requested (audiophile/DLNA path → raw FLAC).
@@ -445,16 +445,16 @@ async def player_stream(request: Request, name: str, artist: str = "", quality: 
             # may still be range-requesting its tail — swapping the shorter MP3 in
             # under that play 416s the remaining bytes and silences the track's
             # last stretch (see pin_raw_local in services/player.py).
-            cached = player.local_transcode_cached_path(path, bool(opus))
+            cached = await player.boxed(player.local_transcode_cached_path(path, bool(opus)), opus)
             # A prefetch takes the whole file in one request and has the time: it waits for
             # the MP3 (~10 MB) rather than pull a 50-70 MB FLAC. The pin is about a playback
             # that goes on asking for ranges, which this never does.
             if wait and not _rng:
-                cached = cached or await player.cache_local_transcode(path, opus=bool(opus))
+                cached = cached or await player.boxed(await player.cache_local_transcode(path, opus=bool(opus)), opus)
                 if cached:
                     player.touch_cache_file(cached)
                     return _ServedFile(cached, media_type=_mime_for_path(cached), headers=file_headers)
-            if cached and not player.raw_pinned(path, bool(opus)):
+            if cached and not player.raw_pinned(path, opus):
                 player.touch_cache_file(cached)
                 return _ServedFile(cached, media_type=_mime_for_path(cached), headers=file_headers)
             # Cold path: build the compact MP3 cache in the background (so a LATER
@@ -474,7 +474,7 @@ async def player_stream(request: Request, name: str, artist: str = "", quality: 
                 t.add_done_callback(_prewarm_tasks.discard)
             # Pin BEFORE responding so a concurrent request for the same path
             # cannot pick the MP3 while this one hands out raw byte offsets.
-            player.pin_raw_local(path, bool(opus))
+            player.pin_raw_local(path, opus)
             return FileResponse(path, media_type=_mime_for_path(path), headers=headers)
         mime = _mime_for_path(path)
         # FileResponse supports Range requests (required by Safari for duration/seek)
@@ -502,11 +502,11 @@ async def player_stream(request: Request, name: str, artist: str = "", quality: 
         return StreamingResponse(player.stream_navidrome(result["song_id"], lossless=lossless),
                                   media_type=mime, headers=headers)
     else:
-        sent = await _youtube_file(result, name, artist, bool(opus))
+        sent = await _youtube_file(result, name, artist, opus)
         return _MixServedFile(sent, media_type=_mime_for_path(sent), headers=_YT_HEADERS)
 
 
-async def _prewarm_track(track: dict, lossless: bool, opus: bool = False) -> None:
+async def _prewarm_track(track: dict, lossless: bool, opus: int = 0) -> None:
     """Best-effort: build the server stream cache for one upcoming track using
     the SAME resolution path as GET /stream. Never raises (swallows all errors)
     and never blocks playback — runs as fire-and-forget background work. The
@@ -530,23 +530,23 @@ async def _prewarm_track(track: dict, lossless: bool, opus: bool = False) -> Non
         elif source == "youtube":
             path = await player.cache_youtube_stream(result, name, artist)
             if path:
-                await player.playable_file(path, opus)
+                await player.boxed(await player.playable_file(path, bool(opus)), opus)
         elif source == "local":
             # Non-mp3 local files (FLAC) are transcoded to a cached 320k MP3 on
             # GET; warm it here (idempotent + locked) so the first track doesn't
             # pay a cold transcode on its first GET. mp3 files are already fast.
             path = result["path"]
             if player.is_opus(path):
-                await player.playable_file(path, opus)
+                await player.boxed(await player.playable_file(path, bool(opus)), opus)
             elif player.wants_local_transcode(path) and not lossless:
-                await player.cache_local_transcode(path, opus=opus)
+                await player.boxed(await player.cache_local_transcode(path, opus=bool(opus)), opus)
     except Exception:
         # Pre-warm is best-effort: never surface errors.
         pass
 
 
 @router.post("/prewarm")
-async def player_prewarm(req: PrewarmRequest, quality: str = "standard", opus: int = 0,
+async def player_prewarm(req: PrewarmRequest, quality: str = "standard", opus: int = Query(0, ge=0, le=2),
                           user: dict = Depends(bind_navidrome_creds)):
     """Pre-warm the server stream cache for the upcoming first track(s) so its
     first GET /stream pays no cold-start transcode latency. Fire-and-forget:
@@ -555,7 +555,7 @@ async def player_prewarm(req: PrewarmRequest, quality: str = "standard", opus: i
     lossless = quality == "lossless"
     tracks = (req.tracks or [])[:3]  # bounded to <=3
     for track in tracks:
-        t = asyncio.create_task(_prewarm_track(track, lossless, bool(opus)))
+        t = asyncio.create_task(_prewarm_track(track, lossless, opus))
         _prewarm_tasks.add(t)
         t.add_done_callback(_prewarm_tasks.discard)
     return JSONResponse(status_code=202, content={"status": "warming", "count": len(tracks)})

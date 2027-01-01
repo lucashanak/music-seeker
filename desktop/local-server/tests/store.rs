@@ -86,6 +86,18 @@ fn stored_mp3s_become_opus_where_it_plays_and_play_meanwhile() {
 }
 
 #[test]
+fn what_the_web_view_plays_survives_a_restart() {
+    let dir = std::env::temp_dir().join(format!("ms-opus-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let f = dir.join("o.db");
+    for (saved, small) in [(r#"{"opus":true}"#, "opus"), (r#"{"opus":false}"#, "mp3")] {
+        Db::open(&f).unwrap().set("", "settings", saved);
+        assert_eq!(Db::open(&f).unwrap().small, small);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn one_missing_answer_does_not_unpin() {
     let d = db();
     d.pin("u", "playlist", "p", "p", "mp3").unwrap();

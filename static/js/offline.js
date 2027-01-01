@@ -9,6 +9,7 @@ import { icon } from './icons.js';
 import { store } from './store.js';
 import * as state from './offlinestate.js';
 import { primeBpmCache } from './bpm.js';
+import { opusTried } from './prefetch.js';
 
 const LOCAL = typeof window !== 'undefined' ? window.__msLocal : null;
 let _st = null;            // the last status of the local server
@@ -370,12 +371,21 @@ function _onSettings(e) {
   else if (e.target.id === 'offForce') _try(_post('offline', { on: v === 'true' }));
 }
 
+/** What is stored here has to play here: the app keeps Opus or MP3 by what this web view really played. */
+async function _reportOpus() {
+  const plays = await opusTried;
+  if (plays === null) return;                    // it did not say: nothing is downloaded again for that
+  const { settings } = await (await fetch('/__local/status')).json();
+  if (typeof settings.opus === 'boolean' && settings.opus !== plays) await _post('settings', { opus: plays });
+}
+
 export function init() {
   if (!LOCAL) return;
   state.setLocal(true);
   _listen();
   _watchRows();
   _reportNet();
+  _reportOpus().catch(() => {});
   if (navigator.connection) navigator.connection.addEventListener('change', _reportNet);
   for (const ev of ['online', 'offline']) window.addEventListener(ev, _reportNet);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { _reportNet(); if (_es.readyState === 2) _listen(); } });

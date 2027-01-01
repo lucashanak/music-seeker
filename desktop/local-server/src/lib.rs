@@ -90,6 +90,7 @@ impl App {
     }
     pub(crate) fn settings(&self) -> Value {
         let mut v: Value = serde_json::from_str(DEFAULTS).unwrap_or_default();
+        v["opus"] = (auto::quality() == "opus").into();
         if let Some(saved) = self.db().get("", "settings").and_then(|s| serde_json::from_str::<Value>(&s).ok()) {
             for (k, x) in saved.as_object().into_iter().flatten() { v[k] = x.clone(); }
         }
@@ -118,7 +119,7 @@ impl App {
             .map(|(k, (got, all))| json!({"name": k.split('\u{1}').nth(1).unwrap_or(""), "got": got, "size": all})).collect();
         json!({
             "online": self.online(), "forced": self.forced.load(Ordering::Relaxed), "user": user, "server": self.cfg.server,
-            "settings": self.settings(), "small": auto::quality(), "pins": pins, "bytes": used, "free": fs4::available_space(&self.cfg.data_dir).unwrap_or(0),
+            "settings": self.settings(), "small": self.db().small, "pins": pins, "bytes": used, "free": fs4::available_space(&self.cfg.data_dir).unwrap_or(0),
             "active": active, "problem": self.lock(&self.problem).clone(), "pending": pending,
             "notices": self.lock(&self.notices).clone(), "files": self.files_rev.load(Ordering::Relaxed), "ui": self.lock(&self.ui).clone(),
         })

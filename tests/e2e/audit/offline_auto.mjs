@@ -31,7 +31,7 @@ const relay = net.createServer((c) => {
 await new Promise((r) => relay.listen(P + 9, '127.0.0.1', r));
 const cable = (on) => { up = on; if (!on) for (const s of socks) s.destroy(); };
 const dir = mkdtempSync(join(tmpdir(), 'ms-offa-'));
-const app = spawn(BIN, [`http://127.0.0.1:${P + 9}`, dir, String(P)], { stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, MS_AUTO_OPUS: '1' } });
+const app = spawn(BIN, [`http://127.0.0.1:${P + 9}`, dir, String(P)], { stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env } });
 const enter = await new Promise((r) => app.stdout.once('data', (b) => r(String(b).trim())));
 const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
 const page = await (await browser.newContext({ viewport: { width: 390, height: 844 } })).newPage();
@@ -69,8 +69,8 @@ try {
   await start([1, 2, 3, 4]);
   const all = await until(async () => { const f = await files(); return [1, 2, 3, 4].every((n) => f.includes('Auto ' + n)) && f; }, 60000);
   check('the queue comes to the device by itself', all, [await files(), await st()]);
-  check('as Opus files', readdirSync(join(dir, 'files')).filter((f) => f.endsWith('.opus')).length >= 4, readdirSync(join(dir, 'files')));
-  check('a standard stream is the stored one', /^206 audio\/ogg OggS/.test(await stream('standard')), await stream('standard'));
+  check('as Opus files', readdirSync(join(dir, 'files')).filter((f) => /\.m4a$/.test(f)).length >= 4, readdirSync(join(dir, 'files')));
+  check('a standard stream is the stored one', /^206 audio\/mp4 /.test(await stream('standard')), await stream('standard'));
   check('the DJ / classic deck plays', await until(async () => { const p = await play(); return p.t > 1 && !p.paused; }, 20000), await play());
 
   cable(false);
@@ -98,7 +98,7 @@ try {
   await until(async () => !(await st()).online, 30000);
   const middle = await stream('lossless', 'bytes=4000-4003');
   check('…and cut off, its middle is not taken from the Opus file', /^503/.test(middle), middle);
-  check('loaded anew it is', /OggS/.test(await stream('lossless')), await stream('lossless'));
+  check('loaded anew it is', /^206 audio\/mp4 /.test(await stream('lossless')), await stream('lossless'));
   cable(true);
   await until(async () => (await st()).online, 40000);
   const one = (await auto()).bytes / (await auto()).ready;

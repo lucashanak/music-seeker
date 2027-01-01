@@ -40,18 +40,30 @@ export function streamQuality() {
     || 'standard';
 }
 
-let _opus;
-/** "&opus=1" for a stream URL when this browser plays Ogg Opus, which is how songs from YouTube
- *  are stored. Without it the server sends an MP3 made from the same audio. Chromium and Firefox
- *  only: WebKit answers "maybe" in versions that then fail. */
+// 0.3 s of silence, Opus in an MP4.
+const _OPUS = 'AAAAHGZ0eXBpc29tAAACAGlzb21pc28ybXA0MQAAAw9tb292AAAAbG12aGQAAAAAAAAAAAAAAAAAALuAAAA4QAABAAABAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAACXnRyYWsAAABcdGtoZAAAAAMAAAAAAAAAAAAAAAEAAAAAAAA4QAAAAAAAAAAAAAAAAQEAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAACRlZHRzAAAAHGVsc3QAAAAAAAAAAQAAOEAAAAE4AAEAAAAAAdZtZGlhAAAAIG1kaGQAAAAAAAAAAAAAAAAAALuAAAA5eFXEAAAAAAAtaGRscgAAAAAAAAAAc291bgAAAAAAAAAAAAAAAFNvdW5kSGFuZGxlcgAAAAGBbWluZgAAABBzbWhkAAAAAAAAAAAAAAAkZGluZgAAABxkcmVmAAAAAAAAAAEAAAAMdXJsIAAAAAEAAAFFc3RibAAAAFtzdHNkAAAAAAAAAAEAAABLT3B1cwAAAAAAAAABAAAAAAAAAAAAAQAQAAAAALuAAAAAAAATZE9wcwABATgAALuAAAAAAAAAFGJ0cnQAAAAAAAAJ4wAACeMAAAAgc3R0cwAAAAAAAAACAAAADwAAA8AAAAABAAABOAAAABxzdHNjAAAAAAAAAAEAAAABAAAAEAAAAAEAAABUc3RzegAAAAAAAAAAAAAAEAAAAAcAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAUc3RjbwAAAAAAAAABAAADOwAAABpzZ3BkAQAAAHJvbGwAAAACAAAAAf/8AAAAJHNiZ3AAAAAAcm9sbAAAAAIAAAAEAAAAAAAAAAwAAAABAAAAPXVkdGEAAAA1bWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAbWRpcmFwcGwAAAAAAAAAAAAAAAAIaWxzdAAAAAhmcmVlAAAAaW1kYXQIC+S5oLyECAfGsw7GCAfGsw7GCAfGsw7GCAfGsw7GCAfGsw7GCAfGsw7GCAfGsw7GCAfGsw7GCAfGsw7GCAfGsw7GCAfGsw7GCAfGsw7GCAfGsw7GCAfGsw7GCAfGsw7G';
+let _opus = '';
+/** Does this browser play Opus? true / false, or null when it did not say. WebKit is tried on a real
+ *  file, and gets its Opus in an MP4 (opus=2): macOS cuts off the end of an Ogg. */
+export const opusTried = (async () => {
+  try {
+    const a = document.createElement('audio');
+    if (/Chrome\/|Chromium\/|Firefox\//.test(navigator.userAgent || '') && a.canPlayType('audio/ogg; codecs="opus"')) { _opus = '&opus=1'; return true; }
+    const url = URL.createObjectURL(new Blob([Uint8Array.from(atob(_OPUS), (c) => c.charCodeAt(0))], { type: 'audio/mp4' }));
+    const plays = await new Promise((done) => {
+      a.onloadedmetadata = () => done(a.duration > 0.1 && a.duration < 2 ? true : null);
+      a.onerror = () => done(false);
+      setTimeout(done, 10000, null);          // iOS loads nothing before a tap
+      a.muted = true; a.preload = 'auto'; a.src = url;
+    });
+    a.onerror = null; a.removeAttribute('src'); URL.revokeObjectURL(url);
+    if (plays) _opus = '&opus=2';
+    return plays;
+  } catch { return null; }
+})();
+/** "&opus=1" (or 2) for a stream URL when this browser plays Opus, which is how songs from YouTube
+ *  are stored. Without it the server sends an MP3 made from the same audio. */
 export function opusFlag() {
-  if (_opus === undefined) {
-    _opus = '';
-    try {
-      const ua = navigator.userAgent || '';
-      if (/Chrome\/|Chromium\/|Firefox\//.test(ua) && document.createElement('audio').canPlayType('audio/ogg; codecs="opus"')) _opus = '&opus=1';
-    } catch {}
-  }
   return _opus;
 }
 
