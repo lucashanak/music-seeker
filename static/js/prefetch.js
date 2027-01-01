@@ -1,6 +1,7 @@
 // prefetch.js — Prefetch upcoming tracks for smooth crossfade
 // 2 concurrent downloads, priority queue, progress tracking.
 
+import { askBpmAgain } from './bpm.js';
 import { store } from './store.js';
 import { onFetched, onBack, limited, isLocal, isStored } from './offlinestate.js';
 import { refreshStreamToken, streamToken } from './api.js';
@@ -440,6 +441,7 @@ async function _startFetch(entry) {
     if (controller.signal.aborted || _fetching.get(entry.key) !== state) { _processNext(); return; }
     _cache.set(entry.key, { blobUrl: URL.createObjectURL(blob), size: blob.size });
     state.progress = 100;
+    askBpmAgain(cleanName, cleanArtist);
     const done = _retries.get(entry.key);
     if (done) { clearTimeout(done.timer); _retries.delete(entry.key); }
   } catch (e) {

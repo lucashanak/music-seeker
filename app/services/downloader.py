@@ -267,7 +267,8 @@ def _quality(path: str) -> str:
     return f"{label} {round(os.path.getsize(path) * 8 / length / 1000)} kbps" if length else label
 
 
-async def _fetch_original(artist: str, title: str, is_podcast: bool, work: str) -> str | None:
+async def _fetch_original(artist: str, title: str, is_podcast: bool, work: str,
+                          played_as: tuple[str, str] | None = None) -> str | None:
     """One song's audio from YouTube into `work`, in the codec YouTube holds it in."""
     # For podcasts, just the episode title — adding the show makes queries too specific.
     query = title if is_podcast or not artist else f"{artist} {title}"
@@ -288,12 +289,14 @@ async def _fetch_original(artist: str, title: str, is_podcast: bool, work: str) 
                 return os.path.join(out, f)
         return None
 
-    bad = set() if is_podcast else ytcache.rejected(title, artist)
+    names = [] if is_podcast else [(title, artist)] + ([played_as] if played_as else [])
+    bad = set().union(*(ytcache.rejected(n, a) for n, a in names))
     seen = set()
     if not is_podcast:
         # The recording the player plays: the video it took, else YouTube Music's exact match.
         from app.services import player
-        for url in (player._watch_url(ytcache.video(title, artist)), await player._ytmusic_match(title, artist)):
+        for url in (*(player._watch_url(ytcache.video(n, a)) for n, a in names),
+                    await player._ytmusic_match(title, artist)):
             vid = (url or "").rsplit("=", 1)[-1]
             if url and vid not in bad and vid not in seen:
                 seen.add(vid)
@@ -334,6 +337,7 @@ async def _download_track_ytdlp(artist: str, title: str, album: str, fmt: str,
     out_dir = f"{base}/Podcasts/{safe_artist}" if is_podcast else f"{base}/{safe_artist}/{_sanitize(album) or 'Unknown Album'}"
     scratch = f"{MUSIC_DIR}/.yt-dl"         # the library's filesystem, hidden from it: the last step is a rename
     os.makedirs(scratch, exist_ok=True)
+    await asyncio.to_thread(mixes._drop_stale_scratch, scratch)
     work = tempfile.mkdtemp(dir=scratch)
     try:
         src = None
@@ -342,10 +346,13 @@ async def _download_track_ytdlp(artist: str, title: str, album: str, fmt: str,
             stored = await asyncio.to_thread(ytcache.find, n, a)
             if stored:
                 src = os.path.join(work, os.path.basename(stored))
-                await asyncio.to_thread(shutil.copyfile, stored, src)
-                break
+                try:
+                    await asyncio.to_thread(shutil.copyfile, stored, src)
+                    break
+                except FileNotFoundError:       # evicted or rejected this very moment
+                    src = None
         if not src:
-            src = await _fetch_original(artist, title, is_podcast, work)
+            src = await _fetch_original(artist, title, is_podcast, work, played_as)
             if not src:
                 return ""
             if not is_podcast:
@@ -359,7 +366,7 @@ async def _download_track_ytdlp(artist: str, title: str, album: str, fmt: str,
         quality = await asyncio.to_thread(_quality, src)
         await asyncio.to_thread(mixes.write_tags, src, {
             "title": title, "uploader": artist, "album": album, "album_artist": ""}, await _cover(image_url))
-        final_file = f"{out_dir}/{_sanitize(title) or 'Unknown'}.{src.rsplit('.', 1)[-1]}"
+        final_file = f"{out_dir}/{mixes.mix_basename(title or 'Unknown')}.{src.rsplit('.', 1)[-1]}"
         os.makedirs(out_dir, exist_ok=True)
         await asyncio.to_thread(mixes.release_page_cache, src)
         os.replace(src, final_file)
@@ -438,8 +445,12 @@ async def _run_ytdlp(job: Job):
         if job.type == "track" and " - " in job.title:
             by, _, called = job.title.partition(" - ")
             played_as = (called, by)
-        ok = await _download_track_ytdlp(artist, name, album, job.format, image, is_podcast=is_podcast,
-                                         username=job.username, played_as=played_as)
+        try:
+            ok = await _download_track_ytdlp(artist, name, album, job.format, image, is_podcast=is_podcast,
+                                             username=job.username, played_as=played_as)
+        except OSError as e:        # one track's trouble, not the whole playlist's
+            logging.getLogger("musicseeker.downloader").warning("%s - %s: %s", artist, name, e)
+            ok = ""
         if not ok:
             failed.append(f"{artist} - {name}")
         elif total == 1:

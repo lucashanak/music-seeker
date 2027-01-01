@@ -160,7 +160,7 @@ def test_a_song_whose_every_upload_is_gone_is_left_alone_for_a_day(monkeypatch):
     assert min(player._yt_failed.values()) - time.monotonic() > 23 * 3600
 
 
-@pytest.mark.parametrize("err", [b"ERROR: timed out", b"ERROR: This content isn't available, try again later. Video unavailable"])
+@pytest.mark.parametrize("err", [b"ERROR: timed out", b"ERROR: [youtube] x: Requested format is not available", b"ERROR: This content isn't available, try again later. Video unavailable"])
 def test_any_other_failure_is_asked_again_in_five_minutes(monkeypatch, err):
     _fake_ytdlp(monkeypatch, err)
     asyncio.run(player.resolve_stream("Song", "Artist"))

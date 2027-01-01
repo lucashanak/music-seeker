@@ -124,7 +124,6 @@ async def player_stream_head(name: str, artist: str = "", quality: str = "standa
         else:
             player.invalidate_cache(name, artist)
     headers["Content-Type"] = mime
-    from fastapi.responses import Response
     return Response(content=b"", headers=headers, media_type=mime)
 
 

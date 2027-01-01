@@ -1,8 +1,11 @@
 """Songs from YouTube: fetched once, kept as YouTube holds them, reused for the library."""
 import asyncio
+import functools
+import http.server
 import os
 import shutil
 import subprocess
+import threading
 
 import mutagen
 import pytest
@@ -87,11 +90,18 @@ def test_a_stored_song_plays_without_asking_youtube_even_while_it_refuses(music,
 @pytest.mark.parametrize("ext,codec,source", [("opus", "libopus", "webm"), ("m4a", "aac", "mp4")])
 def test_the_fetched_audio_is_copied_not_encoded(music, tmp_path, ext, codec, source):
     src = _tone(tmp_path / f"in.{source}", codec)
-    got = asyncio.run(player.cache_youtube_stream({"url": src, "ext": ext, "video": "V"}, "Song", "Artist"))
+    web = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(
+        http.server.SimpleHTTPRequestHandler, directory=str(tmp_path)))
+    threading.Thread(target=web.serve_forever, daemon=True).start()
+    try:
+        got = asyncio.run(player.cache_youtube_stream(
+            {"url": f"http://127.0.0.1:{web.server_port}/in.{source}", "ext": ext, "video": "V"}, "Song", "Artist"))
+    finally:
+        web.shutdown()
     assert got.endswith("." + ext) and _codec(got) == ("opus" if ext == "opus" else "aac")
-    packets = [subprocess.run(["ffmpeg", "-v", "error", "-i", p, "-map", "0:a", "-c", "copy", "-f", "md5" if ext == "m4a" else "data", "-"],
-                              capture_output=True).stdout for p in (src, got)]
-    assert packets[0] and (ext == "m4a" or packets[0] == packets[1])
+    sums = [subprocess.run(["ffmpeg", "-v", "error", "-i", p, "-map", "0:a", "-c", "copy", "-f", "streamhash", "-"],
+                           capture_output=True, text=True).stdout for p in (src, got)]
+    assert sums[0] and sums[0] == sums[1]
     assert ytcache.video("Song", "Artist") == "V"
 
 
@@ -257,3 +267,64 @@ def test_tempo_tags_reach_an_opus_file_but_never_the_store(music, tmp_path):
     before = open(stored, "rb").read()
     bpm.write_tags(stored, bpm=90)
     assert open(stored, "rb").read() == before
+
+
+def _build(monkeypatch, during):
+    async def spawn(*args, **kw):
+        open(args[-1], "wb").write(b"audio")
+        during()
+
+        class Proc:
+            returncode = 0
+
+            async def communicate(self):
+                return b"", b""
+        return Proc()
+    monkeypatch.setattr(player.asyncio, "create_subprocess_exec", spawn)
+    return asyncio.run(player.cache_youtube_stream({"url": "http://u", "ext": "opus", "video": "A"}, "Song", "Artist"))
+
+
+def test_a_version_rejected_while_it_is_fetched_is_not_stored(music, monkeypatch):
+    def reject():
+        ytcache.remember("Song", "Artist", "A")
+        ytcache.reject("Song", "Artist")
+    assert _build(monkeypatch, reject) is None
+    assert ytcache.find("Song", "Artist") is None
+
+
+def test_a_rejected_upload_still_plays_when_it_is_the_only_one(music, monkeypatch):
+    ytcache.remember("Song", "Artist", "A")
+    ytcache.reject("Song", "Artist")
+    assert _build(monkeypatch, lambda: None)
+
+
+def test_the_only_copy_stays_while_youtube_refuses(music):
+    os.makedirs(ytcache.folder())
+    open(ytcache.base("Song", "Artist") + ".opus", "wb").write(b"x")
+    player.note_youtube_rate_limit("429")
+    assert asyncio.run(player.wrong_version("Song", "Artist")) == "busy"
+    assert ytcache.find("Song", "Artist")
+
+
+def test_one_broken_track_does_not_end_the_playlist(music, monkeypatch):
+    from app.services.jobs import Job
+
+    async def one(artist, title, *a, **k):
+        if title == "bad":
+            raise OSError("File name too long")
+        return "Opus 118 kbps"
+
+    async def missing(*a, **k):
+        return None
+    monkeypatch.setattr(downloader, "_download_track_ytdlp", one)
+    monkeypatch.setattr(library, "find_song_id", missing)
+    job = Job(id="1", type="playlist", title="P", url="", method="yt-dlp", format="flac",
+              playlist_tracks=[{"name": n, "artist": "A", "image": "x"} for n in ("bad", "good")])
+    assert asyncio.run(downloader._run_ytdlp(job)) is True
+    assert "1 failures" in job.progress_text
+
+
+def test_a_very_long_title_fits_the_file_system(music, monkeypatch):
+    _fake_download(monkeypatch)
+    assert asyncio.run(downloader._download_track_ytdlp("Artist", "ř" * 300, "Album", "flac", username="u"))
+    assert len(os.listdir(music / "u/Artist/Album")) == 1
