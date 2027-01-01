@@ -51,10 +51,10 @@ async def _gone(pid):
 
 
 def test_no_more_than_the_cap_run_at_once(fake_ytdlp):
-    d = fake_ytdlp("touch run.$$; ls run.* | wc -l >> seen; sleep 0.3; rm run.$$; echo http://x/$$")
+    d = fake_ytdlp("touch run.$$; ls run.* | wc -l >> seen; sleep 0.3; rm run.$$; printf 'v\\topus\\thttp://x/%s\\n' $$")
 
     async def go():
-        return await asyncio.gather(*(player._ytdlp_url(f"t{i}", 20) for i in range(10)))
+        return await asyncio.gather(*(player._ytdlp_audio(f"t{i}", 20) for i in range(10)))
     urls = asyncio.run(go())
     assert all(urls)
     assert max(int(n) for n in (d / "seen").read_text().split()) <= player.YT_EXTRACT_PARALLEL
@@ -65,7 +65,7 @@ def test_a_timeout_kills_the_child_too(fake_ytdlp):
 
     async def go():
         t0 = asyncio.get_running_loop().time()
-        assert await player._ytdlp_url("t", 1.5) is None
+        assert await player._ytdlp_audio("t", 1.5) is None
         assert asyncio.get_running_loop().time() - t0 < 10     # a live child held the pipes for its whole life
         assert await _gone(await _child(d))
     asyncio.run(go())
@@ -75,7 +75,7 @@ def test_a_cancelled_request_kills_it_and_frees_the_slot(fake_ytdlp):
     d = fake_ytdlp(SLOW)
 
     async def go():
-        task = asyncio.create_task(player._ytdlp_url("t", 30))
+        task = asyncio.create_task(player._ytdlp_audio("t", 30))
         pid = await _child(d)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):

@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import shutil
+import subprocess
 import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -15,9 +16,9 @@ from pathlib import Path
 
 import httpx
 
-from app.services import library
+from app.services import library, ytcache
 from app.services.analysis_process import AnalysisFailed, AnalysisProcess
-from app.services.player import (find_track_file, is_audio_response,
+from app.services.player import (audio_duration, find_track_file, is_audio_response,
                                  local_transcode_cache_path, carry_local_transcode, evict_cache_dir, BPM_CACHE_MAX_BYTES,
                                  cache_navidrome_stream, raw_pinned)
 from audio_analysis.dsp import (BPM_ALGO_VERSION, CAMELOT_MAP, FEATURE_VERSION,  # noqa: F401
@@ -225,14 +226,43 @@ def _run_analysis(kind: str, *args) -> dict:
     return analysis.run(kind, *args, background=background)
 
 
+DECODE_MAX_SECONDS = 20 * 60       # a longer AAC file is a set: a WAV of it is half a gigabyte
+
+
+@contextlib.contextmanager
+def _readable(file_path: str):
+    """A file libsndfile opens: the file itself, or a WAV of an AAC one for the time of the
+    analysis. Opus, FLAC and MP3 need none."""
+    if not file_path.lower().endswith((".m4a", ".aac", ".mp4")):
+        yield file_path
+        return
+    length = audio_duration(file_path)
+    if not length or length > DECODE_MAX_SECONDS:
+        raise AnalysisFailed("AAC file too long to analyse, or of unknown length")
+    fd, wav = tempfile.mkstemp(prefix="ms-bpm-", suffix=".wav")
+    os.close(fd)
+    try:
+        done = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", file_path, "-vn", wav],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
+        if done.returncode != 0:
+            raise AnalysisFailed("AAC file could not be decoded")
+        yield wav
+    except subprocess.TimeoutExpired as e:
+        raise AnalysisFailed("AAC decoding took too long") from e
+    finally:
+        os.unlink(wav)
+
+
 def analyze_bpm(file_path: str) -> dict:
     """The full analysis (audio_analysis.dsp.analyze_bpm), in the analysis process."""
-    return _run_analysis("full", file_path)
+    with _readable(file_path) as path:
+        return _run_analysis("full", path)
 
 
 def compute_features_only(file_path: str, bpm=None) -> dict:
     """The feature backfill (audio_analysis.dsp.compute_features_only), likewise."""
-    return _run_analysis("features", file_path, bpm)
+    with _readable(file_path) as path:
+        return _run_analysis("features", path, bpm)
 
 
 def _needs_features(entry: dict) -> bool:
@@ -257,6 +287,8 @@ def _served_to_player(file_path: str) -> bool:
     rewriting it, which is what protects those."""
     if raw_pinned(file_path):
         return True
+    if ytcache.holds(file_path):            # the original as YouTube gave it, played by everyone
+        return True
     nav_dir = os.path.realpath(os.path.join(tempfile.gettempdir(), "ms-nav-cache"))
     return os.path.realpath(file_path).startswith(nav_dir + os.sep)
 
@@ -267,6 +299,9 @@ def _open_tags(file_path: str):
         if file_path.endswith(".flac"):
             from mutagen.flac import FLAC
             return FLAC(file_path), "flac"
+        elif file_path.endswith(".opus"):
+            from mutagen.oggopus import OggOpus
+            return OggOpus(file_path), "flac"       # the same Vorbis comments
         elif file_path.endswith(".mp3"):
             from mutagen.easyid3 import EasyID3
             try:
@@ -704,7 +739,7 @@ async def _get_audio_file(song_id: str, name: str, artist: str) -> str | None:
         return local
 
     if not library.NAVIDROME_PASSWORD or not song_id:
-        return None
+        return await asyncio.to_thread(ytcache.find, name, artist)
 
     # Reuse the player's shared Navidrome stream cache (ms-nav-cache/{song_id}.mp3)
     # instead of pulling a second original-FLAC copy. Lossy 320k MP3 is transparent
@@ -1025,6 +1060,12 @@ def get_cached_bpm(name: str, artist: str) -> dict | None:
 
 def get_all_cached() -> dict:
     return dict(_bpm_cache)
+
+
+async def forget(name: str, artist: str) -> None:
+    """Drop what was measured: it belongs to another recording."""
+    if _bpm_cache.pop(_cache_key(name, artist), None) is not None:
+        await _save_cache_async()
 
 
 async def analyze_and_tag(file_path: str, name: str, artist: str) -> dict | None:

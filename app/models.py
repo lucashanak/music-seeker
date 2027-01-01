@@ -166,6 +166,11 @@ class DeleteAlbumRequest(BaseModel):
     album: str
 
 
+class TrackRef(BaseModel):
+    name: str
+    artist: str = ""
+
+
 class PrewarmRequest(BaseModel):
     tracks: list[dict] = []  # [{name, artist, id}], bounded to <=3 server-side
 

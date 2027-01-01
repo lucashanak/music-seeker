@@ -39,6 +39,21 @@ export function streamQuality() {
     || 'standard';
 }
 
+let _opus;
+/** "&opus=1" for a stream URL when this browser plays Ogg Opus, which is how songs from YouTube
+ *  are stored. Without it the server sends an MP3 made from the same audio. Chromium and Firefox
+ *  only: WebKit answers "maybe" in versions that then fail. */
+export function opusFlag() {
+  if (_opus === undefined) {
+    _opus = '';
+    try {
+      const ua = navigator.userAgent || '';
+      if (/Chrome\/|Chromium\/|Firefox\//.test(ua) && document.createElement('audio').canPlayType('audio/ogg; codecs="opus"')) _opus = '&opus=1';
+    } catch {}
+  }
+  return _opus;
+}
+
 let _paused = false;
 export function pausePrefetch() { _paused = true; }
 /** Abort all in-progress prefetch downloads to free bandwidth for the playing track. */
@@ -120,6 +135,15 @@ function _key(name, artist, id) {
 export function getCachedUrl(name, artist, id) {
   const entry = _cache.get(_key(name, artist, id));
   return entry ? entry.blobUrl : null;
+}
+
+/** Forget one track's download: the server holds another recording of it now. */
+export function dropCached(name, artist, id) {
+  for (const key of new Set([_key(name, artist, id), _key(name, artist)])) {
+    const state = _fetching.get(key);
+    if (state) { try { state.controller.abort(); } catch (e) {} _fetching.delete(key); }
+    _cache.delete(key);          // not revoked: a deck may still be playing it
+  }
 }
 
 /** If track is currently being prefetched, wait for it (max 10s). Returns blob URL or null. */
@@ -348,7 +372,7 @@ async function _startFetch(entry) {
   try {
     const cleanName = _decodeEntities(entry.item.name || '');
     const cleanArtist = _decodeEntities(entry.item.artist || '');
-    const url = () => `${_bulk()}/api/player/stream?${new URLSearchParams({ name: cleanName, artist: cleanArtist, token: streamToken() })}&quality=${streamQuality()}&wait=1`;
+    const url = () => `${_bulk()}/api/player/stream?${new URLSearchParams({ name: cleanName, artist: cleanArtist, token: streamToken() })}&quality=${streamQuality()}${opusFlag()}&wait=1`;
     // Plain fetch, not apiFetch. The stream endpoint authenticates by the token in the
     // URL, and a 401 here means THAT token expired — apiFetch reads every 401 as "the
     // session is over", logs the user out and reloads the page: the music stopped

@@ -21,6 +21,9 @@ import { isLiked, toggleLike } from './likes.js';
 import { icon } from './icons.js';
 import { cueAvailable, previewFromUi } from './cuemini.js';
 import { shouldAsk, askReplace } from './partylock.js';
+import { dropCached } from './prefetch.js';
+import { forgetBpm } from './bpm.js';
+import { castState } from './cast.js';
 
 const LONG_PRESS_MS = 480;
 const MOVE_THRESHOLD = 10; // px
@@ -242,6 +245,24 @@ function _pushRadio(actions, it) {
   });
 }
 
+/** The server forgets the stored YouTube audio of this track and takes another upload next time.
+ *  The playing row starts again at once, on this device only. */
+async function _findAnotherVersion(it, queueIndex) {
+  let status;
+  try {
+    ({ status } = await apiJson('/api/player/wrong-version', { method: 'POST', body: { name: it.name, artist: it.artist || '' } }));
+  } catch { showToast('Could not change the version', true); return; }
+  if (status === 'library') { showToast('This track plays from your library, not from YouTube', true); return; }
+  if (status !== 'rejected') { showToast('Play the track first, then you can ask for another version', true); return; }
+  dropCached(it.name, it.artist || '', it.id);
+  forgetBpm(it.name, it.artist || '');
+  const eng = playerModuleNow();
+  const playing = eng && queueIndex !== undefined && queueIndex === store.playerIndex
+    && !eng.playingRec() && !store.remoteTarget && !castState.active;
+  showToast(playing ? 'Looking for another version…' : 'The next play uses another version');
+  if (playing) eng.loadAndPlay();
+}
+
 // ── Standard action set per item-type ──
 //
 // item: object with at least {name, artist, type?, id?, album?}
@@ -424,6 +445,14 @@ export function buildActionsFor(item, type, context = {}) {
         const opener = _menuOpener;
         openClipCutter(it, opener);
       },
+    });
+  }
+
+  // ── Another recording plays (YouTube picked the wrong upload) ──
+  if (isTracklike && it.type !== 'episode' && type !== 'episode' && it.name && !it.mix_url && !(context.inLibrary || it.inLibrary)) {
+    actions.push({
+      label: 'Wrong version? Find another', icon: icon('radio'),
+      onClick: () => _findAnotherVersion(it, type === 'queue-track' && !context.remote ? context.queueIndex : undefined),
     });
   }
 

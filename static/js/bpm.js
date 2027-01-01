@@ -139,6 +139,9 @@ export function isBpmUnavailable(name, artist) {
 
 /** Forget every "not downloaded" answer; called when a download finishes, since the
  *  job does not say which track it brought in. */
+/** One track's tempo, measured on a recording that has been replaced. */
+export function forgetBpm(name, artist) { delete _cache[_key(name, artist)]; _notOwned.delete(_key(name, artist)); }
+
 export function forgetBpmUnavailable() { _notOwned.clear(); }
 
 /** Fetch and cache BPM/DJ data for a single track. Triggers server analysis if needed. */

@@ -217,6 +217,8 @@ function updateOptionGroups() {
   $$('#formatGroup .option-btn').forEach(b => {
     b.classList.toggle('selected', b.dataset.value === store.selectedFormat);
     b.style.display = allowedFormats.includes(b.dataset.value) ? '' : 'none';
+    // YouTube holds no lossless audio: its own file is saved as it is.
+    if (b.dataset.value === 'flac') b.textContent = store.selectedMethod === 'yt-dlp' ? 'Original' : 'FLAC';
   });
   $('#formatSection').style.display = (store.selectedMethod === 'yt-dlp' || store.selectedMethod === 'slskd') ? '' : 'none';
   const hintEl = $('#modalMethodHint');

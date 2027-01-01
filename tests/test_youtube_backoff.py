@@ -154,6 +154,19 @@ def test_an_unavailable_upload_still_tries_the_others(monkeypatch):
     assert len(asked) == 5
 
 
+def test_a_song_whose_every_upload_is_gone_is_left_alone_for_a_day(monkeypatch):
+    _fake_ytdlp(monkeypatch, b"ERROR: [youtube] x: Video unavailable")
+    asyncio.run(player.resolve_stream("Song", "Artist"))
+    assert min(player._yt_failed.values()) - time.monotonic() > 23 * 3600
+
+
+@pytest.mark.parametrize("err", [b"ERROR: timed out", b"ERROR: This content isn't available, try again later. Video unavailable"])
+def test_any_other_failure_is_asked_again_in_five_minutes(monkeypatch, err):
+    _fake_ytdlp(monkeypatch, err)
+    asyncio.run(player.resolve_stream("Song", "Artist"))
+    assert max(player._yt_failed.values()) - time.monotonic() <= player.YT_FAIL_TTL
+
+
 def test_an_age_restricted_upload_is_not_a_rate_limit(monkeypatch):
     asked = _fake_ytdlp(monkeypatch, b"ERROR: [youtube] x: Sign in to confirm your age. This video may be inappropriate")
     assert asyncio.run(player.resolve_stream("Song", "Artist")) is None
@@ -195,6 +208,6 @@ def test_a_fresh_address_that_answers_403_is_tried_again(monkeypatch, tmp_path, 
                 return b"", b"Server returned 403 Forbidden (access denied)" if bad else b""
         return Proc()
     monkeypatch.setattr(player.asyncio, "create_subprocess_exec", spawn)
-    got = asyncio.run(player.cache_youtube_stream("https://u", "Song", "Artist", "320k"))
+    got = asyncio.run(player.cache_youtube_stream({"url": "https://u", "ext": "opus"}, "Song", "Artist"))
     assert bool(got) is ok
     assert len(runs) == min(refusals + 1, 3)

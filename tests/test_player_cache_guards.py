@@ -126,7 +126,7 @@ def test_youtube_timeout_kills_ffmpeg_and_removes_tmp(tmp, monkeypatch):
         return await real_wait_for(aw, 0.01)
     monkeypatch.setattr(player.asyncio, "wait_for", quick_wait_for)
 
-    assert asyncio.run(player.cache_youtube_stream("http://u", "n", "a")) is None
+    assert asyncio.run(player.cache_youtube_stream({"url": "http://u", "ext": "opus"}, "n", "a")) is None
     assert proc.killed
     assert os.listdir(tmp / "ms-yt-cache") == []
 
@@ -191,7 +191,7 @@ def _run_yt(monkeypatch, err):
         open(args[-1], "wb").write(b"x" * 50000)
         return _DoneProc(err)
     monkeypatch.setattr(player.asyncio, "create_subprocess_exec", fake_exec)
-    return asyncio.run(player.cache_youtube_stream("http://u", "Song", "Artist"))
+    return asyncio.run(player.cache_youtube_stream({"url": "http://u", "ext": "opus"}, "Song", "Artist"))
 
 
 def test_truncated_youtube_download_is_not_cached(tmp, monkeypatch):

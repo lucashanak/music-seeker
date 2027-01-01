@@ -8,9 +8,7 @@ import asyncio
 import os
 import unicodedata
 
-import pytest
-
-from app.services import player
+from app.services import player, ytcache
 
 
 NFC_NAME = "Divoká"
@@ -23,8 +21,7 @@ def test_the_two_spellings_of_a_title_are_one_cache_key():
 
 
 def test_the_two_spellings_are_one_downloaded_file():
-    assert (player._yt_cache_path(NFD_NAME, "Vesna", "192k")
-            == player._yt_cache_path(NFC_NAME, "Vesna", "192k"))
+    assert ytcache.base(NFD_NAME, "Vesna") == ytcache.base(NFC_NAME, "Vesna")
 
 
 def test_a_decomposed_title_is_folded_before_anything_looks_for_it(monkeypatch):
@@ -42,26 +39,14 @@ def test_a_decomposed_title_is_folded_before_anything_looks_for_it(monkeypatch):
     assert seen == [NFC_NAME]
 
 
-def test_a_bitrate_we_do_not_have_still_finds_the_one_we_do(tmp_path, monkeypatch):
-    monkeypatch.setattr(player.tempfile, "gettempdir", lambda: str(tmp_path))
-    os.makedirs(tmp_path / "ms-yt-cache", exist_ok=True)
-    have = player._yt_cache_path("Moravo", "Vesna", "192k")
-    with open(have, "wb") as f:
-        f.write(b"audio")
-
-    assert player.youtube_cache_path("Moravo", "Vesna", "320k") == have
-    assert player.youtube_cache_path("Moravo", "Vesna", "192k") == have
-
-
-def test_nothing_downloaded_means_nothing_to_offer(tmp_path, monkeypatch):
-    monkeypatch.setattr(player.tempfile, "gettempdir", lambda: str(tmp_path))
-    os.makedirs(tmp_path / "ms-yt-cache", exist_ok=True)
-    assert player.youtube_cache_path("Podzim", "Vesna") is None
-
-
 def test_an_empty_cache_file_is_not_offered(tmp_path, monkeypatch):
     """A download killed half-way leaves a zero-byte file; serving it is silence."""
-    monkeypatch.setattr(player.tempfile, "gettempdir", lambda: str(tmp_path))
-    os.makedirs(tmp_path / "ms-yt-cache", exist_ok=True)
-    open(player._yt_cache_path("Podzim", "Vesna", "192k"), "wb").close()
-    assert player.youtube_cache_path("Podzim", "Vesna") is None
+    monkeypatch.setattr(ytcache.tempfile, "gettempdir", lambda: str(tmp_path))
+    os.makedirs(ytcache.folder())
+    assert ytcache.find("Podzim", "Vesna") is None
+    path = ytcache.base("Podzim", "Vesna") + ".opus"
+    open(path, "wb").close()
+    assert ytcache.find("Podzim", "Vesna") is None
+    with open(path, "wb") as f:
+        f.write(b"audio")
+    assert ytcache.find("Podzim", "Vesna") == path

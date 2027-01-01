@@ -5,7 +5,7 @@ from contextlib import nullcontext
 from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
 
-from app.services import auth, bpm, library, mixes
+from app.services import auth, bpm, library, mixes, ytcache
 from app.dependencies import bind_navidrome_creds
 
 # Router-level so it cannot be forgotten on a new endpoint: every handler here
@@ -101,12 +101,15 @@ async def get_track_bpm(
             return cached
 
     # Ownership is decided here, on the server, with the same two sources the
-    # analysis itself uses (Navidrome id, local file). A track with neither is
+    # analysis itself uses (Navidrome id, local file), plus the stored YouTube audio of a
+    # track nobody downloaded. A track with none of them is
     # answered with 200 {"owned": false} and no work is started. A song_id sent
     # by the client is NOT trusted for this decision: it would skip both lookups.
     # force=true bypasses the negative memory, so a track downloaded within the
     # TTL can still be analysed on demand.
-    if not force and not cached and _is_known_not_owned(name, artist):
+    # The stored audio is looked for before the negative memory: it may have landed since.
+    stored = await asyncio.to_thread(ytcache.find, name, artist)
+    if not force and not cached and not stored and _is_known_not_owned(name, artist):
         return _not_owned_response(name, artist)
 
     # A downloaded DJ mix is owned but never analysed: an hour of audio whose tempo
@@ -116,7 +119,7 @@ async def get_track_bpm(
 
     song_id = await library.find_song_id(name, artist) or ""
 
-    if not song_id:
+    if not song_id and not stored:
         # find_track_file walks the music directory — keep it off the event loop.
         local = await asyncio.to_thread(bpm.find_track_file, name, artist)
         if not local:

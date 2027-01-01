@@ -14,7 +14,7 @@ from pathlib import Path
 
 import httpx
 
-from app.services import library, ytpick
+from app.services import library, ytpick, ytcache
 
 logger = logging.getLogger("musicseeker.player")
 
@@ -41,6 +41,7 @@ _URL_CACHE_MAX = 500  # bound memory — keys derive from user-supplied track/ar
 # Both only ever skip the YouTube fallback — a local file or a Navidrome song is found
 # before either is consulted, so a download landing mid-cool-down plays at once.
 YT_FAIL_TTL = 300.0        # how long one track's failure is remembered
+YT_GONE_TTL = 24 * 3600.0  # ... when YouTube itself says every upload of it is unavailable
 YT_FAIL_MAX = 500          # bound: keys come from user-supplied names
 YT_COOLDOWN = 300.0        # how long we stay off YouTube after a rate-limit answer
 _yt_failed: dict[str, float] = {}
@@ -88,19 +89,18 @@ def _yt_recently_failed(key: str) -> bool:
     return True
 
 
-def _note_yt_failure(key: str) -> None:
+def _note_yt_failure(key: str, ttl: float | None = None) -> None:
     now = time.monotonic()
     if len(_yt_failed) >= YT_FAIL_MAX:
         for k in [k for k, exp in _yt_failed.items() if exp <= now]:
             del _yt_failed[k]
         while _yt_failed and len(_yt_failed) >= YT_FAIL_MAX:
             _yt_failed.pop(next(iter(_yt_failed)))
-    _yt_failed[key] = now + YT_FAIL_TTL
+    _yt_failed[key] = now + (YT_FAIL_TTL if ttl is None else ttl)
 
 # On-disk temp cache size caps (bytes). Files are evicted oldest-first by mtime
 # once a cache dir exceeds its cap, except files touched within EVICT_RECENCY_SEC.
 NAV_CACHE_MAX_BYTES = 2 * 1024 * 1024 * 1024   # ms-nav-cache (transcoded MP3 / FLAC)
-YT_CACHE_MAX_BYTES = 2 * 1024 * 1024 * 1024    # ms-yt-cache (YouTube audio)
 BPM_CACHE_MAX_BYTES = 2 * 1024 * 1024 * 1024   # ms-bpm-cache (FLAC for BPM analysis)
 LOCAL_CACHE_MAX_BYTES = 2 * 1024 * 1024 * 1024  # ms-local-cache (transcoded local FLAC→MP3)
 OFFLINE_CACHE_MAX_BYTES = 200 * 1024 * 1024  # ms-offline-cache: each file is fetched once and forgotten
@@ -411,10 +411,21 @@ async def resolve_stream(name: str, artist: str) -> dict | None:
         _cache_put(key, result)
         return result
 
+    # Already fetched from YouTube once: no lookup at all, also while YouTube refuses us.
+    stored = await asyncio.to_thread(ytcache.find, name, artist)
+    if stored:
+        result = {"source": "youtube", "path": stored}
+        _cache_put(key, result)
+        return result
+
     # Fall back to YouTube — unless asking again is known to be pointless right now.
     if youtube_rate_limited() or _yt_recently_failed(key):
         return None
-    result = await _resolve_youtube(name, artist)
+    try:
+        result = await _resolve_youtube(name, artist)
+    except NotOnYouTube:
+        _note_yt_failure(key, YT_GONE_TTL)
+        return None
     if result:
         _cache_put(key, result)
         return result
@@ -490,8 +501,16 @@ def _kill_group(proc) -> None:
         pass
 
 
-async def _ytdlp_url(target: str, timeout: float) -> str | None:
-    """Direct audio URL for one video (or search expression), or None.
+class NotOnYouTube(Exception):
+    """Every upload found for a song is gone, by YouTube's own word (not a refusal of us)."""
+
+
+_GONE = ("video unavailable", "not available", "private video", "has been removed", "no longer available")
+
+
+async def _ytdlp_audio(target: str, timeout: float, gone: list | None = None) -> dict | None:
+    """{"url", "ext", "video"} of the original audio of one video (or search expression), or
+    None. An upload YouTube calls unavailable is added to `gone`.
 
     With no URL, what yt-dlp said is noted: YouTube can answer the search and refuse
     only the extraction (429 / "not a bot"), and that has to start the cool-down too.
@@ -506,7 +525,7 @@ async def _ytdlp_url(target: str, timeout: float) -> str | None:
         return None
     try:
         proc = await asyncio.create_subprocess_exec(
-            "yt-dlp", "-f", "bestaudio", "--print", "url", "-i",
+            "yt-dlp", "-f", ytcache.FORMAT, "--print", "%(id)s\t%(acodec)s\t%(url)s", "-i",
             "--no-playlist", target,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
@@ -523,10 +542,15 @@ async def _ytdlp_url(target: str, timeout: float) -> str | None:
     finally:
         _yt_extract_slots.release()
     for line in (stdout or b"").decode(errors="replace").splitlines():
-        url = line.strip()
+        video, _, rest = line.strip().partition("\t")
+        acodec, _, url = rest.partition("\t")
         if url.startswith("http"):
-            return url
-    _note_ytdlp_stderr(f"extract {target[:80]}", (stderr or b"").decode(errors="replace"))
+            return {"url": url, "ext": ytcache.ext_of(acodec), "video": video}
+    err = (stderr or b"").decode(errors="replace")
+    _note_ytdlp_stderr(f"extract {target[:80]}", err)
+    low = err.lower()
+    if gone is not None and "try again" not in low and any(m in low for m in _GONE):
+        gone.append(target)
     return None
 
 
@@ -549,7 +573,7 @@ async def _ytmusic_match(name: str, artist: str) -> str | None:
     except Exception as e:
         logger.warning("YouTube Music lookup failed: %s", repr(e)[:200])
         return None
-    return f"https://www.youtube.com/watch?v={video_id}" if video_id else None
+    return _watch_url(video_id)
 
 
 async def _resolve_youtube(name: str, artist: str) -> dict | None:
@@ -567,39 +591,59 @@ async def _resolve_youtube(name: str, artist: str) -> dict | None:
     """
     query = f"{artist} {name}" if artist else name
     deadline = time.monotonic() + YT_RESOLVE_DEADLINE
+    bad = ytcache.rejected(name, artist)
+    gone: list = []
+    tried = 0
+
+    async def attempt(url: str, timeout: float) -> dict | None:
+        nonlocal tried
+        tried += 1
+        got = await _ytdlp_audio(url, timeout, gone)
+        return {"source": "youtube", **got} if got else None
+
     try:
-        # YouTube Music knows songs, not videos: an exact title + artist match there is the
-        # recording itself. The plain search below often has it nowhere in its first five.
-        exact = await _ytmusic_match(name, artist)
-        if exact:
-            url = await _ytdlp_url(exact, YT_EXTRACT_TIMEOUT)
-            if url:
-                return {"source": "youtube", "url": url}
+        # The video this song came from last time (its audio was evicted since), then
+        # YouTube Music: it knows songs, not videos, and an exact title + artist match there
+        # is the recording itself. The plain search often has it nowhere in its first five.
+        known = ytcache.video(name, artist)
+        for find in (lambda: _watch_url(known), lambda: _ytmusic_match(name, artist)):
+            url = find()
+            url = url if isinstance(url, (str, type(None))) else await url
+            if not url or url.rsplit("=", 1)[-1] in bad:
+                continue
+            got = await attempt(url, YT_EXTRACT_TIMEOUT)
+            if got:
+                return got
             if youtube_rate_limited():
                 return None
         candidates = await ytpick.search(
             query, limit=5, timeout=min(YT_SEARCH_TIMEOUT, YT_RESOLVE_DEADLINE),
             on_stderr=lambda err: _note_ytdlp_stderr(f"search {query[:60]}", err),
         )
-        for cand in ytpick.rank(ytpick.drop_long(candidates, query), query):
+        ranked = ytcache.last_choice(ytpick.rank(ytpick.drop_long(candidates, query), query), bad)
+        for cand in ranked:
             left = deadline - time.monotonic()
             if left <= 1 or youtube_rate_limited():
-                break           # refused: the other uploads would only be refused too
-            url = await _ytdlp_url(cand["url"], min(YT_EXTRACT_TIMEOUT, left))
-            if url:
-                return {"source": "youtube", "url": url}
+                return None     # refused: the other uploads would only be refused too
+            got = await attempt(cand["url"], min(YT_EXTRACT_TIMEOUT, left))
+            if got:
+                return got
         if not candidates and not youtube_rate_limited():
             # The search itself failed (yt-dlp change, network hiccup). Fall back
             # to letting yt-dlp search and extract in one go — no title ranking,
             # but better than reporting the track unplayable.
             left = deadline - time.monotonic()
             if left > 1:
-                url = await _ytdlp_url(f"ytsearch5:{query}", left)
-                if url:
-                    return {"source": "youtube", "url": url}
-        return None
+                return await attempt(f"ytsearch5:{query}", left)
     except Exception:
         return None
+    if ranked and len(gone) == tried:
+        raise NotOnYouTube(query)
+    return None
+
+
+def _watch_url(video_id: str) -> str | None:
+    return f"https://www.youtube.com/watch?v={video_id}" if video_id else None
 
 
 async def stream_local_file(file_path: str):
@@ -669,7 +713,7 @@ def nav_ext(song: dict) -> str | None:
 # These originals are fetched with format=raw into <id>.raw.<ext> (the same file the
 # deck's raw path uses for mp3/m4a/aac: the same bytes) and served with their own type.
 # Anything else (flac, unknown, no suffix) keeps the old <id>.flac.
-_NAV_LOSSLESS_RAW_EXT = {"mp3", "m4a", "mp4", "aac", "opus", "ogg", "oga", "wav", "aif", "aiff"}
+_NAV_LOSSLESS_RAW_EXT = {"mp3", "m4a", "mp4", "aac", "wav", "aif", "aiff"}
 
 _EXT_MIME = {"flac": "audio/flac", "opus": "audio/ogg", "ogg": "audio/ogg", "oga": "audio/ogg",
              "m4a": "audio/mp4", "mp4": "audio/mp4", "aac": "audio/aac", "wav": "audio/wav",
@@ -694,7 +738,8 @@ def nav_cache_target(song_id: str, lossless: bool = False, raw_ext: str | None =
     `ext` is the song's own suffix (resolve_stream's `ext`); only a lossless request
     reads it. A lossless target depends on nothing on disk, so it never changes."""
     cache_dir = os.path.join(tempfile.gettempdir(), "ms-nav-cache")
-    if lossless:
+    # Opus goes out as MP3 also when the original is asked for: receivers refuse it.
+    if lossless and not is_opus(f"x.{ext or raw_ext}"):
         orig = ext or raw_ext
         if orig in _NAV_LOSSLESS_RAW_EXT:
             return (os.path.join(cache_dir, f"{song_id}.raw.{orig}"),
@@ -960,6 +1005,22 @@ def _is_alac(path: str) -> bool:
         return False
 
 
+def is_opus(path: str) -> bool:
+    return path.lower().endswith((".opus", ".ogg", ".oga"))
+
+
+async def playable_file(path: str, opus: bool) -> str | None:
+    """The file to send for *path*: itself, or the MP3 made from it for a client that did not
+    say it plays Ogg Opus (`opus=1`): WebKit, a receiver, a page older than this."""
+    return path if opus or not is_opus(path) else await cache_local_transcode(path)
+
+
+def sent_mime(res: dict) -> str:
+    """Content-Type a cast (lossless, no `opus=1`) gets for a local or YouTube resolution."""
+    path = res.get("path") or f"x.{res.get('ext') or 'mp3'}"
+    return "audio/mpeg" if is_opus(path) else mime_for_path(path)
+
+
 def wants_local_transcode(path: str) -> bool:
     ext = path.rsplit(".", 1)[-1].lower() if "." in path else ""
     if ext not in _SERVE_RAW_EXT:
@@ -1095,57 +1156,6 @@ async def stream_navidrome(song_id: str, lossless: bool = False):
                 yield chunk
 
 
-async def stream_youtube(youtube_url: str, bitrate: str = "192k"):
-    """Transcode YouTube audio to MP3 via ffmpeg and yield chunks."""
-    proc = await asyncio.create_subprocess_exec(
-        "ffmpeg", "-reconnect", "1", "-reconnect_streamed", "1",
-        "-i", youtube_url,
-        "-f", "mp3", "-ab", bitrate, "-vn",
-        "-y", "pipe:1",
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL,
-    )
-    try:
-        while True:
-            chunk = await proc.stdout.read(8192)
-            if not chunk:
-                break
-            yield chunk
-    finally:
-        if proc.returncode is None:
-            proc.kill()
-        await proc.wait()
-
-
-def _yt_cache_path(name: str, artist: str, bitrate: str) -> str:
-    """Where this track's downloaded YouTube audio lives. Depends only on the track,
-    never on the video we resolved it to — which is what lets us find it again when
-    resolution is not available."""
-    import tempfile, hashlib
-    cache_dir = os.path.join(tempfile.gettempdir(), "ms-yt-cache")
-    key = hashlib.md5(f"{nfc(artist)}:{nfc(name)}".lower().encode()).hexdigest()[:12]
-    suffix = "hq" if bitrate != "192k" else ""
-    return os.path.join(cache_dir, f"{key}{suffix}.mp3")
-
-
-def youtube_cache_path(name: str, artist: str, bitrate: str = "192k") -> str | None:
-    """A playable file for this track that we already downloaded, or None.
-
-    Resolution fails for reasons that have nothing to do with the track — YouTube
-    throttling us is the measured one. Having told the user a track is unavailable
-    while its audio sits in our own cache is a worse answer than the slightly wrong
-    bitrate, so the other bitrate counts as a hit too.
-    """
-    for rate in (bitrate, "320k" if bitrate == "192k" else "192k"):
-        path = _yt_cache_path(name, artist, rate)
-        try:
-            if os.path.exists(path) and os.path.getsize(path) > 0:
-                return path
-        except OSError:
-            continue
-    return None
-
-
 _FF_DURATION = re.compile(r"Duration:\s*(\d+):(\d\d):(\d\d(?:\.\d+)?)")
 _FF_TIME = re.compile(r"time=\s*(\d+):(\d\d):(\d\d(?:\.\d+)?)")
 
@@ -1178,44 +1188,66 @@ def ffmpeg_cut_short(stderr_text: str) -> tuple[float, float] | None:
 
 # A freshly extracted address can answer 403 for the first seconds and then work: measured
 # 2026-12-24, refused at +0 s and served in full at +4 s. Giving up at once was a 502.
-YT_403_WAITS = (4.0, 6.0)
+# Short steps first: on 2027-01-01 one address answered 0.5 s after two refusals.
+YT_403_WAITS = (1.0, 2.0, 3.0, 4.0)
+
+# The audio is copied, not encoded (a 4.7 MB song took 0.7 s). MP3 only for a codec that is
+# neither Opus nor AAC.
+_YT_OUT = {"opus": ["-c:a", "copy", "-f", "ogg"],
+           "m4a": ["-c:a", "copy", "-movflags", "+faststart", "-f", "mp4"],
+           "mp3": ["-c:a", "libmp3lame", "-b:a", "320k", "-f", "mp3"]}
 
 
-async def cache_youtube_stream(youtube_url: str, name: str, artist: str, bitrate: str = "192k") -> str | None:
-    """Download YouTube audio to temp file via ffmpeg. Returns file path."""
-    cache_dir = os.path.join(tempfile.gettempdir(), "ms-yt-cache")
+YT_FETCH_TIMEOUT = 120
+
+
+def _settle_youtube_file(path: str) -> None:
+    """Give the page cache back (the memory limit counts it) and keep the store under its cap."""
+    from app.services import mixes
+    mixes.release_page_cache(path)
+    ytcache.evict()
+
+
+async def cache_youtube_stream(src: dict, name: str, artist: str) -> str | None:
+    """Store a resolved song's original audio (services/ytcache.py). Returns the file."""
+    stored = ytcache.find(name, artist)
+    if stored:
+        return stored
+    if not src.get("url"):
+        return None
+    cache_dir = ytcache.folder()
     os.makedirs(cache_dir, exist_ok=True)
     try:
         os.chmod(cache_dir, 0o700)  # keep cached audio private to the app user
     except OSError:
         pass
-    cache_path = _yt_cache_path(name, artist, bitrate)
-    if os.path.exists(cache_path) and os.path.getsize(cache_path) > 0:
-        return cache_path
+    ext = src.get("ext") if src.get("ext") in _YT_OUT else "mp3"
+    cache_path = f"{ytcache.base(name, artist)}.{ext}"
     # Serialize per-target so a concurrent pre-warm + stream GET don't both
     # download/transcode. Re-check existence inside the lock (double-checked
     # locking): the second caller reuses the first build's result.
-    lock_key = f"yt:{cache_path}"
+    lock_key = f"yt:{ytcache.base(name, artist)}"
     lock = _get_build_lock(lock_key)
     try:
         async with lock:
-            if os.path.exists(cache_path) and os.path.getsize(cache_path) > 0:
-                return cache_path
+            stored = ytcache.find(name, artist)
+            if stored:
+                return stored
             proc = None
             try:
                 for wait in (*YT_403_WAITS, None):
                     _fresh_tmp(cache_path + ".tmp")
                     proc = await asyncio.create_subprocess_exec(
                         "ffmpeg", "-reconnect", "1", "-reconnect_streamed", "1",
-                        "-i", youtube_url,
-                        "-f", "mp3", "-ab", bitrate, "-vn",
+                        "-i", src["url"],
+                        "-map", "0:a:0", *_YT_OUT[ext],
                         "-y", cache_path + ".tmp",
                         stdout=asyncio.subprocess.DEVNULL,
                         stderr=asyncio.subprocess.PIPE,
                     )
                     # communicate(), not wait(): the log is read as it is written, so a
                     # chatty ffmpeg can never block on a full pipe.
-                    _, err_b = await asyncio.wait_for(proc.communicate(), timeout=120)
+                    _, err_b = await asyncio.wait_for(proc.communicate(), timeout=YT_FETCH_TIMEOUT)
                     err = (err_b or b"").decode("utf-8", "replace").replace("\r", "\n")
                     if proc.returncode == 0 or "403 Forbidden" not in err or wait is None:
                         break
@@ -1223,7 +1255,8 @@ async def cache_youtube_stream(youtube_url: str, name: str, artist: str, bitrate
                 cut = ffmpeg_cut_short(err) if proc.returncode == 0 else None
                 if proc.returncode == 0 and not cut and os.path.exists(cache_path + ".tmp"):
                     os.rename(cache_path + ".tmp", cache_path)
-                    evict_cache_dir(cache_dir, YT_CACHE_MAX_BYTES)
+                    ytcache.remember(name, artist, src.get("video") or "")
+                    await asyncio.to_thread(_settle_youtube_file, cache_path)
                     return cache_path
                 if cut:
                     logger.warning("YouTube download of %r cut short: %.0fs of %.0fs — not caching",
@@ -1269,6 +1302,30 @@ def invalidate_cache(name: str, artist: str):
     """Remove a cached URL (e.g. on stream error for re-resolution)."""
     key = _cache_key(nfc(name), nfc(artist))  # resolve_stream stores under the folded spelling
     _url_cache.pop(key, None)
+
+
+async def wrong_version(name: str, artist: str) -> str:
+    """The listener says the recording is another one. "library" = it does not come from
+    YouTube's store, nothing was done; "unknown" = nothing stored; else "rejected"."""
+    name, artist = nfc(name), nfc(artist)
+    if await asyncio.to_thread(_resolve_local_file, name, artist) or await _resolve_navidrome(name, artist):
+        return "library"
+    mp3 = None
+    path = ytcache.find(name, artist)
+    if path:
+        mp3 = local_transcode_cached_path(path)
+    hit = _url_cache.get(_cache_key(name, artist))
+    if hit and hit[0].get("video"):
+        ytcache.remember(name, artist, hit[0]["video"])
+    done = await asyncio.to_thread(ytcache.reject, name, artist)
+    if mp3:
+        try:
+            os.unlink(mp3)
+        except OSError:
+            pass
+    invalidate_cache(name, artist)
+    _yt_failed.pop(_cache_key(name, artist), None)
+    return "rejected" if done else "unknown"
 
 
 def forget_dead_youtube(name: str, artist: str) -> None:

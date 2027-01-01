@@ -2,6 +2,7 @@
 // Maintains a single Navidrome playlist per (user, device) used as the active
 // playback context. Queue mutations write through to this playlist.
 
+import { streamQuality, opusFlag } from './prefetch.js';
 import { store } from './store.js';
 import { apiJson } from './api.js';
 import { showToast } from './utils.js';
@@ -111,7 +112,7 @@ function _prewarmFirst() {
   try {
     const first = store.playerQueue && store.playerQueue[store.playerIndex];
     if (!first || first.mix_url) return;   // a streamed mix has no title to warm
-    apiJson('/api/player/prewarm', {
+    apiJson(`/api/player/prewarm?quality=${streamQuality()}${opusFlag()}`, {
       method: 'POST',
       body: { tracks: [{ name: first.name, artist: first.artist, id: first.id }] },
     }).catch(() => {});

@@ -10,7 +10,7 @@ from collections import deque
 from fastapi import APIRouter, HTTPException, Depends, Query, Request
 from fastapi.responses import StreamingResponse, FileResponse, JSONResponse, Response
 
-from app.models import QueueState, AddToQueueRequest, RecommendationRequest, PrewarmRequest
+from app.models import QueueState, AddToQueueRequest, RecommendationRequest, PrewarmRequest, TrackRef
 from app.services import auth, mixes, player, radio, mix_stream, settings as app_settings
 from app.dependencies import _stream_auth, _get_device_id, bind_navidrome_creds
 
@@ -47,30 +47,49 @@ async def _resolve_alive(name: str, artist: str) -> dict | None:
     forgotten and resolved afresh — once. Otherwise the 4 h URL cache keeps handing
     out the dead path and FileResponse turns it into a 500."""
     result = await player.resolve_stream(name, artist)
-    if result and result["source"] == "local" and not os.path.exists(result["path"]):
+    if result and result.get("path") and not os.path.exists(result["path"]):
         player.invalidate_cache(name, artist)
         result = await player.resolve_stream(name, artist)
-        if result and result["source"] == "local" and not os.path.exists(result["path"]):
+        if result and result.get("path") and not os.path.exists(result["path"]):
             return None
     return result
 
 
+# Another upload may replace it ("Wrong version"), so the browser asks each time.
+_YT_HEADERS = {"X-Stream-Source": "youtube", "Cache-Control": "private, no-cache"}
+
+
+async def _youtube_file(result: dict, name: str, artist: str, opus: bool) -> str:
+    """The file to send for a song from YouTube, fetched on the first play. 502 when it
+    cannot be: the build has just been told no, asking again live would only add traffic."""
+    path = await player.cache_youtube_stream(result, name, artist)
+    sent = await player.playable_file(path, opus) if path else None
+    if not sent:
+        raise HTTPException(502, "Stream could not be fetched")
+    player.touch_cache_file(path)           # also when its MP3 is what goes out
+    player.touch_cache_file(sent)
+    return sent
+
+
 @router.head("/stream")
-async def player_stream_head(name: str, artist: str = "", quality: str = "standard",
+async def player_stream_head(name: str, artist: str = "", quality: str = "standard", opus: int = 0,
                               user: dict = Depends(_stream_auth)):
     """HEAD request for DLNA renderers to check MIME type before fetching."""
     lossless = quality == "lossless"
     result = await _resolve_alive(name, artist)
     if not result:
-        cached = player.youtube_cache_path(name, artist, "320k" if lossless else "192k")
-        if not cached:
-            raise HTTPException(404, "Could not resolve stream for this track")
-        from fastapi.responses import Response
-        player.touch_cache_file(cached)
-        return Response(content=b"", media_type="audio/mpeg", headers={
-            "X-Stream-Source": "youtube-cache", "Accept-Ranges": "bytes",
-            "Content-Length": str(os.path.getsize(cached)), "Content-Type": "audio/mpeg",
-        })
+        raise HTTPException(404, "Could not resolve stream for this track")
+    sent = None
+    if result["source"] == "youtube":
+        sent = await _youtube_file(result, name, artist, bool(opus))
+    elif result["source"] == "local" and player.is_opus(result["path"]):
+        sent = await player.playable_file(result["path"], bool(opus))
+        if not sent:
+            raise HTTPException(502, "Stream could not be prepared")
+    if sent:
+        return Response(content=b"", media_type=_mime_for_path(sent), headers={
+            "X-Stream-Source": result["source"], "Accept-Ranges": "bytes",
+            "Content-Length": str(os.path.getsize(sent))})
     mime = "audio/mpeg"
     headers = {"X-Stream-Source": result["source"], "Accept-Ranges": "bytes"}
     if result["source"] == "local":
@@ -383,14 +402,15 @@ async def player_stream_duration(name: str, artist: str = "", quality: str = "st
     elif result and result["source"] == "local":
         path = result["path"] if os.path.exists(result["path"]) else None
     elif result is None or result["source"] == "youtube":
-        path = player.youtube_cache_path(name, artist, "320k" if lossless else "192k")
+        path = player.ytcache.find(name, artist)
     dur = await asyncio.to_thread(player.audio_duration, path) if path else None
     return {"ready": bool(dur), "duration": dur}
 
 
 @router.get("/stream")
 async def player_stream(request: Request, name: str, artist: str = "", quality: str = "standard",
-                         progressive: int = 0, wait: int = 0, user: dict = Depends(_stream_auth)):
+                         progressive: int = 0, wait: int = 0, opus: int = 0,
+                         user: dict = Depends(_stream_auth)):
     # A Range that does not start at 0 is a seek or a resumed download: it needs the
     # real file, never a from-the-top progressive body.
     _rng = (request.headers.get("range") or "").replace(" ", "").lower()
@@ -398,15 +418,6 @@ async def player_stream(request: Request, name: str, artist: str = "", quality: 
     lossless = quality == "lossless"
     result = await _resolve_alive(name, artist)
     if not result:
-        # Resolution fails for reasons that have nothing to do with this track — a
-        # YouTube lookup refused because we asked too often is the measured one. If we
-        # already downloaded this track's audio, play that rather than report it gone.
-        cached = player.youtube_cache_path(name, artist, "320k" if lossless else "192k")
-        if cached:
-            player.touch_cache_file(cached)
-            return _ServedFile(cached, media_type="audio/mpeg",
-                                headers={"X-Stream-Source": "youtube-cache",
-                                         "Cache-Control": "private, max-age=86400"})
         raise HTTPException(404, "Could not resolve stream for this track")
     source = result["source"]
     headers = {"X-Stream-Source": source}
@@ -416,6 +427,14 @@ async def player_stream(request: Request, name: str, artist: str = "", quality: 
     file_headers = {**headers, "Cache-Control": "private, max-age=86400"}
     if source == "local":
         path = result["path"]
+        if player.is_opus(path):
+            # Never the raw file as a stopgap, as a cold FLAC gets below: who did not say
+            # it plays Opus would get silence. One representation per URL either way.
+            sent = await player.playable_file(path, bool(opus))
+            if not sent:
+                raise HTTPException(502, "Stream could not be prepared")
+            player.touch_cache_file(sent)
+            return _ServedFile(sent, media_type=_mime_for_path(sent), headers=file_headers)
         is_mp3 = not player.wants_local_transcode(path)  # mp3 and other compact files: served raw
         # Local FLAC is the only fat-blob path (Navidrome/YouTube are already 320k
         # MP3). Transcode non-mp3 local files to a cached 320k MP3 so prefetch blobs
@@ -483,26 +502,11 @@ async def player_stream(request: Request, name: str, artist: str = "", quality: 
         return StreamingResponse(player.stream_navidrome(result["song_id"], lossless=lossless),
                                   media_type=mime, headers=headers)
     else:
-        bitrate = "320k" if lossless else "192k"
-        # Try cached file first for proper duration/seeking
-        resp = await _file_or_follow(
-            player.cache_youtube_stream(result["url"], name, artist, bitrate=bitrate),
-            player._yt_cache_path(name, artist, bitrate), progressive, "audio/mpeg",
-            file_headers, headers)
-        if resp is not None:
-            return resp
-        # A build that was refused or cut short has just told us YouTube is not
-        # serving this — downloading the same URL a second time, live, is the traffic
-        # the backoff exists to prevent (and its body, with no Content-Length, would be
-        # cached by a prefetch however short it came out). Only a build that merely
-        # TIMED OUT falls through to the live stream, as it always did.
-        if progressive or player.youtube_refusing(name, artist):
-            raise HTTPException(502, "Stream could not be fetched")
-        return StreamingResponse(player.stream_youtube(result["url"], bitrate=bitrate),
-                                  media_type="audio/mpeg", headers=headers)
+        sent = await _youtube_file(result, name, artist, bool(opus))
+        return _MixServedFile(sent, media_type=_mime_for_path(sent), headers=_YT_HEADERS)
 
 
-async def _prewarm_track(track: dict, lossless: bool) -> None:
+async def _prewarm_track(track: dict, lossless: bool, opus: bool = False) -> None:
     """Best-effort: build the server stream cache for one upcoming track using
     the SAME resolution path as GET /stream. Never raises (swallows all errors)
     and never blocks playback — runs as fire-and-forget background work. The
@@ -524,14 +528,17 @@ async def _prewarm_track(track: dict, lossless: bool) -> None:
                                                        ext=result.get("ext")):
                 player.invalidate_cache(name, artist)
         elif source == "youtube":
-            bitrate = "320k" if lossless else "192k"
-            await player.cache_youtube_stream(result["url"], name, artist, bitrate=bitrate)
+            path = await player.cache_youtube_stream(result, name, artist)
+            if path:
+                await player.playable_file(path, opus)
         elif source == "local":
             # Non-mp3 local files (FLAC) are transcoded to a cached 320k MP3 on
             # GET; warm it here (idempotent + locked) so the first track doesn't
             # pay a cold transcode on its first GET. mp3 files are already fast.
             path = result["path"]
-            if player.wants_local_transcode(path) and not lossless:
+            if player.is_opus(path):
+                await player.playable_file(path, opus)
+            elif player.wants_local_transcode(path) and not lossless:
                 await player.cache_local_transcode(path)
     except Exception:
         # Pre-warm is best-effort: never surface errors.
@@ -539,7 +546,7 @@ async def _prewarm_track(track: dict, lossless: bool) -> None:
 
 
 @router.post("/prewarm")
-async def player_prewarm(req: PrewarmRequest, quality: str = "standard",
+async def player_prewarm(req: PrewarmRequest, quality: str = "standard", opus: int = 0,
                           user: dict = Depends(bind_navidrome_creds)):
     """Pre-warm the server stream cache for the upcoming first track(s) so its
     first GET /stream pays no cold-start transcode latency. Fire-and-forget:
@@ -548,7 +555,7 @@ async def player_prewarm(req: PrewarmRequest, quality: str = "standard",
     lossless = quality == "lossless"
     tracks = (req.tracks or [])[:3]  # bounded to <=3
     for track in tracks:
-        t = asyncio.create_task(_prewarm_track(track, lossless))
+        t = asyncio.create_task(_prewarm_track(track, lossless, bool(opus)))
         _prewarm_tasks.add(t)
         t.add_done_callback(_prewarm_tasks.discard)
     return JSONResponse(status_code=202, content={"status": "warming", "count": len(tracks)})
@@ -612,12 +619,22 @@ async def resolve_source(name: str, artist: str = "", user: dict = Depends(bind_
     """Resolve stream source without streaming. Returns source type."""
     result = await player.resolve_stream(name, artist)
     if not result:
-        if player.youtube_cache_path(name, artist) or player.youtube_cache_path(name, artist, "320k"):
-            return {"source": "youtube", "cached": True}
         raise HTTPException(404, "Could not resolve")
     # `raw`: a compact Navidrome song is copied as it is and served as a plain file —
     # the "while it is built" path is never used for it (dj_mode.mjs picks its track by this).
-    return {"source": result["source"], "raw": bool(result.get("raw_ext"))}
+    return {"source": result["source"], "raw": bool(result.get("raw_ext")),
+            "cached": bool(result.get("path"))}
+
+
+@router.post("/wrong-version")
+async def wrong_version(req: TrackRef, user: dict = Depends(bind_navidrome_creds)):
+    """The YouTube audio of this track is another recording: forget it and its tempo; the next
+    play takes another upload. {"status": "library"} = a downloaded track, nothing done."""
+    status = await player.wrong_version(req.name, req.artist)
+    if status == "rejected":
+        from app.services import bpm
+        await bpm.forget(req.name, req.artist)
+    return {"status": status}
 
 
 @router.get("/recommendations")
